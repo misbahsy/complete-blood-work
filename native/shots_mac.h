@@ -41,8 +41,9 @@ uint32_t cbw_shots_copy(const uint8_t *doc, uint64_t len);
 uint32_t cbw_shots_save(const uint8_t *doc, uint64_t len, const uint8_t *path, uint64_t path_len);
 
 // Each reads the words in a picture on this Mac, then sends CBW_EV_TEXT with the text as the result.
-// The last two leave the picture being edited alone. 0 means there was nothing to read.
-uint32_t cbw_shots_read_text(void);
+// The first reads the picture as it would be saved, so nothing hidden or cropped away is read. The
+// others leave the picture being edited alone. 0 means there was nothing to read.
+uint32_t cbw_shots_read_text(const uint8_t *doc, uint64_t len);
 uint32_t cbw_shots_read_area(uint64_t screen, double x, double y, double w, double h);
 uint32_t cbw_shots_read_file(const uint8_t *path, uint64_t len);
 

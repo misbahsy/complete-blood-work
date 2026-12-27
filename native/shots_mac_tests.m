@@ -47,8 +47,8 @@ static uint32_t wait_event(void) {
     return 0;
 }
 
-static NSString *words_in_picture(void) {
-    CHECK(cbw_shots_read_text() == 1);
+static NSString *words_in(NSString *doc) {
+    CHECK(cbw_shots_read_text((const uint8_t *)doc.UTF8String, strlen(doc.UTF8String)) == 1);
     CHECK(wait_event() == CBW_EV_TEXT);
     NSMutableData *out = [NSMutableData dataWithLength:cbw_shots_result_len()];
     CHECK(cbw_shots_take_result(out.mutableBytes, out.length) == out.length && cbw_shots_result_len() == 0);
@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
         [NSApplication sharedApplication];
         CHECK(cbw_shell_start() >= 0);
         g_dir = argc > 1 ? @(argv[1]) : NSTemporaryDirectory();
-        CHECK(cbw_shots_size() == 0 && cbw_shots_read_text() == 0 && cbw_shots_read_area(0, 0, 0, 9, 9) == 0 && render(@"{}") == NULL);
+        CHECK(cbw_shots_size() == 0 && cbw_shots_read_text((const uint8_t *)"{}", 2) == 0 && cbw_shots_read_area(0, 0, 0, 9, 9) == 0 && render(@"{}") == NULL);
         CHECK(use(@"/nowhere.png") == 0);
         NSString *sample = write_sample();
         CHECK(use(sample) == 1 && cbw_shots_size() == ((uint64_t)1200 << 32 | 800));
@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
         // No marks and no background: the picture itself, the right way up.
         CVPixelBufferRef f = render(@"{\"marks\":[]}");
         CHECK(CVPixelBufferGetWidth(f) == 1200 && CVPixelBufferGetHeight(f) == 800 && pixel(f, 5, 5) == 0xffffffff);
-        CHECK([words_in_picture() containsString:@"Complete Blood Work"]);
+        CHECK([words_in(@"{\"marks\":[]}") containsString:@"Complete Blood Work"]);
 
         // Marks use pixels from the top left of the whole picture, also when it is cropped.
         f = render(@"{\"marks\":[{\"kind\":\"cover\",\"color\":16711680,\"size\":4,\"x0\":300,\"y0\":320,\"x1\":100,\"y1\":300}]}");
@@ -112,9 +112,45 @@ int main(int argc, char **argv) {
 
         // Hidden words must not be readable in what is saved, and the original file stays as it was.
         CHECK(use(png) == 1 && cbw_shots_size() == ((uint64_t)1360 << 32 | 960));
-        NSString *words = words_in_picture();
+        NSString *words = words_in(@"{\"marks\":[]}");
         CHECK([words containsString:@"Look here"] && ![words containsString:@"4815"] && ![words containsString:@"Secret"]);
-        CHECK(use(sample) == 1 && [words_in_picture() containsString:@"4815162342"]);
+        CHECK(use(sample) == 1 && [words_in(@"{\"marks\":[]}") containsString:@"4815162342"]);
+
+        // Words that are blurred, covered or cropped away are not read either.
+        NSString *hide = @"{\"marks\":[{\"kind\":\"%@\",\"color\":0,\"size\":4,\"x0\":60,\"y0\":170,\"x1\":620,\"y1\":250}]}";
+        for (NSString *doc in @[[NSString stringWithFormat:hide, @"blur"], [NSString stringWithFormat:hide, @"cover"],
+                                @"{\"cx\":0,\"cy\":0,\"cw\":1200,\"ch\":160,\"marks\":[]}"]) {
+            words = words_in(doc);
+            CHECK([words containsString:@"Complete"] && ![words containsString:@"Secret"] && ![words containsString:@"4815"]);
+        }
+
+        // A blur depends on nothing but the average color: scrambling what is under it changes nothing,
+        // and see-through pixels are replaced too.
+        NSString *blur = @"{\"marks\":[{\"kind\":\"blur\",\"x0\":0,\"y0\":0,\"x1\":200,\"y1\":100}]}";
+        NSMutableArray *results = [NSMutableArray array];
+        for (int flip = 0; flip < 2; flip++) {
+            NSMutableData *raw = [NSMutableData dataWithLength:200 * 100 * 4];
+            for (int i = 0; i < 200 * 100; i++) {
+                BOOL ink = (i % 200 < 100) != flip;
+                ((uint32_t *)raw.mutableBytes)[i] = ink ? 0x80000080 : 0; // Half see-through, premultiplied
+            }
+            CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGContextRef c = CGBitmapContextCreate(raw.mutableBytes, 200, 100, 8, 800, space, (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+            CGImageRef image = CGBitmapContextCreateImage(c);
+            CHECK(adopt(image, nil) == 1);
+            CGContextRelease(c);
+            CGColorSpaceRelease(space);
+            f = render(blur);
+            NSMutableArray *seen = [NSMutableArray array];
+            for (size_t y = 0; y < 100; y++) for (size_t x = 0; x < 200; x++) [seen addObject:@(pixel(f, x, y))];
+            [results addObject:seen];
+        }
+        for (NSUInteger i = 0; i < [results[0] count]; i++) {
+            uint32_t a = [results[0][i] unsignedIntValue], b = [results[1][i] unsignedIntValue];
+            CHECK(a >> 24 == 0xff && b >> 24 == 0xff);
+            for (int shift = 0; shift < 24; shift += 8) CHECK(abs((int)(a >> shift & 255) - (int)(b >> shift & 255)) <= 2);
+        }
+        CHECK(use(sample) == 1);
 
         NSDate *start = NSDate.date;
         for (int i = 0; i < 30; i++) render(all);

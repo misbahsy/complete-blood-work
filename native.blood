@@ -26,7 +26,7 @@ pub extern service Shots {
     fn render(doc: [u8]) -> u64 = "cbw_shots_render"
     fn copy(doc: [u8]) -> u32 = "cbw_shots_copy"
     fn save(doc: [u8], path: [u8]) -> u32 = "cbw_shots_save"
-    fn read_text() -> u32 = "cbw_shots_read_text"
+    fn read_text(doc: [u8]) -> u32 = "cbw_shots_read_text"
     fn read_area(screen: u64, x: f64, y: f64, w: f64, h: f64) -> u32 = "cbw_shots_read_area"
     fn read_file(path: [u8]) -> u32 = "cbw_shots_read_file"
     fn result_len() -> u64 = "cbw_shots_result_len"

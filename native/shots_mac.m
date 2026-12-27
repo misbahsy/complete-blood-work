@@ -308,7 +308,32 @@ static void draw_mark(NSDictionary *m) {
     }
 }
 
-// The picture with hidden areas replaced by big flat blocks, so the original cannot be worked out.
+// Blocks that look like a blurred picture. All they take from the real one is its average color, so
+// nothing can be worked out from them.
+static CIImage *fake_blur(CIImage *source, CGRect area) {
+    uint8_t mean[4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CIImage *average = [source imageByApplyingFilter:@"CIAreaAverage" withInputParameters:@{kCIInputExtentKey: [CIVector vectorWithCGRect:area]}];
+    [ci_context() render:average toBitmap:mean rowBytes:4 bounds:CGRectMake(0, 0, 1, 1) format:kCIFormatBGRA8 colorSpace:space];
+    double block = MAX(12, MIN(area.size.width, area.size.height) / 4);
+    size_t cols = (size_t)ceil(area.size.width / block), rows = (size_t)ceil(area.size.height / block);
+    NSMutableData *pixels = [NSMutableData dataWithLength:cols * rows * 4];
+    uint8_t *out = pixels.mutableBytes;
+    uint32_t noise = 2463534242;
+    for (size_t i = 0; i < cols * rows; i++) {
+        noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5;
+        int shift = (int)(noise % 61) - 30;
+        for (int c = 0; c < 3; c++) out[i * 4 + c] = (uint8_t)MAX(0, MIN(255, mean[c] + shift));
+        out[i * 4 + 3] = 255;
+    }
+    CIImage *blocks = [[CIImage imageWithBitmapData:pixels bytesPerRow:cols * 4 size:CGSizeMake(cols, rows) format:kCIFormatBGRA8 colorSpace:space] imageBySamplingNearest];
+    CGColorSpaceRelease(space);
+    CGAffineTransform place = CGAffineTransformScale(CGAffineTransformMakeTranslation(area.origin.x, area.origin.y), block, block);
+    blocks = [[blocks imageByApplyingTransform:place] imageByClampingToExtent];
+    return [[blocks imageByApplyingGaussianBlurWithSigma:block * 0.3] imageByCroppingToRect:area];
+}
+
+// The picture with its hidden areas painted over.
 static CGImageRef copy_hidden(NSArray<NSDictionary *> *all) {
     NSArray *marks = [all filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"kind == 'blur'"]];
     if (g_hidden && [marks isEqual:g_hidden_marks]) return CGImageRetain(g_hidden);
@@ -319,11 +344,9 @@ static CGImageRef copy_hidden(NSArray<NSDictionary *> *all) {
         double y0 = MIN(number(m, @"y0"), number(m, @"y1")), y1 = MAX(number(m, @"y0"), number(m, @"y1"));
         CGRect area = CGRectIntersection(CGRectIntegral(CGRectMake(x0, h - y1, x1 - x0, y1 - y0)), source.extent);
         if (CGRectIsEmpty(area)) continue;
-        double block = MAX(12, MIN(area.size.width, area.size.height) / 3);
-        CIImage *blocks = [[[source imageByCroppingToRect:area] imageByClampingToExtent] imageByApplyingFilter:@"CIPixellate"
-            withInputParameters:@{kCIInputScaleKey: @(block), kCIInputCenterKey: [CIVector vectorWithX:area.origin.x Y:area.origin.y]}];
-        blocks = [blocks imageByApplyingGaussianBlurWithSigma:block * 0.35];
-        result = [[blocks imageByCroppingToRect:area] imageByCompositingOverImage:result];
+        // The solid color keeps soft edges from letting the original through.
+        CIImage *solid = [[CIImage imageWithColor:CIColor.grayColor] imageByCroppingToRect:area];
+        result = [[fake_blur(source, area) imageByCompositingOverImage:solid] imageByCompositingOverImage:result];
     }
     if (result == source) return CGImageRetain(g_picture);
     CGImageRelease(g_hidden);
@@ -410,15 +433,22 @@ uint64_t cbw_shots_render(const uint8_t *doc, uint64_t len) {
     }
 }
 
-static NSData *encoded(const uint8_t *doc, uint64_t len, UTType *type) {
+// What `doc` looks like at full size, exactly as it is copied and saved.
+static CGImageRef create_final(const uint8_t *doc, uint64_t len) {
     CVPixelBufferRef frame = create_render(doc, len);
-    if (!frame) return nil;
+    if (!frame) return NULL;
     CVPixelBufferLockBaseAddress(frame, kCVPixelBufferLock_ReadOnly);
     CGContextRef c = draw_into(frame);
     CGImageRef image = CGBitmapContextCreateImage(c);
     CGContextRelease(c);
     CVPixelBufferUnlockBaseAddress(frame, kCVPixelBufferLock_ReadOnly);
     CVPixelBufferRelease(frame);
+    return image;
+}
+
+static NSData *encoded(const uint8_t *doc, uint64_t len, UTType *type) {
+    CGImageRef image = create_final(doc, len);
+    if (!image) return nil;
     NSMutableData *data = [NSMutableData data];
     CGImageDestinationRef out = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)type.identifier, 1, NULL);
     CGImageDestinationAddImage(out, image, (__bridge CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality: @0.9});
@@ -470,9 +500,12 @@ static void read_words(CGImageRef image) {
     });
 }
 
-uint32_t cbw_shots_read_text(void) {
-    if (g_picture) read_words(g_picture);
-    return g_picture != NULL;
+uint32_t cbw_shots_read_text(const uint8_t *doc, uint64_t len) {
+    CGImageRef image = create_final(doc, len);
+    if (!image) return 0;
+    read_words(image);
+    CGImageRelease(image);
+    return 1;
 }
 
 uint32_t cbw_shots_read_area(uint64_t screen, double x, double y, double w, double h) {

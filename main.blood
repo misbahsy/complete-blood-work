@@ -59,7 +59,9 @@ priv fn do_shot(mut s: complete_blood_work.app.State, job: complete_blood_work.a
         .UseWindow(id) => complete_blood_work.native.Shots.use_window(id)
         .UseFile(path) => return .Some(if complete_blood_work.native.Shots.use_file(path) == 1 { picture_ready() } else { no_picture })
         .ReadFile(path) => if complete_blood_work.native.Shots.read_file(path) != 1 { return .Some(nothing_to_read) }
-        .ReadPicture => if complete_blood_work.native.Shots.read_text() != 1 { return .Some(nothing_to_read) }
+        .ReadPicture => if s.shots.editor is .Some(e) {
+            if complete_blood_work.native.Shots.read_text(complete_blood_work.shots.encode(e.doc)) != 1 { return .Some(nothing_to_read) }
+        }
         .ChooseFile(goal) => {
             let kinds: Vec<str> = []
             for kind in PICTURE_FILES { kinds.push(kind.clone()) }
