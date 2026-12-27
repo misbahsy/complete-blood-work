@@ -182,11 +182,13 @@ void cbw_shell_allow_sleep(void) {
     set_icon(@"drop.fill", @"Complete Blood Work");
 }
 
+static BOOL copy_secret_to(NSPasteboard *board, NSString *string) {
+    [board prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    return [board setString:@"" forType:@"org.nspasteboard.ConcealedType"]
+        && [board setString:string forType:NSPasteboardTypeString];
+}
+
 uint32_t cbw_shell_copy_secret(const uint8_t *text, uint64_t len) {
     NSString *string = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];
-    if (!string) return 0;
-    NSPasteboard *board = NSPasteboard.generalPasteboard;
-    [board clearContents];
-    [board setString:@"" forType:@"org.nspasteboard.ConcealedType"];
-    return [board setString:string forType:NSPasteboardTypeString];
+    return string && copy_secret_to(NSPasteboard.generalPasteboard, string);
 }

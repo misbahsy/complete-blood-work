@@ -34,7 +34,8 @@ uint64_t cbw_shell_take_drop(uint8_t *out, uint64_t cap);
 uint32_t cbw_shell_stay_awake(uint64_t seconds);
 void cbw_shell_allow_sleep(void);
 
-// Copies text marked as private, so that clipboard history apps leave it out. Returns 1 on success.
+// Copies text for this Mac only (not Universal Clipboard), marked as private so that clipboard
+// history apps leave it out. Returns 1 on success.
 uint32_t cbw_shell_copy_secret(const uint8_t *text, uint64_t len);
 
 #endif

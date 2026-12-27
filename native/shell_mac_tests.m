@@ -61,6 +61,13 @@ int main(void) {
         cbw_shell_allow_sleep();
         CHECK(g_awake == kIOPMNullAssertionID);
 
+        NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+        [board setString:@"old" forType:NSPasteboardTypeString];
+        CHECK(copy_secret_to(board, @"s3cret"));
+        CHECK([[board stringForType:NSPasteboardTypeString] isEqualToString:@"s3cret"]);
+        CHECK([board.types containsObject:@"org.nspasteboard.ConcealedType"]);
+        [board releaseGlobally];
+
         puts("native tests passed");
     }
     return 0;
