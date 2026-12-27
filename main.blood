@@ -109,13 +109,6 @@ pub fn main() -> u8 {
                     r.invalidate_all()
                 }
             }
-            if todo.open_link {
-                let opened = try ui.desktop.open_url(complete_blood_work.app.BLOODSHOT_URL)
-                if opened.is_err() {
-                    s.notice = "Your web browser could not be opened."
-                    r.invalidate_all()
-                }
-            }
             if todo.password {
                 match try complete_blood_work.passwords.make(s.password_options) {
                     .Ok(text) => s.password = text

@@ -5,6 +5,7 @@ namespace complete_blood_work.app
 @derive(Copy, Eq, Show)
 pub enum Page {
     Home
+    Quick
     Tool(complete_blood_work.catalog.ToolId)
     Settings
 }
@@ -12,7 +13,6 @@ pub enum Page {
 pub struct Todo {
     pub raise: bool = false
     pub save: bool = false
-    pub open_link: bool = false
     pub password: bool = false
     pub qr: bool = false
     pub copy_qr: bool = false
@@ -94,8 +94,6 @@ pub enum Msg {
     ToastDone(u64)
 }
 
-pub const BLOODSHOT_URL: str = "https://github.com/DaniGarridoNunez/bloodshot"
-
 pub fn search_id() -> ui.Id { ui.key("root").child("content").child("search").child("input") }
 
 priv fn usable(tool: complete_blood_work.catalog.Tool) -> bool { tool.status != .Planned }
@@ -120,10 +118,6 @@ priv fn show(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn go(mut s: State, page: Page) {
-    if page == .Tool(.ScreenRecorder) {
-        s.todo.open_link = true
-        return
-    }
     s.page = page
     s.notice = ""
     if page == .Tool(.Passwords) && s.password.is_empty() { s.todo.password = true }
@@ -167,7 +161,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Hide => s.visible = false
         .Escape => {
             s.notice = ""
-            if s.page != .Home {
+            if s.page is .Tool(id) && complete_blood_work.catalog.is_quick(id) {
+                s.page = .Quick
+            } else if s.page != .Home {
                 s.page = .Home
                 cmds.focus(search_id())
             } else if !s.files.is_empty() || !s.query.is_empty() {

@@ -14,6 +14,19 @@ priv fn heading(title: str, sub: str, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn quick_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+        tile("bolt.fill", 0xf08c00, 48.0, mut v)
+        heading("Quick tools", "Small jobs. You can also just type them in the search bar.", t, mut v)
+    }
+    v.col("list", ui.Box { gap: 4.0 }) { mut v =>
+        for tool in s.tools {
+            if usable(tool) && complete_blood_work.catalog.is_quick(tool.id) { tool_row(tool, false, t, mut v) }
+        }
+    }
+    v.spacer("rest", .Fill, .Fill)
+}
+
 priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme, mut v: ui.View<Msg>) {
     for tool in s.tools {
         if tool.id != id { continue }

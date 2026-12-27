@@ -124,10 +124,14 @@ test "Escape goes back one step at a time" {
     assert !r.s.visible
 }
 
-test "the screen recorder opens its web page and stays on this one" {
+test "Escape leaves a quick tool for the quick tools page, then Home" {
     let r = rig()
-    r.send(.Show(.Tool(.ScreenRecorder)))
-    assert r.s.todo.open_link && r.s.page == .Home
+    r.send(.Open)
+    r.send(.Show(.Tool(.Units)))
+    r.key(.Escape)
+    assert r.s.page == .Quick
+    r.key(.Escape)
+    assert r.s.page == .Home && r.s.visible
 }
 
 test "opening the password maker makes one, and coming back keeps it" {
@@ -181,7 +185,7 @@ test "changing a setting saves it" {
 }
 
 test "nothing is cut off or overlapping at the smallest window size" {
-    let pages = [Page.Home, Page.Settings, Page.Tool(.KeepAwake), Page.Tool(.Passwords), Page.Tool(.QrCode), Page.Tool(.Units)]
+    let pages = [Page.Home, Page.Quick, Page.Settings, Page.Tool(.KeepAwake), Page.Tool(.Passwords), Page.Tool(.QrCode), Page.Tool(.Units)]
     for page in pages {
         let r = rig()
         r.input(.Resize { width: 820.0, height: 540.0 })

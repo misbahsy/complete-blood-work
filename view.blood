@@ -36,7 +36,7 @@ priv fn color(id: complete_blood_work.catalog.ToolId) -> u32 {
         .QrCode => 0x5856d6
         .Passwords => 0x2f9e44
         .Units => 0x1c7ed6
-        .ScreenRecorder => RED
+        .ScreenRecorder => 0xe03131
         _ => GRAY
     }
 }
@@ -72,6 +72,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.col("content", ui.Box { h: .Fill, gap: 18.0, style: content }) { mut v =>
             match s.page {
                 .Home => home(s, t, mut v)
+                .Quick => quick_page(s, t, mut v)
                 .Tool(id) => tool_page(s, id, t, mut v)
                 .Settings => settings_page(s, t, mut v)
             }
@@ -96,27 +97,24 @@ priv fn sidebar(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 10.0, top: TITLEBAR_H, right: 10.0, bottom: 14.0, specified: true } })
     v.col("sidebar", ui.Box { w: .Fixed(SIDEBAR_W), h: .Fill, gap: 2.0, style: side }) { mut v =>
         nav(s, "Home", "house.fill", RED, .Home, t, mut v)
-        let head = v.style(ui.Style {
-            color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
-            pad: ui.Insets { left: 10.0, top: 16.0, right: 0.0, bottom: 4.0, specified: true }
-        })
-        v.text("tools", "Tools", head)
         for tool in s.tools {
-            if usable(tool) { nav(s, tool.name, symbol(tool.id), color(tool.id), .Tool(tool.id), t, mut v) }
+            if usable(tool) && !complete_blood_work.catalog.is_quick(tool.id) {
+                nav(s, tool.name, symbol(tool.id), color(tool.id), .Tool(tool.id), t, mut v)
+            }
         }
+        nav(s, "Quick tools", "bolt.fill", 0xf08c00, .Quick, t, mut v)
         v.spacer("gap", .Fill, .Fill)
         nav(s, "Settings", "gearshape.fill", GRAY, .Settings, t, mut v)
     }
 }
 
 priv fn nav(s: State, name: str, icon: str, tint: u32, page: Page, t: ui.Theme, mut v: ui.View<Msg>) {
-    let here = s.page == page
+    let here = s.page == page || (page == .Quick && s.page is .Tool(id) && complete_blood_work.catalog.is_quick(id))
     let row = v.style(ui.Style {
         bg: .Some(if here { t.text.with_alpha(0.11) } else { ui.Color.clear() })
         hover_bg: .Some(t.text.with_alpha(if here { 0.13 } else { 0.06 }))
         radius: 8.0, pad: ui.Insets.xy(8.0, 0.0)
     })
-    let mark = v.style(ui.Style { color: .Some(t.subtle) })
     let text = ink(mut v, t.text, 13.0, if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
     let dot = v.style(ui.Style { color: .Some(t.accent) })
     v.row(name, ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center, style: row }) { mut v =>
@@ -124,11 +122,8 @@ priv fn nav(s: State, name: str, icon: str, tint: u32, page: Page, t: ui.Theme, 
         v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         tile(icon, tint, 21.0, mut v)
         v.text("name", name, text)
-        if page == .Tool(.KeepAwake) && s.awake_until.is_some() {
+        if page == .Quick && s.awake_until.is_some() {
             v.system_symbol_styled("on", "circle.fill", 8.0, 7.0, 0, .StyleInk, dot)
-        }
-        if page == .Tool(.ScreenRecorder) {
-            v.system_symbol_styled("link", "arrow.up.right", 12.0, 9.0, 1, .StyleInk, mark)
         }
     }
 }

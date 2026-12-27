@@ -20,12 +20,11 @@ pub enum ToolId {
     ScreenRecorder
 }
 
-/// `Planned` is not built yet. `Link` opens a website.
+/// `Planned` is not built yet.
 @derive(Copy, Eq, Show)
 pub enum Status {
     Ready
     Planned
-    Link
 }
 
 pub struct Tool {
@@ -34,6 +33,14 @@ pub struct Tool {
     pub summary: str
     pub keywords: str
     pub status: Status
+}
+
+/// Small tools share one page, so that the studios stand out in the sidebar.
+pub fn is_quick(id: ToolId) -> bool {
+    match id {
+        .KeepAwake | .ColorPicker | .QrCode | .Passwords | .Json | .Units | .ReadAloud => true
+        _ => false
+    }
 }
 
 pub fn all() -> Vec<Tool> {
@@ -53,13 +60,7 @@ pub fn all() -> Vec<Tool> {
         tool(.Windows, "Arrange windows", "Snap windows to halves, quarters or the whole screen", "resize tile split maximize layout", .Planned),
         tool(.Video, "Video tools", "Trim a video, make it smaller or turn it into a GIF", "movie clip cut compress convert mp4 mov", .Planned),
         tool(.Dictation, "Dictation", "Speak and have your words typed for you, without the internet", "voice typing microphone speech talk", .Planned),
-        Tool {
-            id: .ScreenRecorder
-            name: "Screen recorder"
-            summary: "Opens the web page for Bloodshot, a free screen recorder app"
-            keywords: "record screen bloodshot recording capture video"
-            status: .Link
-        },
+        tool(.ScreenRecorder, "Recording studio", "Record your screen with smooth zooms, a webcam and a nice background", "record screen recorder video capture demo tutorial obs webcam", .Planned),
     ]
 }
 
