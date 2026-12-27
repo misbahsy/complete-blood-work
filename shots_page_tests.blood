@@ -1,0 +1,75 @@
+namespace complete_blood_work.app
+
+priv fn screens() -> complete_blood_work.shots.Found {
+    complete_blood_work.shots.Found {
+        screens: [
+            complete_blood_work.shots.Screen { x: 0.0, y: 0.0, w: 1440.0, h: 900.0, scale: 2.0 },
+            complete_blood_work.shots.Screen { x: 1440.0, y: 0.0, w: 1000.0, h: 800.0, scale: 1.0 },
+        ]
+        windows: [complete_blood_work.shots.Win { id: 42, x: 1500.0, y: 100.0, w: 300.0, h: 200.0, name: "Notes" }]
+    }
+}
+
+priv fn picking(goal: Goal, whole: bool) -> State {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    say(mut s, .Take { goal, whole })
+    assert s.todo.shots == [ShotJob.Freeze]
+    s.todo = Todo {}
+    say(mut s, .Found(screens()))
+    s
+}
+
+priv fn say(mut s: State, move msg: ShotMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Shots(move msg), mut cmds)
+}
+
+test "a drag in any direction takes that area" {
+    let s = picking(.Edit, false)
+    say(mut s, .Press { screen: 0, x: 300.0, y: 400.0 })
+    say(mut s, .Hover { screen: 0, x: 200.0, y: 450.0 })
+    say(mut s, .Release { screen: 0, x: 100.0, y: 500.0 })
+    assert s.todo.shots == [ShotJob.UseArea { screen: 0, x: 100.0, y: 400.0, w: 200.0, h: 100.0 }, .Thaw]
+    assert s.shots.found.is_none()
+}
+
+test "a click takes the window there, or else the whole screen" {
+    let s = picking(.Edit, false)
+    say(mut s, .Press { screen: 1, x: 100.0, y: 150.0 })
+    say(mut s, .Release { screen: 1, x: 101.0, y: 150.0 })
+    assert s.todo.shots == [ShotJob.UseWindow(42), .Thaw]
+    let s = picking(.Edit, false)
+    say(mut s, .Press { screen: 1, x: 900.0, y: 700.0 })
+    say(mut s, .Release { screen: 1, x: 900.0, y: 700.0 })
+    assert s.todo.shots == [ShotJob.UseArea { screen: 1, x: 0.0, y: 0.0, w: 1000.0, h: 800.0 }, .Thaw]
+}
+
+test "reading a window leaves the picture being edited alone" {
+    let s = picking(.Read, false)
+    s.shots.editor = .Some(complete_blood_work.shots.Editor.new(100.0, 100.0))
+    say(mut s, .Press { screen: 1, x: 100.0, y: 150.0 })
+    say(mut s, .Release { screen: 1, x: 100.0, y: 150.0 })
+    assert s.todo.shots == [ShotJob.ReadArea { screen: 1, x: 60.0, y: 100.0, w: 300.0, h: 200.0 }, .Thaw]
+    say(mut s, .Words("Hello"))
+    assert s.page == .Tool(.CopyText) && s.todo.copy == .Some("Hello") && s.shots.editor.is_some()
+}
+
+test "escape closes the picker without taking anything" {
+    let s = picking(.Edit, false)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Escape, mut cmds)
+    assert s.shots.found.is_none() && s.todo.shots == [ShotJob.Thaw]
+}
+
+test "the countdown captures once, and cancelling stops it" {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    say(mut s, .Wait(3))
+    say(mut s, .Take { goal: .Edit, whole: true })
+    assert s.shots.waiting == 3 && s.todo.shots.is_empty()
+    say(mut s, .Tick(2))
+    say(mut s, .Take { goal: .Edit, whole: true })
+    assert s.shots.waiting == 2
+    say(mut s, .Cancel)
+    say(mut s, .Tick(0))
+    assert s.todo.shots.is_empty()
+}

@@ -11,6 +11,28 @@ pub extern service Shell {
     fn copy_secret(text: [u8]) -> u32 = "cbw_shell_copy_secret"
 }
 
+pub extern service Shots {
+    fn allowed() -> u32 = "cbw_shots_allowed"
+    fn ask() = "cbw_shots_ask"
+    fn open_privacy_settings() = "cbw_shots_open_privacy_settings"
+    fn freeze() = "cbw_shots_freeze"
+    fn still(screen: u64) -> u64 = "cbw_shots_still"
+    fn thaw() = "cbw_shots_thaw"
+    fn use_area(screen: u64, x: f64, y: f64, w: f64, h: f64) -> u32 = "cbw_shots_use_area"
+    fn use_file(path: [u8]) -> u32 = "cbw_shots_use_file"
+    fn use_clipboard() -> u32 = "cbw_shots_use_clipboard"
+    fn use_window(window: u64) = "cbw_shots_use_window"
+    fn size() -> u64 = "cbw_shots_size"
+    fn render(doc: [u8]) -> u64 = "cbw_shots_render"
+    fn copy(doc: [u8]) -> u32 = "cbw_shots_copy"
+    fn save(doc: [u8], path: [u8]) -> u32 = "cbw_shots_save"
+    fn read_text() -> u32 = "cbw_shots_read_text"
+    fn read_area(screen: u64, x: f64, y: f64, w: f64, h: f64) -> u32 = "cbw_shots_read_area"
+    fn read_file(path: [u8]) -> u32 = "cbw_shots_read_file"
+    fn result_len() -> u64 = "cbw_shots_result_len"
+    fn take_result(mut out: [u8]) -> u64 = "cbw_shots_take_result"
+}
+
 pub const TOGGLE: u32 = 't'
 pub const OPEN: u32 = 'o'
 pub const SETTINGS: u32 = 's'
@@ -18,6 +40,10 @@ pub const QUIT: u32 = 'q'
 pub const DROP: u32 = 'd'
 pub const DRAG_IN: u32 = 'i'
 pub const DRAG_OUT: u32 = 'x'
+pub const SCREENS: u32 = 'S'
+pub const PICTURE: u32 = 'P'
+pub const TEXT: u32 = 'T'
+pub const FAILED: u32 = 'F'
 
 /// The files dropped last, oldest first; empty when they were already taken.
 pub fn take_dropped() -> Vec<str> needs { Shell } {
@@ -28,4 +54,11 @@ pub fn take_dropped() -> Vec<str> needs { Shell } {
     let text = std.text.from_utf8(bytes) ?? ""
     for path in text.split("\0") { paths.push(path.clone()) }
     paths
+}
+
+/// What the last slow piece of screenshot work found, as text.
+pub fn take_result() -> str needs { Shots } {
+    let bytes = Vec.filled<u8>(Shots.result_len(), 0)
+    let _ = Shots.take_result(mut bytes)
+    std.text.from_utf8(bytes) ?? ""
 }

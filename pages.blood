@@ -28,6 +28,10 @@ priv fn quick_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme, mut v: ui.View<Msg>) {
+    if id == .Screenshot && s.shots.editor.is_some() {
+        screenshot_page(s, t, mut v)
+        return
+    }
     for tool in s.tools {
         if tool.id != id { continue }
         v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
@@ -40,6 +44,8 @@ priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme,
         .Passwords => passwords_page(s, t, mut v)
         .QrCode => qr_page(s, t, mut v)
         .Units => units_page(s, t, mut v)
+        .Screenshot => screenshot_page(s, t, mut v)
+        .CopyText => capture_page(s, .Read, t, mut v)
         _ => {}
     }
 }

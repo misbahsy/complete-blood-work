@@ -12,7 +12,7 @@ static id g_target;
 static NSData *g_drop;
 static IOPMAssertionID g_awake = kIOPMNullAssertionID;
 
-static void send_event(uint8_t byte) {
+void cbw_shell_send_event(uint8_t byte) {
     if (g_pipe[1] >= 0) (void)write(g_pipe[1], &byte, 1);
 }
 
@@ -32,11 +32,11 @@ static void send_event(uint8_t byte) {
 - (BOOL)isAccessibilityElement { return NO; }
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
     (void)info;
-    send_event(CBW_EV_DRAG_IN);
+    cbw_shell_send_event(CBW_EV_DRAG_IN);
     return NSDragOperationCopy;
 }
-- (void)draggingExited:(id<NSDraggingInfo>)info { (void)info; send_event(CBW_EV_DRAG_OUT); }
-- (void)draggingEnded:(id<NSDraggingInfo>)info { (void)info; send_event(CBW_EV_DRAG_OUT); }
+- (void)draggingExited:(id<NSDraggingInfo>)info { (void)info; cbw_shell_send_event(CBW_EV_DRAG_OUT); }
+- (void)draggingEnded:(id<NSDraggingInfo>)info { (void)info; cbw_shell_send_event(CBW_EV_DRAG_OUT); }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
     NSArray<NSURL *> *urls = [info.draggingPasteboard readObjectsForClasses:@[NSURL.class]
                                   options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
@@ -49,7 +49,7 @@ static void send_event(uint8_t byte) {
     }
     if (paths.length == 0) return NO;
     g_drop = paths;
-    send_event(CBW_EV_DROP);
+    cbw_shell_send_event(CBW_EV_DROP);
     return YES;
 }
 @end
@@ -63,21 +63,21 @@ static void send_event(uint8_t byte) {
     NSEvent *event = NSApp.currentEvent;
     BOOL wants_menu = event.type == NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl);
     if (!wants_menu) {
-        send_event(CBW_EV_TOGGLE);
+        cbw_shell_send_event(CBW_EV_TOGGLE);
         return;
     }
     g_item.menu = g_menu;
     [g_item.button performClick:nil];
     g_item.menu = nil;
 }
-- (void)menuPicked:(NSMenuItem *)sender { send_event((uint8_t)sender.tag); }
+- (void)menuPicked:(NSMenuItem *)sender { cbw_shell_send_event((uint8_t)sender.tag); }
 - (void)quitAsked:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     (void)event; (void)reply;
-    send_event(CBW_EV_QUIT);
+    cbw_shell_send_event(CBW_EV_QUIT);
 }
 - (void)openedAgain:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     (void)event; (void)reply;
-    send_event(CBW_EV_OPEN);
+    cbw_shell_send_event(CBW_EV_OPEN);
 }
 @end
 

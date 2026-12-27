@@ -2,6 +2,10 @@
 /// to do after each turn.
 namespace complete_blood_work.app
 
+/// The app's windows: the main one, and one per screen while picking what to capture.
+@derive(Copy, Eq, Show)
+pub enum Win { Main, Picker(u64) }
+
 @derive(Copy, Eq, Show)
 pub enum Page {
     Home
@@ -21,6 +25,7 @@ pub struct Todo {
     pub copy: Option<str> = .None
     pub copy_secret: Option<str> = .None
     pub awake: Option<complete_blood_work.awake.Request> = .None
+    pub shots: Vec<ShotJob> = []
 }
 
 pub struct State {
@@ -48,6 +53,8 @@ pub struct State {
     /// `.Some(.None)` keeps the Mac awake until it is turned off.
     pub awake_until: Option<Option<u64>> = .None
     pub now_ns: u64 = 0
+    pub window: ui.app.Size = ui.app.Size { w: 880.0, h: 600.0 }
+    pub shots: Shots = Shots {}
     pub todo: Todo = Todo {}
 }
 
@@ -62,7 +69,7 @@ pub enum Msg {
     Hide
     Escape
     Quit
-    Focused(bool)
+    Changed { w: f32, h: f32, focused: bool }
     Dragging(bool)
     Show(Page)
     Search(str)
@@ -92,6 +99,7 @@ pub enum Msg {
     Notice(str)
     Toast(str)
     ToastDone(u64)
+    Shots(ShotMsg)
 }
 
 pub fn search_id() -> ui.Id { ui.key("root").child("content").child("search").child("input") }
@@ -120,6 +128,8 @@ priv fn show(mut s: State, mut cmds: ui.Cmds<Msg>) {
 priv fn go(mut s: State, page: Page) {
     s.page = page
     s.notice = ""
+    if page == .Tool(.Screenshot) { open_dropped(mut s, .Edit) }
+    if page == .Tool(.CopyText) { open_dropped(mut s, .Read) }
     if page == .Tool(.Passwords) && s.password.is_empty() { s.todo.password = true }
 }
 
@@ -160,6 +170,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Open => show(mut s, mut cmds)
         .Hide => s.visible = false
         .Escape => {
+            if s.shots.found.is_some() || s.shots.waiting > 0 {
+                update_shots(mut s, .Cancel, mut cmds)
+                return
+            }
             s.notice = ""
             if s.page is .Tool(id) && complete_blood_work.catalog.is_quick(id) {
                 s.page = .Quick
@@ -173,7 +187,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Quit => cmds.quit()
-        .Focused(on) => s.focused = on
+        .Changed { w, h, focused } => {
+            s.focused = focused
+            // The picture is drawn for the size it is shown at.
+            if s.window != (ui.app.Size { w, h }) && s.shots.editor.is_some() { s.todo.shots.push(.Render) }
+            s.window = ui.app.Size { w, h }
+        }
+        .Shots(m) => update_shots(mut s, move m, mut cmds)
         .Dragging(on) => s.dragging = on
         .Show(page) => {
             go(mut s, page)

@@ -1,0 +1,554 @@
+/// Screenshots: choosing what to capture, the editor, and reading text from the screen.
+namespace complete_blood_work.app
+
+/// What happens with the part of the screen that was picked.
+@derive(Copy, Eq, Show)
+pub enum Goal { Edit, Read }
+
+/// Work for `main`, in order.
+@derive(Eq, Show)
+pub enum ShotJob {
+    Freeze
+    Thaw
+    UseArea { screen: u64, x: f32, y: f32, w: f32, h: f32 }
+    ReadArea { screen: u64, x: f32, y: f32, w: f32, h: f32 }
+    UseWindow(u64)
+    UseFile(str)
+    ReadFile(str)
+    ChooseFile(Goal)
+    Paste
+    Render
+    Copy
+    Save
+    ReadPicture
+    PrivacySettings
+}
+
+/// Where the pointer is while picking. `x` is negative before it has moved.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub screen: u64 = 0, pub x: f32 = -1.0, pub y: f32 = -1.0 }
+
+pub struct Shots {
+    pub editor: Option<complete_blood_work.shots.Editor> = .None
+    pub goal: Goal = .Edit
+    pub whole: bool = false
+    /// Seconds to wait before the picture is taken.
+    pub wait: u64 = 0
+    pub waiting: u64 = 0
+    /// The frozen screens to pick from, while the picker is open.
+    pub found: Option<complete_blood_work.shots.Found> = .None
+    pub at: Spot = Spot {}
+    pub from: Option<(f32, f32)> = .None
+    pub blocked: bool = false
+    pub reading: bool = false
+    pub words: Option<str> = .None
+    pub hotkey: bool = false
+}
+
+pub enum ShotMsg {
+    Take { goal: Goal, whole: bool }
+    Wait(u64)
+    Tick(u64)
+    Cancel
+    Blocked
+    Found(complete_blood_work.shots.Found)
+    Hover { screen: u64, x: f32, y: f32 }
+    Press { screen: u64, x: f32, y: f32 }
+    Release { screen: u64, x: f32, y: f32 }
+    Ready { w: f32, h: f32 }
+    Failed(str)
+    ChooseFile(Goal)
+    Paste
+    Pick(complete_blood_work.shots.Tool)
+    Color(u32)
+    Weight(u64)
+    Background(u64)
+    Text(str)
+    Down { x: f32, y: f32 }
+    Drag { x: f32, y: f32, straight: bool }
+    Up
+    Undo
+    Redo
+    Delete
+    Uncrop
+    Copy
+    Save
+    Read
+    Words(str)
+    CloseWords
+    Discard
+    PrivacySettings
+}
+
+pub fn words_id() -> ui.Id { ui.key("root").child("content").child("options").child("words") }
+
+/// Opens the files that were dropped, if this tool can use them.
+priv fn open_dropped(mut s: State, goal: Goal) {
+    if s.files.is_empty() { return }
+    let path = s.files[0].clone()
+    s.files.clear()
+    if goal == .Read {
+        s.shots.reading = true
+        s.todo.shots.push(.ReadFile(path))
+    } else {
+        s.todo.shots.push(.UseFile(path))
+    }
+}
+
+priv fn start_capture(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.notice = ""
+    s.shots.blocked = false
+    s.shots.waiting = s.shots.wait
+    if s.shots.wait == 0 { s.todo.shots.push(.Freeze) } else { cmds.after(std.time.millis(1000), .Shots(.Tick(s.shots.wait - 1))) }
+}
+
+/// The corner nearest the start, and the size, of the area between two points.
+pub fn area(a: (f32, f32), b: (f32, f32)) -> (f32, f32, f32, f32) {
+    let (l, r) = if a.0 < b.0 { (a.0, b.0) } else { (b.0, a.0) }
+    let (t, u) = if a.1 < b.1 { (a.1, b.1) } else { (b.1, a.1) }
+    (l, t, r - l, u - t)
+}
+
+priv fn close_picker(mut s: State) {
+    s.shots.found = .None
+    s.shots.from = .None
+}
+
+priv fn use_area(mut s: State, screen: u64, x: f32, y: f32, w: f32, h: f32) {
+    if s.shots.goal == .Read {
+        s.shots.reading = true
+        s.todo.shots.push(.ReadArea { screen, x, y, w, h })
+    } else {
+        s.todo.shots.push(.UseArea { screen, x, y, w, h })
+    }
+}
+
+/// A drag takes that area. A click takes the window under the pointer, or else the screen.
+priv fn release(mut s: State, screen: u64, x: f32, y: f32) {
+    let .Some(found) = s.shots.found.clone() else { return }
+    let .Some(from) = s.shots.from else { return }
+    let on = found.screens[screen]
+    let (l, t, w, h) = area(from, (x, y))
+    if !s.shots.whole && (w >= 5.0 || h >= 5.0) {
+        use_area(mut s, screen, l, t, if w < 1.0 { 1.0 } else { w }, if h < 1.0 { 1.0 } else { h })
+    } else if !s.shots.whole && found.window_at(screen, x, y) is .Some(i) {
+        let win = found.windows[i]
+        if s.shots.goal == .Read {
+            use_area(mut s, screen, win.x - on.x, win.y - on.y, win.w, win.h)
+        } else {
+            s.todo.shots.push(.UseWindow(win.id))
+        }
+    } else {
+        use_area(mut s, screen, 0.0, 0.0, on.w, on.h)
+    }
+    s.todo.shots.push(.Thaw)
+    close_picker(mut s)
+}
+
+pub fn update_shots(mut s: State, move msg: ShotMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Take { goal, whole } => {
+            if s.shots.found.is_some() || s.shots.waiting > 0 { return }
+            s.shots.goal = goal
+            s.shots.whole = whole
+            start_capture(mut s, mut cmds)
+        }
+        .Wait(n) => s.shots.wait = n
+        .Tick(left) => {
+            if s.shots.waiting == 0 { return }
+            s.shots.waiting = left
+            if left == 0 { s.todo.shots.push(.Freeze) } else { cmds.after(std.time.millis(1000), .Shots(.Tick(left - 1))) }
+        }
+        .Cancel => {
+            s.shots.waiting = 0
+            if s.shots.found.is_some() { s.todo.shots.push(.Thaw) }
+            close_picker(mut s)
+        }
+        .Blocked => {
+            s.shots.blocked = true
+            go(mut s, .Tool(if s.shots.goal == .Read { .CopyText } else { .Screenshot }))
+            show(mut s, mut cmds)
+        }
+        .Found(found) => {
+            if s.shots.whole && found.screens.len() == 1 {
+                let on = found.screens[0]
+                use_area(mut s, 0, 0.0, 0.0, on.w, on.h)
+                s.todo.shots.push(.Thaw)
+                return
+            }
+            s.shots.at = Spot {}
+            s.shots.from = .None
+            s.shots.found = .Some(found)
+        }
+        .Hover { screen, x, y } => s.shots.at = Spot { screen, x, y }
+        .Press { screen, x, y } => {
+            s.shots.at = Spot { screen, x, y }
+            s.shots.from = .Some((x, y))
+        }
+        .Release { screen, x, y } => release(mut s, screen, x, y)
+        .Ready { w, h } => {
+            s.shots.editor = .Some(complete_blood_work.shots.Editor.new(w, h))
+            s.shots.words = .None
+            go(mut s, .Tool(.Screenshot))
+            show(mut s, mut cmds)
+            s.todo.shots.push(.Render)
+        }
+        .Failed(why) => {
+            s.shots.reading = false
+            s.notice = why
+            show(mut s, mut cmds)
+        }
+        .ChooseFile(goal) => s.todo.shots.push(.ChooseFile(goal))
+        .Paste => s.todo.shots.push(.Paste)
+        .Read => {
+            s.shots.reading = true
+            s.todo.shots.push(.ReadPicture)
+        }
+        .Words(text) => {
+            s.shots.reading = false
+            if s.shots.editor.is_none() || s.page != .Tool(.Screenshot) { go(mut s, .Tool(.CopyText)) }
+            if std.text.trim(text).is_empty() {
+                s.notice = "No words were found there."
+            } else {
+                s.notice = ""
+                s.todo.copy = .Some(text.clone())
+                s.shots.words = .Some(text)
+            }
+            show(mut s, mut cmds)
+        }
+        .CloseWords => s.shots.words = .None
+        .Discard => {
+            s.shots.editor = .None
+            s.shots.words = .None
+        }
+        .Copy => s.todo.shots.push(.Copy)
+        .Save => s.todo.shots.push(.Save)
+        .PrivacySettings => s.todo.shots.push(.PrivacySettings)
+        rest => {
+            let .Some(e) = std.mem.replace(mut s.shots.editor, .None) else { return }
+            edit(mut e, move rest)
+            if e.text().is_some() { cmds.focus(words_id()) }
+            s.shots.editor = .Some(move e)
+            s.todo.shots.push(.Render)
+        }
+    }
+}
+
+priv fn edit(mut e: complete_blood_work.shots.Editor, move msg: ShotMsg) {
+    match move msg {
+        .Pick(tool) => e.pick(tool)
+        .Color(c) => e.set_color(c)
+        .Weight(w) => e.set_weight(w)
+        .Background(i) => e.set_background(i)
+        .Text(text) => e.set_text(text)
+        .Down { x, y } => { let (px, py) = e.to_picture(x, y); e.down(px, py) }
+        .Drag { x, y, straight } => { let (px, py) = e.to_picture(x, y); e.drag_to(px, py, straight) }
+        .Up => e.up()
+        .Undo => e.undo()
+        .Redo => e.redo()
+        .Delete => e.delete()
+        .Uncrop => e.uncrop()
+        _ => {}
+    }
+}
+
+/// The largest size with the picture's shape that fits, without blowing small pictures up.
+pub fn fit(w: f32, h: f32, max_w: f32, max_h: f32) -> (f32, f32) {
+    let k = std.num.min<f32>(1.0, std.num.min<f32>(max_w / w, max_h / h))
+    (w * k, h * k)
+}
+
+/// Points on screen that the preview takes up.
+pub fn stage_size(s: State, e: complete_blood_work.shots.Editor) -> (f32, f32) {
+    let (w, h) = e.preview_size()
+    fit(w, h, s.window.w - SIDEBAR_W - 64.0, s.window.h - TITLEBAR_H - 20.0 - 162.0)
+}
+
+pub fn stage_slot() -> Option<ui.ExternalSlot> { ui.ExternalSlot.new(1) }
+
+priv struct ToolButton { tool: complete_blood_work.shots.Tool, icon: str, name: str, hint: str }
+
+priv const TOOLS: [ToolButton; 12] = [
+    ToolButton { tool: .Select, icon: "cursorarrow", name: "Select", hint: "Click a mark to move it, recolor it or delete it" },
+    ToolButton { tool: .Draw(.Arrow), icon: "arrow.up.right", name: "Arrow", hint: "Drag to point at something" },
+    ToolButton { tool: .Draw(.Text), icon: "textformat", name: "Text", hint: "Click where the words should go, then type" },
+    ToolButton { tool: .Draw(.Number), icon: "1.circle.fill", name: "Step number", hint: "Click to add 1, 2, 3 and so on" },
+    ToolButton { tool: .Draw(.Box), icon: "rectangle", name: "Box", hint: "Drag to draw a box. Hold Shift for a square" },
+    ToolButton { tool: .Draw(.Oval), icon: "circle", name: "Oval", hint: "Drag to draw an oval. Hold Shift for a circle" },
+    ToolButton { tool: .Draw(.Line), icon: "line.diagonal", name: "Line", hint: "Drag to draw a line. Hold Shift to keep it level" },
+    ToolButton { tool: .Draw(.Pen), icon: "pencil.tip", name: "Pen", hint: "Drag to draw by hand" },
+    ToolButton { tool: .Draw(.Marker), icon: "highlighter", name: "Highlighter", hint: "Drag over words to highlight them" },
+    ToolButton { tool: .Draw(.Blur), icon: "square.grid.3x3.fill", name: "Blur", hint: "Drag over something to blur it" },
+    ToolButton { tool: .Draw(.Cover), icon: "rectangle.fill", name: "Cover up", hint: "Drag to hide something completely. Safest for private details" },
+    ToolButton { tool: .Crop, icon: "crop", name: "Crop", hint: "Drag over the part you want to keep" },
+]
+
+priv fn screenshot_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    if s.shots.editor is .Some(e) { editor_page(s, e, t, mut v) } else { capture_page(s, .Edit, t, mut v) }
+}
+
+/// One of the big choices on the capture pages.
+priv fn choice(key: str, icon: str, title: str, sub: str, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let box = v.style(ui.Style {
+        bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), border: .Some(t.border), border_w: 1.0
+        radius: 13.0, pad: ui.Insets.all(18.0)
+    })
+    let mark = v.style(ui.Style { color: .Some(t.accent) })
+    let name = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    v.col(key, ui.Box { gap: 10.0, style: box }) { mut v =>
+        v.on_click(move msg)
+        v.describe(ui.SELECTABLE, "")
+        v.system_symbol_styled("icon", icon, 34.0, 26.0, 1, .StyleInk, mark)
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("title", title, name)
+            v.text("sub", sub, small)
+        }
+    }
+}
+
+priv const WAITS: [u64; 4] = [0, 3, 5, 10]
+
+priv fn capture_page(s: State, goal: Goal, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    if s.shots.blocked { blocked_card(s, t, mut v) }
+    v.grid("choices", ui.Box { gap: 12.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
+        choice("area", "rectangle.dashed", "Area or window", "Drag over an area, or click a window", t, mut v, .Shots(.Take { goal, whole: false }))
+        choice("screen", "display", "Whole screen", "Everything you can see right now", t, mut v, .Shots(.Take { goal, whole: true }))
+    }
+    v.row("wait", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        let at: u64 = 0
+        for i in 0..WAITS.len() { if WAITS[i] == s.shots.wait { at = i } }
+        if s.shots.waiting > 0 {
+            v.text("label", "Taking the picture in ${s.shots.waiting}…", ink(mut v, t.text, 15.0, ui.FACE_MEDIUM))
+            v.describe_live_polite()
+            ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme(s), .Shots(.Cancel))
+        } else {
+            v.text("label", "Wait first", small)
+            ui.kit.segments(mut v, "seconds", ["No", "3 seconds", "5 seconds", "10 seconds"], at, 380.0, theme(s)) { i => Msg.Shots(.Wait(WAITS[i])) }
+        }
+    }
+    v.row("open", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        ui.kit.button(mut v, "file", "Open a picture…", ui.kit.ButtonStyle {}, theme(s), .Shots(.ChooseFile(goal)))
+        if goal == .Edit { ui.kit.button(mut v, "paste", "Paste a picture", ui.kit.ButtonStyle {}, theme(s), .Shots(.Paste)) }
+        v.text("status", if s.shots.reading { "Reading the words…" } else { s.toast }, small)
+        v.describe_live_polite()
+    }
+    if s.shots.words is .Some(words) { words_card(s, words, t, mut v) } else {
+        v.text("note", if goal == .Edit && s.shots.hotkey { "Press Control + Option + 4 from any app to start right away." } else { "Everything stays on this Mac." }, small)
+        v.spacer("rest", .Fill, .Fill)
+    }
+}
+
+priv fn blocked_card(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let text = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.col("blocked", ui.Box { gap: 12.0, style: card(t, mut v) }) { mut v =>
+        v.text("title", "Your Mac needs your OK first", title)
+        v.text("text", "macOS hides your screen from apps until you allow it. Open System Settings, turn on Complete Blood Work under Screen Recording, then let macOS reopen the app. Nothing you capture leaves this Mac.", text)
+        v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
+            ui.kit.button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Shots(.PrivacySettings))
+        }
+    }
+}
+
+priv fn words_card(s: State, words: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let text = ink(mut v, t.text, 14.0, ui.FACE_REGULAR)
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.col("found", ui.Box { h: .Fill, gap: 12.0, style: card(t, mut v) }) { mut v =>
+        v.row("top", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.text("title", "The words are copied. Paste them anywhere.", small)
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            ui.kit.button(mut v, "copy", "Copy again", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Copy(words.clone()))
+            ui.kit.button(mut v, "close", "Close", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Shots(.CloseWords))
+        }
+        v.scroll("scroll", ui.Box { h: .Fill }) { mut v => v.text("words", words, text) }
+    }
+}
+
+priv fn editor_page(s: State, e: complete_blood_work.shots.Editor, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    v.row("tools", ui.Box { h: .Fixed(34.0), gap: 4.0, align: .Center }) { mut v =>
+        for b in TOOLS { square(b.name, b.icon, b.tool == e.tool, false, t, mut v, .Shots(.Pick(b.tool))) }
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        square("Undo", "arrow.uturn.backward", false, !e.can_undo(), t, mut v, .Shots(.Undo))
+        square("Redo", "arrow.uturn.forward", false, !e.can_redo(), t, mut v, .Shots(.Redo))
+    }
+    v.row("options", ui.Box { h: .Fixed(36.0), gap: 8.0, align: .Center }) { mut v =>
+        if e.text() is .Some(words) {
+            entry("words", "Type your text here", words, .Fixed(200.0), t, mut v) { move text => .Shots(.Text(move text)) }
+        } else {
+            v.row("backgrounds", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                for i in 0..complete_blood_work.shots.BACKGROUNDS.len() { background_swatch(i, i == e.background, t, mut v) }
+            }
+        }
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        for c in complete_blood_work.shots.COLORS { color_swatch(c, c == e.color, t, mut v) }
+        ui.kit.segments(mut v, "weight", ["Thin", "Medium", "Thick"], e.weight, 190.0, theme(s)) { i => Msg.Shots(.Weight(i)) }
+    }
+    if s.shots.words is .Some(words) { words_card(s, words, t, mut v) } else {
+        v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => stage(s, e, t, mut v) }
+    }
+    v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Shots(.Copy))
+        ui.kit.button(mut v, "save", "Save…", ui.kit.ButtonStyle {}, theme(s), .Shots(.Save))
+        ui.kit.button(mut v, "read", if s.shots.reading { "Reading…" } else { "Copy the words" }, ui.kit.ButtonStyle { disabled: s.shots.reading }, theme(s), .Shots(.Read))
+        ui.kit.button(mut v, "new", "Start over", ui.kit.ButtonStyle { kind: .Ghost }, theme(s), .Shots(.Discard))
+        v.text("hint", if s.toast.is_empty() { hint(e) } else { s.toast }, small)
+        v.describe_live_polite()
+        if e.selected.is_some() { ui.kit.button(mut v, "delete", "Delete mark", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, theme(s), .Shots(.Delete)) }
+        if e.tool == .Crop && e.doc.cw > 0.0 { ui.kit.button(mut v, "uncrop", "Remove crop", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Shots(.Uncrop)) }
+    }
+    v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Shots(.Undo))
+    v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Shots(.Redo))
+    v.key(ui.KeyIn.Char { ch: 'c' }, ui.Mods { cmd: true }, .Shots(.Copy))
+    v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true }, .Shots(.Save))
+    v.key(.Backspace, ui.Mods {}, .Shots(.Delete))
+}
+
+priv fn hint(e: complete_blood_work.shots.Editor) -> str {
+    for b in TOOLS { if b.tool == e.tool { return b.hint.clone() } }
+    ""
+}
+
+priv fn square(name: str, icon: str, on: bool, off: bool, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let box = v.style(ui.Style {
+        bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.text.with_alpha(0.08) })
+        radius: 8.0, opacity: if off { 0.35 } else { 1.0 }
+    })
+    let mark = v.style(ui.Style { color: .Some(if on { ui.Color.from_rgb(0xffffff, 1.0) } else { t.text }) })
+    v.row(name, ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: box }) { mut v =>
+        v.on_click(move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+        v.system_symbol_styled("icon", icon, 22.0, 15.0, 1, .StyleInk, mark)
+    }
+}
+
+priv fn color_swatch(c: u32, on: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+    let box = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(c, 1.0)), radius: 10.0, border: .Some(if on { t.accent } else { t.border }), border_w: if on { 3.0 } else { 1.0 }
+    })
+    v.row("color$c", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: box }) { mut v =>
+        v.on_click(.Shots(.Color(c)))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Color")
+    }
+}
+
+priv fn background_swatch(i: u64, on: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+    let (a, b) = complete_blood_work.shots.BACKGROUNDS[i]
+    let edge = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.border }), radius: 9.0, pad: ui.Insets.all(2.5) })
+    v.row("background$i", ui.Box { w: .Fixed(32.0), h: .Fixed(28.0), style: edge }) { mut v =>
+        v.on_click(.Shots(.Background(i)))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if i == 0 { "No background" } else { "Background $i" })
+        let fill = if i == 0 { v.style(ui.Style { bg: .Some(t.surface), radius: 6.5, border: .Some(t.border), border_w: 1.0 }) } else {
+            v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(a, 1.0), to: ui.Color.from_rgb(b, 1.0) }), radius: 6.5 })
+        }
+        let none = v.style(ui.Style { color: .Some(t.muted) })
+        v.row("fill", ui.Box { h: .Fill, align: .Center, justify: .Center, style: fill }) { mut v =>
+            if i == 0 { v.system_symbol_styled("none", "nosign", 14.0, 11.0, 1, .StyleInk, none) }
+        }
+    }
+}
+
+/// The picture, with the selection or the crop drawn over it.
+priv fn stage(s: State, e: complete_blood_work.shots.Editor, t: ui.Theme, mut v: ui.View<Msg>) {
+    let (w, h) = stage_size(s, e)
+    v.stack("picture", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        if stage_slot() is .Some(slot) {
+            v.image("image", ui.Size { w, h }, ui.ImageId.external(slot))
+            v.describe_image("Your picture")
+        }
+        v.canvas("over", ui.Size { w, h }) { mut c, _time =>
+            if e.tool == .Crop && e.doc.cw > 0.0 {
+                let (l, t0) = e.to_preview(e.doc.cx, e.doc.cy)
+                let (r, b) = e.to_preview(e.doc.cx + e.doc.cw, e.doc.cy + e.doc.ch)
+                shade_around(mut c, w, h, l * w, t0 * h, r * w, b * h)
+                outline(mut c, l * w, t0 * h, r * w, b * h, ui.Color.from_rgb(0xffffff, 1.0))
+            } else if e.selected is .Some(i) {
+                let (l, t0, r, b) = e.doc.marks[i].bounds()
+                let (l, t0) = e.to_preview(l, t0)
+                let (r, b) = e.to_preview(r, b)
+                outline(mut c, l * w - 5.0, t0 * h - 5.0, r * w + 5.0, b * h + 5.0, t.accent)
+            }
+        }
+    }
+    v.on_input { move ev =>
+        let (x, y) = (ev.x / ev.rect.w, ev.y / ev.rect.h)
+        match ev.kind {
+            .Down { button: .Left, .. } => .Send(.Shots(.Down { x, y }))
+            .Move => if e.dragging() { .Send(.Shots(.Drag { x, y, straight: ev.mods.shift })) } else { .Pass }
+            .Up { button: .Left } => .Send(.Shots(.Up))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn fill(mut c: ui.canvas.Ctx, l: f32, t: f32, r: f32, b: f32, ink: ui.Color) {
+    if r <= l || b <= t { return }
+    // One thick line, because two triangles leave a faint seam between them.
+    let y = (t + b) / 2.0
+    c.line(ui.canvas.Pt.new(l, y), ui.canvas.Pt.new(r, y), ui.canvas.StrokeStyle { width: b - t, ink })
+}
+
+priv fn shade_around(mut c: ui.canvas.Ctx, w: f32, h: f32, l: f32, t: f32, r: f32, b: f32) {
+    let dark = ui.Color.from_rgb(0x000000, 0.45)
+    fill(mut c, 0.0, 0.0, w, t, dark)
+    fill(mut c, 0.0, b, w, h, dark)
+    fill(mut c, 0.0, t, l, b, dark)
+    fill(mut c, r, t, w, b, dark)
+}
+
+priv fn outline(mut c: ui.canvas.Ctx, l: f32, t: f32, r: f32, b: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink }
+    c.line(ui.canvas.Pt.new(l, t), ui.canvas.Pt.new(r, t), st)
+    c.line(ui.canvas.Pt.new(r, t), ui.canvas.Pt.new(r, b), st)
+    c.line(ui.canvas.Pt.new(r, b), ui.canvas.Pt.new(l, b), st)
+    c.line(ui.canvas.Pt.new(l, b), ui.canvas.Pt.new(l, t), st)
+}
+
+/// The picker that covers one screen with its frozen picture.
+pub fn draw_picker(s: State, screen: u64, mut v: ui.View<Msg>) {
+    let .Some(found) = s.shots.found else { return }
+    if screen >= found.screens.len() { return }
+    let (w, h) = (found.screens[screen].w, found.screens[screen].h)
+    let here = s.shots.at.screen == screen && s.shots.at.x >= 0.0
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let label = ""
+    v.stack("root", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        if stage_slot() is .Some(slot) { v.image("still", ui.Size { w, h }, ui.ImageId.external(slot)) }
+        v.canvas("over", ui.Size { w, h }) { mut c, _time =>
+            if here && s.shots.from is .Some(from) && !s.shots.whole {
+                let (l, t, aw, ah) = area(from, (s.shots.at.x, s.shots.at.y))
+                shade_around(mut c, w, h, l, t, l + aw, t + ah)
+                outline(mut c, l, t, l + aw, t + ah, white)
+            } else if here && !s.shots.whole && found.window_at(screen, s.shots.at.x, s.shots.at.y) is .Some(i) {
+                let on = found.screens[screen]
+                let win = found.windows[i]
+                let (l, t) = (win.x - on.x, win.y - on.y)
+                shade_around(mut c, w, h, l, t, l + win.w, t + win.h)
+                outline(mut c, l, t, l + win.w, t + win.h, white)
+            } else if !(here && s.shots.whole) {
+                fill(mut c, 0.0, 0.0, w, h, ui.Color.from_rgb(0x000000, 0.3))
+            }
+        }
+        if s.shots.from is .Some(from) && here {
+            let (_, _, aw, ah) = area(from, (s.shots.at.x, s.shots.at.y))
+            label = "${std.f32.round(aw).to_u64()} × ${std.f32.round(ah).to_u64()}"
+        } else {
+            label = if s.shots.whole { "Click the screen you want. Press Escape to cancel." } else { "Drag over an area, or click a window. Press Escape to cancel." }
+        }
+        v.col("help", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 64.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            let pill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x111113, 0.92)), radius: 17.0, pad: ui.Insets.xy(18.0, 8.0) })
+            let text = v.style(ui.Style { color: .Some(white), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) })
+            v.row("pill", ui.Box { w: .Hug, style: pill }) { mut v => v.text("text", label, text) }
+        }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { button: .Left, .. } => .Send(.Shots(.Press { screen, x: ev.x, y: ev.y }))
+            .Move => .Send(.Shots(.Hover { screen, x: ev.x, y: ev.y }))
+            .Up { button: .Left } => .Send(.Shots(.Release { screen, x: ev.x, y: ev.y }))
+            _ => .Pass
+        }
+    }
+}

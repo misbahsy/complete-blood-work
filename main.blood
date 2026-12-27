@@ -1,19 +1,100 @@
 namespace complete_blood_work
 
 priv const HOTKEY_ID: u32 = 1
+priv const SHOT_HOTKEY_ID: u32 = 2
+priv const CANCEL_HOTKEY_ID: u32 = 3
+priv const KEY_4: u32 = 21
+priv const KEY_ESCAPE: u32 = 53
 
-priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell } {
+/// The first screen is the one at 0, 0.
+priv fn main_height(found: complete_blood_work.shots.Found) -> f32 {
+    for on in found.screens { if on.x == 0.0 && on.y == 0.0 { return on.h } }
+    found.screens[0].h
+}
+
+priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots } {
     match event {
         complete_blood_work.native.TOGGLE => .Toggle
         complete_blood_work.native.OPEN => .Open
         complete_blood_work.native.SETTINGS => .Show(.Settings)
         complete_blood_work.native.QUIT => .Quit
         complete_blood_work.native.DROP => .Files(complete_blood_work.native.take_dropped())
+        complete_blood_work.native.SCREENS => match try std.json.decode<complete_blood_work.shots.Found>(complete_blood_work.native.take_result()) {
+            .Ok(found) => .Shots(.Found(found))
+            .Err(_) => .Shots(.Failed("The screen could not be captured. Please try again."))
+        }
+        complete_blood_work.native.PICTURE => picture_ready()
+        complete_blood_work.native.TEXT => .Shots(.Words(complete_blood_work.native.take_result()))
+        complete_blood_work.native.FAILED => .Shots(.Failed(complete_blood_work.native.take_result()))
         complete_blood_work.native.DRAG_IN => .Dragging(true)
         _ => .Dragging(false)
     }
 }
 
+priv fn picture_ready() -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shots } {
+    let size = complete_blood_work.native.Shots.size()
+    .Shots(.Ready { w: (size >> 32).to_f32(), h: (size & 0xffffffff).to_f32() })
+}
+
+priv const PICTURE_FILES: [str; 10] = ["png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "gif", "bmp", "webp"]
+
+/// Does one piece of screenshot work. The answer, if there is one, is the message to send next.
+priv fn do_shot(mut s: complete_blood_work.app.State, job: complete_blood_work.app.ShotJob) -> Option<complete_blood_work.app.Msg> needs { complete_blood_work.native.Shots, ui.desktop.Host } {
+    let no_picture: complete_blood_work.app.Msg = .Shots(.Failed("That picture could not be opened."))
+    let nothing_to_read: complete_blood_work.app.Msg = .Shots(.Failed("That picture could not be read."))
+    match job {
+        .Freeze => if complete_blood_work.native.Shots.allowed() == 1 { complete_blood_work.native.Shots.freeze() } else {
+            complete_blood_work.native.Shots.ask()
+            return .Some(.Shots(.Blocked))
+        }
+        .Thaw => complete_blood_work.native.Shots.thaw()
+        .UseArea { screen, x, y, w, h } => {
+            let ok = complete_blood_work.native.Shots.use_area(screen, x.to_f64(), y.to_f64(), w.to_f64(), h.to_f64())
+            return .Some(if ok == 1 { picture_ready() } else { no_picture })
+        }
+        .ReadArea { screen, x, y, w, h } => {
+            let ok = complete_blood_work.native.Shots.read_area(screen, x.to_f64(), y.to_f64(), w.to_f64(), h.to_f64())
+            if ok != 1 { return .Some(nothing_to_read) }
+        }
+        .UseWindow(id) => complete_blood_work.native.Shots.use_window(id)
+        .UseFile(path) => return .Some(if complete_blood_work.native.Shots.use_file(path) == 1 { picture_ready() } else { no_picture })
+        .ReadFile(path) => if complete_blood_work.native.Shots.read_file(path) != 1 { return .Some(nothing_to_read) }
+        .ReadPicture => if complete_blood_work.native.Shots.read_text() != 1 { return .Some(nothing_to_read) }
+        .ChooseFile(goal) => {
+            let kinds: Vec<str> = []
+            for kind in PICTURE_FILES { kinds.push(kind.clone()) }
+            let picked = try ui.desktop.open_files(ui.desktop.OpenFileOptions { allowed_extensions: kinds })
+            if picked is .Ok(.Some(paths)) && !paths.is_empty() {
+                if goal == .Read { s.shots.reading = true }
+                return do_shot(mut s, if goal == .Read { .ReadFile(paths[0].clone()) } else { .UseFile(paths[0].clone()) })
+            }
+            if picked is .Err(_) { return .Some(no_picture) }
+        }
+        .Paste => return .Some(if complete_blood_work.native.Shots.use_clipboard() == 1 { picture_ready() } else {
+            .Shots(.Failed("There is no picture to paste. Copy one first, then try again."))
+        })
+        .Copy => if s.shots.editor is .Some(e) {
+            let ok = complete_blood_work.native.Shots.copy(complete_blood_work.shots.encode(e.doc))
+            return .Some(.Toast(if ok == 1 { "Copied" } else { "Could not copy" }))
+        }
+        .Save => if s.shots.editor is .Some(e) {
+            let options = ui.desktop.SaveFileOptions { default_name: .Some("Screenshot.png"), allowed_extensions: ["png", "jpg", "jpeg"] }
+            let picked = try ui.desktop.save_file(options)
+            match picked {
+                .Ok(.Some(path)) => match complete_blood_work.native.Shots.save(complete_blood_work.shots.encode(e.doc), path) {
+                    1 => return .Some(.Toast("Saved"))
+                    2 => return .Some(.Notice("That would replace your original picture. Please pick another name."))
+                    _ => return .Some(.Notice("The picture could not be saved there. Try another folder."))
+                }
+                .Ok(.None) => {}
+                .Err(_) => return .Some(.Notice("The picture could not be saved there. Try another folder."))
+            }
+        }
+        .PrivacySettings => complete_blood_work.native.Shots.open_privacy_settings()
+        .Render => {}
+    }
+    .None
+}
 
 /// Asks where to save the picture. False means it failed; cancelling counts as fine.
 priv fn save_picture(png: [u8]) -> bool needs { ui.desktop.Host, std.sys.Fs } {
@@ -26,25 +107,32 @@ priv fn save_picture(png: [u8]) -> bool needs { ui.desktop.Host, std.sys.Fs } {
     }
 }
 
+priv fn render_wanted(jobs: [complete_blood_work.app.ShotJob]) -> bool {
+    for job in jobs { if job is .Render { return true } }
+    false
+}
+
 priv const QR_SCALE: u64 = 12
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, complete_blood_work.native.Shell, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
+    provide { ui.WindowHost, ui.MacUnsafeHost, complete_blood_work.native.Shell, complete_blood_work.native.Shots, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
         let file = complete_blood_work.settings.path(std.sys.Env.var("HOME") ?? "")
         let s = complete_blood_work.app.State.new(complete_blood_work.settings.load(file))
         s.visible = true
         let fd: i32 = -1
         let bound: complete_blood_work.settings.Shortcut = .Off
         let in_dock = true
+        let picking = false
+        let bound_stills: u64 = 0
         let qr: Option<complete_blood_work.qr.Code> = .None
 
-        let r = ui.app.Runner.open<ui.app.Main, complete_blood_work.app.Msg>()
+        let r = ui.app.Runner.open<complete_blood_work.app.Win, complete_blood_work.app.Msg>()
         defer r.close()
         r.set_quit_policy(.Explicit)
         while r.next(
             mut s,
             { s, mut sh =>
-                sh.window_with(ui.app.MAIN, "Complete Blood Work", ui.app.WindowSpec {
+                sh.window_with(complete_blood_work.app.Win.Main, "Complete Blood Work", ui.app.WindowSpec {
                     kind: .Standard {
                         initial_size: ui.app.Size { w: 880.0, h: 600.0 }
                         min: .Some(ui.app.Size { w: 820.0, h: 540.0 })
@@ -54,14 +142,27 @@ pub fn main() -> u8 {
                     theme: complete_blood_work.app.theme(s)
                 })
                 sh.on_close(.Hide)
-                sh.on_change { info => .Focused(info.focused) }
+                sh.on_change { info => .Changed { w: info.w, h: info.h, focused: info.focused } }
                 if fd >= 0 { sh.fd(fd, .Native) }
                 if s.awake_until is .Some(.Some(end)) {
                     sh.at("awake", end, .AwakeDone)
                     if s.visible { sh.every("clock", std.time.millis(10_000), .Clock) }
                 }
+                if s.shots.found is .Some(found) {
+                    for i in 0..found.screens.len() {
+                        let on = found.screens[i]
+                        // macOS places windows from the bottom left of the first screen.
+                        sh.window_with(complete_blood_work.app.Win.Picker(i), "Pick an area", ui.app.WindowSpec {
+                            kind: .OverlayHud {
+                                size: ui.app.Size { w: on.w, h: on.h }
+                                origin: .Some(ui.app.Point { x: on.x, y: main_height(found) - on.y - on.h })
+                                level: .ScreenSaver
+                            }
+                        })
+                    }
+                }
             },
-            { _id, s, mut v => complete_blood_work.app.draw(s, mut v) },
+            { id, s, mut v => match id { .Main => complete_blood_work.app.draw(s, mut v), .Picker(i) => complete_blood_work.app.draw_picker(s, i, mut v) } },
             { mut s, move msg, mut cmds =>
                 if msg is .Native {
                     loop {
@@ -75,21 +176,24 @@ pub fn main() -> u8 {
             },
         ) {
             if fd < 0 {
-                if !r.is_open(ui.app.MAIN) { return 2 }
+                if !r.is_open(complete_blood_work.app.Win.Main) { return 2 }
                 fd = complete_blood_work.native.Shell.start()
                 if fd < 0 { return 3 }
                 let _ = complete_blood_work.native.Shell.accept_drops()
+                let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w =>
+                    s.shots.hotkey = w.register_hotkey(SHOT_HOTKEY_ID, KEY_4, ui.Mods { ctrl: true, opt: true })
+                }
                 r.wake_now()
             }
             // The Dock shows the app only while its window is open.
             if in_dock != s.visible {
                 in_dock = s.visible
-                let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_dock_icon_visible(in_dock) }
+                let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => let _ = w.set_dock_icon_visible(in_dock) }
             }
             if bound != s.prefs.shortcut {
                 bound = s.prefs.shortcut
                 let ok = true
-                let _ = r.with_window(ui.app.MAIN) { mut w =>
+                let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w =>
                     let _ = w.unregister_hotkey(HOTKEY_ID)
                     if bound.key() is .Some((code, mods)) { ok = w.register_hotkey(HOTKEY_ID, code, mods) }
                 }
@@ -99,9 +203,26 @@ pub fn main() -> u8 {
                 }
             }
 
+            // The picker never becomes the active window, so Escape has to be a global shortcut meanwhile.
+            if picking != s.shots.found.is_some() {
+                picking = !picking
+                let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w =>
+                    if picking { let _ = w.register_hotkey(CANCEL_HOTKEY_ID, KEY_ESCAPE, ui.Mods {}) } else { let _ = w.unregister_hotkey(CANCEL_HOTKEY_ID) }
+                }
+                bound_stills = 0
+            }
+            if picking && complete_blood_work.app.stage_slot() is .Some(slot) && s.shots.found is .Some(found) {
+                while bound_stills < found.screens.len() && r.is_open(complete_blood_work.app.Win.Picker(bound_stills)) {
+                    let still = complete_blood_work.native.Shots.still(bound_stills)
+                    let _ = r.with_window(complete_blood_work.app.Win.Picker(bound_stills)) { mut w => let _ = w.bind_external(slot, .PixelBuffer, still, false) }
+                    r.invalidate(complete_blood_work.app.Win.Picker(bound_stills))
+                    bound_stills += 1
+                }
+            }
+
             let todo = std.mem.replace(mut s.todo, complete_blood_work.app.Todo {})
             let toast = ""
-            if todo.raise { let _ = r.with_window(ui.app.MAIN) { mut w => w.set_visible(true) } }
+            if todo.raise { let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => w.set_visible(true) } }
             if todo.save {
                 let saved = try complete_blood_work.settings.save(file, s.prefs)
                 if saved.is_err() {
@@ -117,7 +238,7 @@ pub fn main() -> u8 {
                 r.invalidate_all()
             }
             if todo.qr {
-                if s.qr_image is .Some(old) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(old) } }
+                if s.qr_image is .Some(old) { let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => w.release_image(old) } }
                 s.qr_image = .None
                 s.qr_problem = ""
                 qr = .None
@@ -125,7 +246,7 @@ pub fn main() -> u8 {
                 match made {
                     .Ok(code) => {
                         let (pixels, side) = complete_blood_work.app.qr_pixels(code, QR_SCALE)
-                        let _ = r.with_window(ui.app.MAIN) { mut w => s.qr_image = .Some(w.upload_image(pixels, side, side)) }
+                        let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => s.qr_image = .Some(w.upload_image(pixels, side, side)) }
                         qr = .Some(code.clone())
                     }
                     .Err(.TooLong) => s.qr_problem = "That is too much text for one QR code. Try something shorter."
@@ -133,8 +254,25 @@ pub fn main() -> u8 {
                 }
                 r.invalidate_all()
             }
+            for job in todo.shots {
+                if do_shot(mut s, job) is .Some(next) {
+                    let _ = r.send(mut s, complete_blood_work.app.Win.Main, next) { mut s, move msg, mut cmds =>
+                        complete_blood_work.app.update(mut s, move msg, mut cmds)
+                    }
+                }
+                r.wake_now()
+            }
+            if render_wanted(todo.shots) && s.shots.editor is .Some(e) && complete_blood_work.app.stage_slot() is .Some(slot) {
+                let doc = e.preview()
+                let (full, _) = e.preview_size()
+                let (shown, _) = complete_blood_work.app.stage_size(s, e)
+                doc.scale = std.num.min<f32>(1.0, shown * 2.0 / full)
+                let frame = complete_blood_work.native.Shots.render(complete_blood_work.shots.encode(doc))
+                let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => let _ = w.bind_external(slot, .PixelBuffer, frame, true) }
+                r.invalidate(complete_blood_work.app.Win.Main)
+            }
             if todo.copy is .Some(text) {
-                toast = if ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN), text) { "Copied" } else { "Could not copy" }
+                toast = if ui.engine.host_clipboard_write(r.window_handle(complete_blood_work.app.Win.Main), text) { "Copied" } else { "Could not copy" }
             }
             if todo.copy_secret is .Some(text) {
                 toast = if complete_blood_work.native.Shell.copy_secret(text) == 1 { "Copied" } else { "Could not copy" }
@@ -178,7 +316,7 @@ pub fn main() -> u8 {
                 r.invalidate_all()
             }
             if !toast.is_empty() {
-                let _ = r.send(mut s, ui.app.MAIN, .Toast(toast)) { mut s, move msg, mut cmds =>
+                let _ = r.send(mut s, complete_blood_work.app.Win.Main, .Toast(toast)) { mut s, move msg, mut cmds =>
                     complete_blood_work.app.update(mut s, move msg, mut cmds)
                 }
             }

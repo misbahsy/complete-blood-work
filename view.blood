@@ -37,6 +37,8 @@ priv fn color(id: complete_blood_work.catalog.ToolId) -> u32 {
         .Passwords => 0x2f9e44
         .Units => 0x1c7ed6
         .ScreenRecorder => 0xe03131
+        .Screenshot => 0x7c3aed
+        .CopyText => 0x0c8599
         _ => GRAY
     }
 }
@@ -89,6 +91,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
     }
     v.key(ui.KeyIn.Hotkey { id: 1 }, ui.Mods {}, .Toggle)
+    v.key(ui.KeyIn.Hotkey { id: 2 }, ui.Mods {}, .Shots(.Take { goal: .Edit, whole: false }))
+    v.key(ui.KeyIn.Hotkey { id: 3 }, ui.Mods {}, .Escape)
     v.key(.Escape, ui.Mods {}, .Escape)
     v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods { cmd: true }, .Show(.Settings))
 }

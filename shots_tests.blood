@@ -1,0 +1,152 @@
+namespace complete_blood_work.shots
+
+priv fn drawn(kind: Kind, x0: f32, y0: f32, x1: f32, y1: f32) -> Editor {
+    let e = Editor.new(1200.0, 800.0)
+    e.pick(.Draw(kind))
+    e.down(x0, y0)
+    e.drag_to(x1, y1, false)
+    e.up()
+    e
+}
+
+test "a drag draws a mark, and undo and redo take it away and back" {
+    let e = drawn(.Arrow, 10.0, 20.0, 300.0, 200.0)
+    assert e.doc.marks.len() == 1 && e.doc.marks[0].x1 == 300.0 && e.can_undo()
+    e.undo()
+    assert e.doc.marks.is_empty() && !e.can_undo() && e.can_redo()
+    e.redo()
+    assert e.doc.marks.len() == 1
+}
+
+test "a plain click leaves nothing behind" {
+    let e = drawn(.Box, 50.0, 50.0, 51.0, 51.0)
+    assert e.doc.marks.is_empty() && !e.can_undo()
+}
+
+test "numbers count up" {
+    let e = drawn(.Number, 50.0, 50.0, 50.0, 50.0)
+    e.down(200.0, 200.0)
+    e.up()
+    assert e.doc.marks[0].text == "1" && e.doc.marks[1].text == "2"
+}
+
+test "text without words goes away, text with words stays" {
+    let e = drawn(.Text, 50.0, 50.0, 50.0, 50.0)
+    assert e.text() is .Some(_)
+    e.pick(.Select)
+    assert e.doc.marks.is_empty()
+    e.pick(.Draw(.Text))
+    e.down(80.0, 80.0)
+    e.up()
+    e.set_text("Hello")
+    e.pick(.Select)
+    assert e.doc.marks.len() == 1 && e.doc.marks[0].text == "Hello"
+}
+
+test "select picks the top mark, moves it and deletes it" {
+    let e = drawn(.Cover, 100.0, 100.0, 300.0, 300.0)
+    e.pick(.Draw(.Blur))
+    e.down(200.0, 200.0)
+    e.drag_to(400.0, 400.0, false)
+    e.up()
+    assert e.hit(250.0, 250.0) == .Some(1) && e.hit(150.0, 150.0) == .Some(0) && e.hit(700.0, 700.0).is_none()
+    e.pick(.Select)
+    e.down(250.0, 250.0)
+    e.drag_to(260.0, 240.0, false)
+    e.drag_to(270.0, 230.0, false)
+    e.up()
+    assert e.doc.marks[1].x0 == 220.0 && e.doc.marks[1].y0 == 180.0 && e.doc.marks[1].x1 == 420.0
+    e.delete()
+    assert e.doc.marks.len() == 1 && e.selected.is_none()
+    e.undo()
+    e.undo()
+    assert e.doc.marks[1].x0 == 200.0
+}
+
+test "an empty box is picked by its edge, not its middle" {
+    let e = drawn(.Box, 100.0, 100.0, 500.0, 500.0)
+    assert e.hit(100.0, 300.0) == .Some(0) && e.hit(300.0, 300.0).is_none()
+}
+
+test "a pen mark is picked along its path and moves as a whole" {
+    let e = drawn(.Pen, 10.0, 10.0, 200.0, 10.0)
+    assert e.hit(100.0, 12.0) == .Some(0)
+    e.pick(.Select)
+    e.down(100.0, 10.0)
+    e.drag_to(100.0, 60.0, false)
+    e.up()
+    assert e.hit(100.0, 60.0) == .Some(0) && e.hit(100.0, 10.0).is_none()
+}
+
+test "shift keeps lines level and boxes square" {
+    let e = Editor.new(1200.0, 800.0)
+    e.pick(.Draw(.Line))
+    e.down(0.0, 100.0)
+    e.drag_to(300.0, 120.0, true)
+    assert e.doc.marks[0].y1 == 100.0
+    e.up()
+    e.pick(.Draw(.Box))
+    e.down(100.0, 100.0)
+    e.drag_to(50.0, 180.0, true)
+    assert e.doc.marks[1].x1 == 20.0 && e.doc.marks[1].y1 == 180.0
+}
+
+test "crop stays inside the picture, and a tiny one is ignored" {
+    let e = Editor.new(1200.0, 800.0)
+    e.pick(.Crop)
+    e.down(1000.0, 700.0)
+    e.drag_to(2000.0, -50.0, false)
+    e.up()
+    assert e.kept() == (1000.0, 0.0, 200.0, 700.0)
+    e.down(10.0, 10.0)
+    e.drag_to(12.0, 12.0, false)
+    e.up()
+    assert e.kept() == (1000.0, 0.0, 200.0, 700.0)
+    e.uncrop()
+    assert e.kept() == (0.0, 0.0, 1200.0, 800.0)
+}
+
+test "positions survive the trip to the preview and back with a crop and a background" {
+    let e = Editor.new(1200.0, 800.0)
+    e.pick(.Crop)
+    e.down(100.0, 200.0)
+    e.drag_to(500.0, 500.0, false)
+    e.up()
+    e.pick(.Select)
+    e.set_background(1)
+    let (fx, fy) = e.to_preview(100.0, 200.0)
+    let (w, h) = e.preview_size()
+    assert e.doc.padding == 28.0 && w == 456.0 && h == 356.0
+    let (x, y) = e.to_picture(fx, fy)
+    assert (x - 100.0) * (x - 100.0) < 0.01 && (y - 200.0) * (y - 200.0) < 0.01 && fx * w > 27.9 && fx * w < 28.1
+    e.pick(.Crop)
+    assert e.preview().padding == 0.0 && e.preview_size() == (1200.0, 800.0) && e.to_picture(-1.0, 0.5) == (0.0, 400.0)
+}
+
+test "undo also brings back the background that was picked" {
+    let e = Editor.new(1200.0, 800.0)
+    e.set_background(2)
+    e.set_background(0)
+    assert e.doc.padding == 0.0 && e.doc.background.is_empty()
+    e.undo()
+    assert e.background == 2 && e.doc.background.len() == 2
+}
+
+test "the drawing code gets the names it knows" {
+    let e = drawn(.Arrow, 1.0, 2.0, 30.0, 40.0)
+    let text = encode(e.doc)
+    assert text.contains("\"kind\":\"arrow\"") && text.contains("\"x1\":30") && text.contains("\"color\":16006966")
+    let e = drawn(.Text, 1.0, 2.0, 1.0, 2.0)
+    e.set_text("say \"hi\" é")
+    let back = try std.json.decode<Doc>(encode(e.doc))
+    assert back is .Ok(d) && d.marks[0].text == "say \"hi\" é"
+}
+
+test "the front window under the pointer is found on any screen" {
+    let read = try std.json.decode<Found>("""
+        {"screens":[{"x":0,"y":0,"w":1440,"h":900,"scale":2},{"x":1440,"y":-100,"w":1920,"h":1080,"scale":1}],"windows":[{"id":7,"x":1500,"y":0,"w":300,"h":200,"name":"Notes"},{"id":8,"x":1400,"y":0,"w":800,"h":600,"name":"Safari"}]}
+        """)
+    let .Ok(f) = read else { assert false; return }
+    assert f.window_at(1, 100.0, 150.0) == .Some(0) && f.window_at(1, 600.0, 150.0) == .Some(1)
+    assert f.window_at(0, 1420.0, 50.0) == .Some(1) && f.window_at(0, 10.0, 10.0).is_none()
+}

@@ -1,0 +1,397 @@
+/// The screenshot editor's logic: the marks on a picture, undo, picking and dragging. Positions are
+/// pixels from the top left of the whole picture. `native/shots_mac.m` draws the result.
+namespace complete_blood_work.shots
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Kind { Arrow, Line, Box, Oval, Pen, Marker, Text, Number, Blur, Cover }
+
+@derive(Eq, Show, std.Json)
+pub struct Mark {
+    pub kind: Kind
+    pub color: u32
+    pub size: f32
+    pub x0: f32
+    pub y0: f32
+    pub x1: f32
+    pub y1: f32
+    pub points: Vec<f32> = []
+    pub text: str = ""
+}
+
+/// What the drawing code gets. A `cw` of 0 means the whole picture; `background` is two colors or none.
+@derive(Eq, Show, std.Json)
+pub struct Doc {
+    pub cx: f32 = 0.0
+    pub cy: f32 = 0.0
+    pub cw: f32 = 0.0
+    pub ch: f32 = 0.0
+    pub padding: f32 = 0.0
+    pub corner: f32 = 0.0
+    pub shadow: f32 = 0.0
+    pub background: Vec<u32> = []
+    pub marks: Vec<Mark> = []
+    pub scale: f32 = 1.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Select, Crop, Draw(Kind) }
+
+pub const COLORS: [u32; 6] = [0xf43f36, 0xf59e0b, 0x16a34a, 0x2563eb, 0x111827, 0xffffff]
+
+/// Backgrounds to put behind a picture. The first is none.
+pub const BACKGROUNDS: [(u32, u32); 7] = [
+    (0, 0), (0x7c3aed, 0x22d3ee), (0xf97316, 0xec4899), (0x0ea5e9, 0x22c55e), (0x334155, 0x0f172a), (0xfda4af, 0xfde68a), (0xf1f5f9, 0xcbd5e1),
+]
+
+@derive(Copy)
+priv enum Drag {
+    None
+    New
+    Move { x: f32, y: f32 }
+    Crop { x: f32, y: f32 }
+}
+
+pub struct Editor {
+    pub w: f32
+    pub h: f32
+    pub doc: Doc = Doc {}
+    pub tool: Tool = .Draw(.Arrow)
+    pub color: u32 = 0xf43f36
+    /// 0 thin, 1 medium, 2 thick.
+    pub weight: u64 = 1
+    pub background: u64 = 0
+    pub selected: Option<u64> = .None
+    priv undo: Vec<Doc> = []
+    priv redo: Vec<Doc> = []
+    priv drag: Drag = .None
+}
+
+pub fn Editor.new(w: f32, h: f32) -> Editor { Editor { w, h } }
+
+/// Line thickness that looks the same on small and large pictures.
+priv fn Editor.size(e: Editor) -> f32 {
+    let unit = max(0.6, max(e.w, e.h) / 1200.0)
+    let base: f32 = match e.weight { 0 => 4.0, 1 => 7.0, _ => 12.0 }
+    base * unit
+}
+
+priv fn max(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+priv fn min(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+priv fn clamp(x: f32, low: f32, high: f32) -> f32 { max(low, min(high, x)) }
+priv fn size_of(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+
+priv fn Editor.remember(mut e: Editor) {
+    if e.undo.len() == 100 { let _ = try e.undo.remove(0) }
+    e.undo.push(e.doc.clone())
+    e.redo.clear()
+}
+
+pub fn Editor.dragging(e: Editor) -> bool { !(e.drag is .None) }
+pub fn Editor.can_undo(e: Editor) -> bool { !e.undo.is_empty() }
+pub fn Editor.can_redo(e: Editor) -> bool { !e.redo.is_empty() }
+
+pub fn Editor.undo(mut e: Editor) {
+    let .Ok(old) = try e.undo.pop() else { return }
+    e.redo.push(std.mem.replace(mut e.doc, move old))
+    e.selected = .None
+    e.background = background_of(e.doc)
+}
+
+pub fn Editor.redo(mut e: Editor) {
+    let .Ok(next) = try e.redo.pop() else { return }
+    e.undo.push(std.mem.replace(mut e.doc, move next))
+    e.selected = .None
+    e.background = background_of(e.doc)
+}
+
+priv fn background_of(d: Doc) -> u64 {
+    if d.background.len() != 2 { return 0 }
+    for i in 1..BACKGROUNDS.len() { if BACKGROUNDS[i].0 == d.background[0] && BACKGROUNDS[i].1 == d.background[1] { return i } }
+    0
+}
+
+/// The part of the picture that is kept: left, top, width, height.
+pub fn Editor.kept(e: Editor) -> (f32, f32, f32, f32) {
+    if e.doc.cw < 1.0 || e.doc.ch < 1.0 { (0.0, 0.0, e.w, e.h) } else { (e.doc.cx, e.doc.cy, e.doc.cw, e.doc.ch) }
+}
+
+/// What to show while editing. Cropping shows the whole picture without its background.
+pub fn Editor.preview(e: Editor) -> Doc {
+    let d = e.doc.clone()
+    if e.tool == .Crop {
+        d.cw = 0.0
+        d.ch = 0.0
+        d.padding = 0.0
+        d.corner = 0.0
+        d.background = []
+    }
+    d
+}
+
+/// Width and height of what `preview` draws, in pixels.
+pub fn Editor.preview_size(e: Editor) -> (f32, f32) {
+    if e.tool == .Crop { return (e.w, e.h) }
+    let (_, _, w, h) = e.kept()
+    (w + e.doc.padding * 2.0, h + e.doc.padding * 2.0)
+}
+
+/// Turns a position in the preview, as a share of its size from 0 to 1, into picture pixels.
+pub fn Editor.to_picture(e: Editor, fx: f32, fy: f32) -> (f32, f32) {
+    let (w, h) = e.preview_size()
+    if e.tool == .Crop { return (clamp(fx, 0.0, 1.0) * w, clamp(fy, 0.0, 1.0) * h) }
+    let (x, y, _, _) = e.kept()
+    (fx * w - e.doc.padding + x, fy * h - e.doc.padding + y)
+}
+
+/// The reverse of `to_picture`.
+pub fn Editor.to_preview(e: Editor, x: f32, y: f32) -> (f32, f32) {
+    let (w, h) = e.preview_size()
+    if e.tool == .Crop { return (x / w, y / h) }
+    let (left, top, _, _) = e.kept()
+    ((x - left + e.doc.padding) / w, (y - top + e.doc.padding) / h)
+}
+
+/// Left, top, right and bottom of the space a mark takes up. Text width is a guess, good enough to click on.
+pub fn Mark.bounds(m: Mark) -> (f32, f32, f32, f32) {
+    match m.kind {
+        .Number => { let r = m.size * 3.2; (m.x0 - r, m.y0 - r, m.x0 + r, m.y0 + r) }
+        .Text => (m.x0, m.y0, m.x0 + max(1.0, std.text.char_count(m.text).to_f32()) * m.size * 4.0, m.y0 + m.size * 8.6)
+        .Pen | .Marker => {
+            let (l, t, r, b) = (m.points[0], m.points[1], m.points[0], m.points[1])
+            for i in 0..m.points.len() / 2 {
+                l = min(l, m.points[i * 2]); r = max(r, m.points[i * 2])
+                t = min(t, m.points[i * 2 + 1]); b = max(b, m.points[i * 2 + 1])
+            }
+            (l, t, r, b)
+        }
+        _ => (min(m.x0, m.x1), min(m.y0, m.y1), max(m.x0, m.x1), max(m.y0, m.y1))
+    }
+}
+
+priv fn near_line(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32, reach: f32) -> bool {
+    let (dx, dy) = (x1 - x0, y1 - y0)
+    let long = dx * dx + dy * dy
+    let at = if long == 0.0 { 0.0 } else { clamp(((x - x0) * dx + (y - y0) * dy) / long, 0.0, 1.0) }
+    let (ex, ey) = (x - x0 - dx * at, y - y0 - dy * at)
+    ex * ex + ey * ey <= reach * reach
+}
+
+priv fn Mark.touches(m: Mark, x: f32, y: f32) -> bool {
+    let reach = m.size * 2.0
+    match m.kind {
+        .Arrow | .Line => near_line(x, y, m.x0, m.y0, m.x1, m.y1, reach)
+        .Pen | .Marker => {
+            for i in 0..m.points.len() / 2 - 1 {
+                if near_line(x, y, m.points[i * 2], m.points[i * 2 + 1], m.points[i * 2 + 2], m.points[i * 2 + 3], reach) { return true }
+            }
+            false
+        }
+        .Box | .Oval => {
+            let (l, t, r, b) = m.bounds()
+            let outside = x >= l - reach && x <= r + reach && y >= t - reach && y <= b + reach
+            outside && !(x > l + reach && x < r - reach && y > t + reach && y < b - reach)
+        }
+        _ => { let (l, t, r, b) = m.bounds(); x >= l && x <= r && y >= t && y <= b }
+    }
+}
+
+/// The topmost mark at this position.
+pub fn Editor.hit(e: Editor, x: f32, y: f32) -> Option<u64> {
+    let i = e.doc.marks.len()
+    while i > 0 {
+        i -= 1
+        if e.doc.marks[i].touches(x, y) { return .Some(i) }
+    }
+    .None
+}
+
+/// A text mark nobody typed into is not worth keeping.
+priv fn Editor.tidy(mut e: Editor) {
+    if e.selected is .Some(i) && e.doc.marks[i].kind == .Text && std.text.trim(e.doc.marks[i].text).is_empty() {
+        let _ = try e.doc.marks.remove(i)
+    }
+    e.selected = .None
+}
+
+pub fn Editor.pick(mut e: Editor, tool: Tool) {
+    e.tidy()
+    e.drag = .None
+    e.tool = tool
+}
+
+pub fn Editor.down(mut e: Editor, x: f32, y: f32) {
+    e.tidy()
+    match e.tool {
+        .Crop => {
+            e.remember()
+            e.drag = .Crop { x, y }
+        }
+        .Select => if e.hit(x, y) is .Some(i) {
+            e.remember()
+            e.selected = .Some(i)
+            e.drag = .Move { x, y }
+        }
+        .Draw(kind) => {
+            e.remember()
+            let m = Mark { kind, color: e.color, size: e.size(), x0: x, y0: y, x1: x, y1: y }
+            if kind == .Pen || kind == .Marker { m.points = [x, y, x, y] }
+            if kind == .Number {
+                let next: u64 = 1
+                for other in e.doc.marks { if other.kind == .Number { next += 1 } }
+                m.text = "$next"
+            }
+            e.doc.marks.push(move m)
+            e.drag = .New
+            if kind == .Text { e.selected = .Some(e.doc.marks.len() - 1) }
+        }
+    }
+}
+
+/// `straight` keeps boxes square and lines level, upright or diagonal.
+pub fn Editor.drag_to(mut e: Editor, x: f32, y: f32, straight: bool) {
+    match e.drag {
+        .None => {}
+        .Crop { x: x0, y: y0 } => {
+            e.doc.cx = clamp(min(x0, x), 0.0, e.w)
+            e.doc.cy = clamp(min(y0, y), 0.0, e.h)
+            e.doc.cw = clamp(max(x0, x), 0.0, e.w) - e.doc.cx
+            e.doc.ch = clamp(max(y0, y), 0.0, e.h) - e.doc.cy
+        }
+        .Move { x: x0, y: y0 } => {
+            let .Some(i) = e.selected else { return }
+            let (dx, dy) = (x - x0, y - y0)
+            e.doc.marks[i].x0 += dx
+            e.doc.marks[i].x1 += dx
+            e.doc.marks[i].y0 += dy
+            e.doc.marks[i].y1 += dy
+            for p in 0..e.doc.marks[i].points.len() { e.doc.marks[i].points[p] += if p % 2 == 0 { dx } else { dy } }
+            e.drag = .Move { x, y }
+        }
+        .New => {
+            let i = e.doc.marks.len() - 1
+            let kind = e.doc.marks[i].kind
+            if kind == .Pen || kind == .Marker {
+                e.doc.marks[i].points.push(x)
+                e.doc.marks[i].points.push(y)
+                return
+            }
+            let (dx, dy) = (x - e.doc.marks[i].x0, y - e.doc.marks[i].y0)
+            if kind == .Number || kind == .Text {
+                e.doc.marks[i].x0 = x
+                e.doc.marks[i].y0 = y
+                return
+            }
+            if straight {
+                let (ax, ay) = (size_of(dx), size_of(dy))
+                let line = kind == .Arrow || kind == .Line
+                if line && ax > ay * 2.4 { dy = 0.0 } else if line && ay > ax * 2.4 { dx = 0.0 } else {
+                    let side = max(ax, ay)
+                    dx = if dx < 0.0 { -side } else { side }
+                    dy = if dy < 0.0 { -side } else { side }
+                }
+            }
+            e.doc.marks[i].x1 = e.doc.marks[i].x0 + dx
+            e.doc.marks[i].y1 = e.doc.marks[i].y0 + dy
+        }
+    }
+}
+
+/// Ends a drag. A click that drew nothing visible leaves no mark and no undo step.
+pub fn Editor.up(mut e: Editor) {
+    let drag = e.drag
+    e.drag = .None
+    match drag {
+        .New => {
+            let i = e.doc.marks.len() - 1
+            let kind = e.doc.marks[i].kind
+            if kind == .Text || kind == .Number { return }
+            let (l, t, r, b) = e.doc.marks[i].bounds()
+            if r - l < 4.0 && b - t < 4.0 { e.forget() }
+        }
+        .Crop { .. } => if e.doc.cw < 8.0 || e.doc.ch < 8.0 { e.forget() }
+        _ => {}
+    }
+}
+
+priv fn Editor.forget(mut e: Editor) {
+    let .Ok(old) = try e.undo.pop() else { return }
+    e.doc = old
+}
+
+pub fn Editor.uncrop(mut e: Editor) {
+    e.remember()
+    e.doc.cx = 0.0
+    e.doc.cy = 0.0
+    e.doc.cw = 0.0
+    e.doc.ch = 0.0
+}
+
+pub fn Editor.delete(mut e: Editor) {
+    let .Some(i) = e.selected else { return }
+    e.remember()
+    let _ = try e.doc.marks.remove(i)
+    e.selected = .None
+}
+
+pub fn Editor.set_text(mut e: Editor, move text: str) {
+    if e.selected is .Some(i) && e.doc.marks[i].kind == .Text { e.doc.marks[i].text = text }
+}
+
+/// The words of the selected text mark.
+pub fn Editor.text(e: Editor) -> Option<str> {
+    if e.selected is .Some(i) && e.doc.marks[i].kind == .Text { return .Some(e.doc.marks[i].text.clone()) }
+    .None
+}
+
+/// Changes the color for new marks, and of the selected one.
+pub fn Editor.set_color(mut e: Editor, color: u32) {
+    e.color = color
+    if e.selected is .Some(i) {
+        e.remember()
+        e.doc.marks[i].color = color
+    }
+}
+
+pub fn Editor.set_weight(mut e: Editor, weight: u64) {
+    e.weight = weight
+    if e.selected is .Some(i) {
+        e.remember()
+        e.doc.marks[i].size = e.size()
+    }
+}
+
+/// Puts a background, a margin, round corners and a shadow around the picture, or takes them away.
+pub fn Editor.set_background(mut e: Editor, i: u64) {
+    e.remember()
+    e.background = i
+    let (_, _, w, h) = e.kept()
+    let side = max(w, h)
+    e.doc.background = if i == 0 { [] } else { [BACKGROUNDS[i].0, BACKGROUNDS[i].1] }
+    e.doc.padding = if i == 0 { 0.0 } else { std.f32.floor(side * 0.07) }
+    e.doc.corner = if i == 0 { 0.0 } else { side * 0.014 }
+    e.doc.shadow = if i == 0 { 0.0 } else { side * 0.035 }
+}
+
+pub fn encode(d: Doc) -> str { std.json.encode(d) }
+
+@derive(Copy, std.Json)
+pub struct Screen { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub scale: f32 }
+
+@derive(std.Json)
+pub struct Win { pub id: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub name: str }
+
+/// What `cbw_shots_freeze` found. Windows are front to back.
+@derive(std.Json)
+pub struct Found { pub screens: Vec<Screen>, pub windows: Vec<Win> }
+
+/// The front window at a position on one screen.
+pub fn Found.window_at(f: Found, screen: u64, x: f32, y: f32) -> Option<u64> {
+    let s = f.screens[screen]
+    let (gx, gy) = (s.x + x, s.y + y)
+    for i in 0..f.windows.len() {
+        let w = f.windows[i]
+        if gx >= w.x && gx < w.x + w.w && gy >= w.y && gy < w.y + w.h { return .Some(i) }
+    }
+    .None
+}

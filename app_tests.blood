@@ -34,7 +34,7 @@ test "the hotkey opens the window, and closes it only when it is in front" {
     r.s.todo = Todo {}
     r.key(.Hotkey { id: 1 })
     assert r.s.visible && r.s.todo.raise
-    r.send(.Focused(true))
+    r.send(.Changed { w: 880.0, h: 600.0, focused: true })
     r.key(.Hotkey { id: 1 })
     assert !r.s.visible
 }
@@ -195,4 +195,24 @@ test "nothing is cut off or overlapping at the smallest window size" {
         for f in found { dbg(f.detail.clone()) }
         assert found.is_empty()
     }
+}
+
+test "a missing permission is explained on the page" {
+    let r = rig()
+    r.send(.Shots(.Take { goal: .Read, whole: false }))
+    r.send(.Shots(.Blocked))
+    assert r.s.page == .Tool(.CopyText) && r.s.visible && r.s.shots.blocked
+}
+
+test "a dropped picture opens in the editor, and drawing on it works" {
+    let r = rig()
+    r.send(.Files(["/tmp/cat.png"]))
+    r.send(.Show(.Tool(.Screenshot)))
+    assert r.s.todo.shots == [ShotJob.UseFile("/tmp/cat.png")] && r.s.files.is_empty()
+    r.send(.Shots(.Ready { w: 1200.0, h: 800.0 }))
+    r.send(.Shots(.Down { x: 0.1, y: 0.1 }))
+    r.send(.Shots(.Drag { x: 0.5, y: 0.5, straight: false }))
+    r.send(.Shots(.Up))
+    let .Some(e) = r.s.shots.editor else { assert false; return }
+    assert e.doc.marks.len() == 1 && e.doc.marks[0].x1 > 599.0 && e.doc.marks[0].x1 < 601.0
 }

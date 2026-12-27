@@ -20,6 +20,9 @@ int32_t cbw_shell_start(void);
 // Calling it again only adds windows that are new.
 uint64_t cbw_shell_accept_drops(void);
 
+// Puts an event byte in the pipe. Safe on any thread.
+void cbw_shell_send_event(uint8_t byte);
+
 // The next event byte, or 0 when there is none.
 uint32_t cbw_shell_next_event(void);
 

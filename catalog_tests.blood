@@ -20,7 +20,7 @@ test "all lists every tool once, in enum order" {
 test "only finished tools are ready" {
     let ready: Vec<ToolId> = []
     for t in all() { if t.status == .Ready { ready.push(t.id) } }
-    assert ready == [.KeepAwake, .QrCode, .Passwords, .Units]
+    assert ready == [.KeepAwake, .QrCode, .Passwords, .Units, .Screenshot, .CopyText]
 }
 
 test "beginner words find the right tool first" {
@@ -99,7 +99,7 @@ test "odd file names" {
 }
 
 test "suggestions fit every dropped file" {
-    let images: Vec<ToolId> = [.Images, .CopyText]
+    let images: Vec<ToolId> = [.Images, .Screenshot, .CopyText]
     assert suggest(["a.heic", "b.PNG"]) == images
     assert suggest(["a.pdf", "b.pdf"]) == [ToolId.Pdf]
     assert suggest(["a.mov"]) == [ToolId.Video]
