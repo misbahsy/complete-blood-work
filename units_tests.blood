@@ -146,6 +146,10 @@ test "the forms people type" {
     assert says("100 kmh to mph") == "100 kilometers per hour -> 62.14 miles per hour"
     assert says("2 litres to gallons") == "2 liters -> 0.5283 US gallons"
     assert says("20 miles in km?") == "20 miles -> 32.19 kilometers"
+    assert says("1.375 in to cm") == "1.375 inches -> 3.49 centimeters"
+    assert says("1.004 kg") == "1.004 kilograms -> 2.21 pounds"
+    assert says("1,234.5678 m to km") == "1,234.5678 meters -> 1.23 kilometers"
+    assert says("5 ft 1.125 in") == "5 feet 1.125 inches -> 155.26 centimeters"
     assert says("1 byte to tb") == "1 byte -> 0.000000000001 TB"
 }
 
@@ -186,6 +190,8 @@ test "everything else is not a conversion" {
     }
     let huge = std.text.repeat("9", 400)
     assert answer("$huge km") is .None
+    let big = std.text.repeat("9", 300)
+    assert answer("$big tb to bytes") is .None
 }
 
 test "numbers are written for people" {
@@ -203,5 +209,8 @@ test "numbers are written for people" {
     assert show_number(-0.5) == "-0.5"
     assert show_number(3.10) == "3.1"
     assert show_number(1000000000000.0) == "1,000,000,000,000"
-    assert show_number(1000000000000000000000.0) == "1.00e+21"
+    assert show_number(1000000000000000000000.0) == "1e+21"
+    assert show_number(1500000000000000000000.0) == "1.5e+21"
+    assert show_number(std.f64.INFINITY) == "inf"
+    assert show_number(std.f64.NAN) == "NaN"
 }

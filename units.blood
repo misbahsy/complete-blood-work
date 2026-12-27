@@ -122,12 +122,28 @@ pub fn show_number(x: f64) -> str {
     if size < 0.0000000000001 {
         return "0"
     }
-    if size >= 1000000000000000000.0 {
-        return std.text.fmt_f64_sci(x, 2)
-    }
     let decimals: u64 = 2
     if size < 1.0 {
         decimals = std.num.min((3.0 - std.f64.floor(std.f64.log10(size))).to_u64(), 18)
+    }
+    written(x, decimals)
+}
+
+/// Twelve significant digits, so what was typed is not rounded when echoed.
+priv fn echo(x: f64) -> str {
+    let size = std.f64.abs(x)
+    if size < 0.0000000000001 {
+        return "0"
+    }
+    let decimals = std.f64.clamp(11.0 - std.f64.floor(std.f64.log10(size)), 2.0, 18.0)
+    written(x, decimals.to_u64())
+}
+
+/// Thousands commas, no trailing zeros, at most `decimals` places.
+priv fn written(x: f64, decimals: u64) -> str {
+    let size = std.f64.abs(x)
+    if size >= 1000000000000000000.0 {
+        return std.text.fmt_f64_sci(x, 2).replace(".00e", "e").replace("0e", "e")
     }
     let text = std.text.fmt_f64_fixed(size, decimals)
     let parts = std.text.split(text, ".")
@@ -289,7 +305,7 @@ priv fn phrase(words: [str], from: u64, to: u64) -> str {
 }
 
 /// `target` is `.None` to use the source unit's usual partner.
-priv fn build(value: f64, source: Found, amount: str, target: Option<Found>) -> Answer {
+priv fn build(value: f64, source: Found, amount: str, target: Option<Found>) -> Option<Answer> {
     let all = units(source.kind)
     let from = all[source.index]
     let to: u64 = 0
@@ -303,16 +319,19 @@ priv fn build(value: f64, source: Found, amount: str, target: Option<Found>) -> 
         }
     }
     let converted = convert(value, source.kind, source.index, to)
+    if !std.f64.is_finite(converted) {
+        return .None
+    }
     let result = show_number(converted)
     let name = if result == "1" { all[to].singular.clone() } else { all[to].name.clone() }
-    Answer {
+    .Some(Answer {
         input: amount.clone()
         result: "$result $name"
         kind: source.kind
         from: source.index
         to
         value
-    }
+    })
 }
 
 /// `words` is everything after the amount. Tries "unit connector unit" at each
@@ -328,7 +347,7 @@ priv fn parse(words: [str], value: f64, feet_inches: Option<str>) -> Option<Answ
         for source in sources(words, at, feet_inches.is_some()) {
             for target in targets {
                 if source.kind == target.kind {
-                    return .Some(build(value, source, described(value, source, feet_inches), .Some(target)))
+                    return build(value, source, described(value, source, feet_inches), .Some(target))
                 }
             }
         }
@@ -342,7 +361,7 @@ priv fn parse(words: [str], value: f64, feet_inches: Option<str>) -> Option<Answ
     if phrase(words, 0, n) == "k" {
         return .None
     }
-    .Some(build(value, source, described(value, source, feet_inches), .None))
+    build(value, source, described(value, source, feet_inches), .None)
 }
 
 /// With feet and inches the unit is already known: inches.
@@ -358,8 +377,8 @@ priv fn described(value: f64, source: Found, feet_inches: Option<str>) -> str {
         return text.clone()
     }
     let all = units(source.kind)
-    let shown = show_number(value)
-    let name = if value == 1.0 { all[source.index].singular.clone() } else { all[source.index].name.clone() }
+    let shown = echo(value)
+    let name = if shown == "1" { all[source.index].singular.clone() } else { all[source.index].name.clone() }
     "$shown $name"
 }
 
@@ -373,9 +392,11 @@ priv fn feet_inches(words: [str]) -> Option<Answer> {
     if feet < 0.0 || inches < 0.0 {
         return .None
     }
-    let feet_name = if feet == 1.0 { "foot" } else { "feet" }
-    let inch_name = if inches == 1.0 { "inch" } else { "inches" }
-    let text = "${show_number(feet)} $feet_name ${show_number(inches)} $inch_name"
+    let feet_shown = echo(feet)
+    let inches_shown = echo(inches)
+    let feet_name = if feet_shown == "1" { "foot" } else { "feet" }
+    let inch_name = if inches_shown == "1" { "inch" } else { "inches" }
+    let text = "$feet_shown $feet_name $inches_shown $inch_name"
     let total = feet * 12.0 + inches
     // "in" after the number is the inch mark, unless it has to be the connector
     // in "5'11 in cm".
