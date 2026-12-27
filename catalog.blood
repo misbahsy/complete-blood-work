@@ -1,0 +1,154 @@
+namespace complete_blood_work.catalog
+
+@derive(Copy, Eq, Show)
+pub enum ToolId {
+    KeepAwake
+    ColorPicker
+    QrCode
+    Passwords
+    Json
+    Units
+    ReadAloud
+    Clipboard
+    Images
+    Pdf
+    Screenshot
+    CopyText
+    Windows
+    Video
+    Dictation
+    ScreenRecorder
+}
+
+/// `Planned` is not built yet. `Link` opens a website.
+@derive(Copy, Eq, Show)
+pub enum Status {
+    Ready
+    Planned
+    Link
+}
+
+pub struct Tool {
+    pub id: ToolId
+    pub name: str
+    pub summary: str
+    pub keywords: str
+    pub status: Status
+}
+
+pub fn all() -> Vec<Tool> {
+    [
+        tool(.KeepAwake, "Keep awake", "Stop your Mac from going to sleep for a while", "sleep caffeine timer insomnia display"),
+        tool(.ColorPicker, "Color picker", "Copy the color of anything you see on screen", "colour eyedropper hex rgb hsl"),
+        tool(.QrCode, "QR code maker", "Turn a link or some text into a square code a phone can scan", "qrcode barcode share url"),
+        tool(.Passwords, "Password maker", "Make a strong new password that is hard to guess", "passwords generator random secure login"),
+        tool(.Json, "JSON formatter", "Tidy up JSON text so it is easier to read", "pretty print validate developer"),
+        tool(.Units, "Unit converter", "Change between units, like miles and kilometers", "measure length weight temperature pounds celsius"),
+        tool(.ReadAloud, "Read aloud", "Hear the text you selected spoken out loud", "speak speech voice tts listen"),
+        tool(.Clipboard, "Clipboard history", "Find things you copied earlier and use them again", "paste pasteboard copy pin"),
+        tool(.Images, "Image tools", "Make pictures smaller, resize them or change their file type", "photo heic jpg jpeg png shrink compress convert resize"),
+        tool(.Pdf, "PDF tools", "Join, split, shrink or sign PDF files", "merge combine compress signature document split"),
+        tool(.Screenshot, "Screenshot", "Take a picture of your screen and add arrows, text or blur", "snip snipping capture print screen grab annotate"),
+        tool(.CopyText, "Copy text from screen", "Copy words you can see on screen, even inside a picture or video", "ocr scan recognize extract"),
+        tool(.Windows, "Arrange windows", "Snap windows to halves, quarters or the whole screen", "resize tile split maximize layout"),
+        tool(.Video, "Video tools", "Trim a video, make it smaller or turn it into a GIF", "movie clip cut compress convert mp4 mov"),
+        tool(.Dictation, "Dictation", "Speak and have your words typed for you, without the internet", "voice typing microphone speech talk"),
+        Tool {
+            id: .ScreenRecorder
+            name: "Screen recorder"
+            summary: "Opens the web page for Bloodshot, a free screen recorder app"
+            keywords: "record screen bloodshot recording capture video"
+            status: .Link
+        },
+    ]
+}
+
+priv fn tool(id: ToolId, name: str, summary: str, keywords: str) -> Tool {
+    Tool { id, name: name.clone(), summary: summary.clone(), keywords: keywords.clone(), status: .Planned }
+}
+
+/// Indexes into `tools`, best match first. Every word of `query` has to match.
+pub fn search(tools: [Tool], query: str) -> Vec<u64> {
+    let words = std.text.split_whitespace(std.text.lower(query))
+    let hits: Vec<(u64, u64)> = []
+    for i in 0..tools.len() {
+        if score(tools[i], words) is .Some(s) {
+            hits.push((s, i))
+        }
+    }
+    hits.sort_by { a, b => a.0.cmp(b.0) }
+    [hit.1 for hit in hits]
+}
+
+/// Lower is better. `.None` when some word matches nowhere.
+priv fn score(t: Tool, words: [str]) -> Option<u64> {
+    let name = std.text.lower(t.name)
+    let keywords = std.text.lower(t.keywords)
+    let summary = std.text.lower(t.summary)
+    let total: u64 = 0
+    for word in words {
+        if name.starts_with(word) {
+            total += 0
+        } else if name.contains(" $word") {
+            total += 1
+        } else if name.contains(word) {
+            total += 2
+        } else if keywords.contains(word) {
+            total += 3
+        } else if summary.contains(word) {
+            total += 4
+        } else {
+            return .None
+        }
+    }
+    .Some(total)
+}
+
+@derive(Copy, Eq, Show)
+pub enum FileKind {
+    Image
+    Pdf
+    Video
+    Json
+    Text
+    Other
+}
+
+pub fn file_kind(path: str) -> FileKind {
+    let parts = std.text.split(path, "/")
+    let name = std.text.lower(parts[parts.len() - 1])
+    let pieces = std.text.split(name, ".")
+    // One piece is no dot at all; an empty stem is a hidden file such as ".png".
+    if pieces.len() < 2 || (pieces.len() == 2 && pieces[0].is_empty()) {
+        return .Other
+    }
+    match pieces[pieces.len() - 1] {
+        "png" | "jpg" | "jpeg" | "heic" | "heif" | "tiff" | "tif" | "gif" | "bmp" | "webp" => .Image,
+        "pdf" => .Pdf,
+        "mov" | "mp4" | "m4v" => .Video,
+        "json" => .Json,
+        "txt" | "md" => .Text,
+        _ => .Other,
+    }
+}
+
+/// Tools that can handle every one of `paths`.
+pub fn suggest(paths: [str]) -> Vec<ToolId> {
+    if paths.is_empty() {
+        return []
+    }
+    let kind = file_kind(paths[0])
+    for path in paths {
+        if file_kind(path) != kind {
+            return []
+        }
+    }
+    match kind {
+        .Image => [.Images, .CopyText],
+        .Pdf => [.Pdf],
+        .Video => [.Video],
+        .Json => [.Json],
+        .Text => [.ReadAloud],
+        .Other => [],
+    }
+}

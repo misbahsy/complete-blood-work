@@ -1,0 +1,28 @@
+namespace complete_blood_work.native
+
+pub extern service Shell {
+    fn start() -> i32 = "cbw_shell_start"
+    fn accept_drops() -> u64 = "cbw_shell_accept_drops"
+    fn next_event() -> u32 = "cbw_shell_next_event"
+    fn drop_len() -> u64 = "cbw_shell_drop_len"
+    fn take_drop(mut out: [u8]) -> u64 = "cbw_shell_take_drop"
+}
+
+pub const TOGGLE: u32 = 't'
+pub const OPEN: u32 = 'o'
+pub const SETTINGS: u32 = 's'
+pub const QUIT: u32 = 'q'
+pub const DROP: u32 = 'd'
+pub const DRAG_IN: u32 = 'i'
+pub const DRAG_OUT: u32 = 'x'
+
+/// The files dropped last, oldest first; empty when they were already taken.
+pub fn take_dropped() -> Vec<str> needs { Shell } {
+    let bytes = Vec.filled<u8>(Shell.drop_len(), 0)
+    let n = Shell.take_drop(mut bytes)
+    let paths: Vec<str> = []
+    if n == 0 { return move paths }
+    let text = std.text.from_utf8(bytes) ?? ""
+    for path in text.split("\0") { paths.push(path.clone()) }
+    paths
+}

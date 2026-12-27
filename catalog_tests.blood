@@ -1,0 +1,117 @@
+namespace complete_blood_work.catalog
+
+priv fn found(query: str) -> Vec<ToolId> {
+    let tools = all()
+    [tools[i].id for i in search(tools, query)]
+}
+
+priv fn named(name: str, keywords: str, summary: str) -> Tool {
+    Tool { id: .Json, name: name.clone(), summary: summary.clone(), keywords: keywords.clone(), status: .Ready }
+}
+
+test "all lists every tool once, in enum order" {
+    let want: Vec<ToolId> = [
+        .KeepAwake, .ColorPicker, .QrCode, .Passwords, .Json, .Units, .ReadAloud, .Clipboard,
+        .Images, .Pdf, .Screenshot, .CopyText, .Windows, .Video, .Dictation, .ScreenRecorder,
+    ]
+    assert [t.id for t in all()] == want
+}
+
+test "only the screen recorder is a link" {
+    for t in all() {
+        if t.id == .ScreenRecorder {
+            assert t.status == .Link
+            assert t.summary.contains("Bloodshot")
+        } else {
+            assert t.status == .Planned
+        }
+    }
+}
+
+test "beginner words find the right tool first" {
+    assert found("sleep")[0] == .KeepAwake
+    assert found("ocr")[0] == .CopyText
+    assert found("heic")[0] == .Images
+    assert found("password")[0] == .Passwords
+    assert found("record")[0] == .ScreenRecorder
+    assert found("record screen")[0] == .ScreenRecorder
+    assert found("snip")[0] == .Screenshot
+    assert found("shrink")[0] == .Images
+    assert found("colour")[0] == .ColorPicker
+    assert found("resize")[0] == .Images
+    assert found("split")[0] == .Pdf
+    assert found("merge")[0] == .Pdf
+    assert found("trim")[0] == .Video
+}
+
+test "search ignores case and surrounding space" {
+    assert found("  HeIC \t")[0] == .Images
+    assert found("QR")[0] == .QrCode
+}
+
+test "every word has to match" {
+    assert found("heic sleep").is_empty()
+    assert found("pdf sign") == [ToolId.Pdf]
+}
+
+test "no match is empty and an empty query is everything in order" {
+    assert found("zzzz").is_empty()
+    let every: Vec<u64> = [i for i in 0..all().len()]
+    assert search(all(), "") == every
+    assert search(all(), "   ") == every
+}
+
+test "rank is name start, word start, inside name, keywords, summary" {
+    let tools: Vec<Tool> = [
+        named("e", "", "cat"),
+        named("d", "cat", ""),
+        named("bobcat", "", ""),
+        named("big cat", "", ""),
+        named("Cat nap", "", ""),
+    ]
+    let want: Vec<u64> = [4, 3, 2, 1, 0]
+    assert search(tools, "cat") == want
+}
+
+test "ties keep the original order" {
+    let tools: Vec<Tool> = [named("z", "cat", ""), named("cat b", "", ""), named("cat a", "", ""), named("a", "cat", "")]
+    let want: Vec<u64> = [1, 2, 0, 3]
+    assert search(tools, "cat") == want
+}
+
+test "file kinds by extension, any case" {
+    for path in ["a.png", "a.jpg", "a.jpeg", "a.HEIC", "a.heif", "a.tiff", "a.tif", "a.gif", "a.bmp", "a.WebP"] {
+        assert file_kind(path) == .Image
+    }
+    for path in ["a.mov", "a.MP4", "a.m4v"] {
+        assert file_kind(path) == .Video
+    }
+    assert file_kind("/x/a.PDF") == .Pdf
+    assert file_kind("a.json") == .Json
+    assert file_kind("a.txt") == .Text
+    assert file_kind("README.md") == .Text
+    assert file_kind("a.pdf.zip") == .Other
+}
+
+test "odd file names" {
+    for path in ["", ".png", "/tmp/.png", "archive", "png", "a.b/noext", "folder.png/", "name."] {
+        assert file_kind(path) == .Other
+    }
+    assert file_kind(".hidden.png") == .Image
+    assert file_kind("/Users/zoë/Фото дня.JPG") == .Image
+    assert file_kind("写真.résumé") == .Other
+    assert file_kind("日本.pdf") == .Pdf
+}
+
+test "suggestions fit every dropped file" {
+    let images: Vec<ToolId> = [.Images, .CopyText]
+    assert suggest(["a.heic", "b.PNG"]) == images
+    assert suggest(["a.pdf", "b.pdf"]) == [ToolId.Pdf]
+    assert suggest(["a.mov"]) == [ToolId.Video]
+    assert suggest(["a.json"]) == [ToolId.Json]
+    assert suggest(["a.md"]) == [ToolId.ReadAloud]
+    assert suggest(["a.png", "b.pdf"]).is_empty()
+    assert suggest(["a.png", "b"]).is_empty()
+    assert suggest(["a.zip"]).is_empty()
+    assert suggest([]).is_empty()
+}

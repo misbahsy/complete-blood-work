@@ -1,0 +1,121 @@
+namespace complete_blood_work.settings
+
+priv const HOME_DIR: str = "/Users/sam"
+priv const DIR: str = "/Users/sam/Library/Application Support/Complete Blood Work"
+priv const FILE: str = "/Users/sam/Library/Application Support/Complete Blood Work/settings.json"
+priv const BACKUP: str = "/Users/sam/Library/Application Support/Complete Blood Work/settings.damaged.json"
+
+priv fn put(text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(DIR)?
+    std.sys.write_text(FILE, text)?
+}
+
+test "every value keeps its wire name in both directions" {
+    let shortcuts: [(Shortcut, str); 4] = [
+        (.CtrlOptSpace, "ctrl_opt_space"),
+        (.OptSpace, "opt_space"),
+        (.CmdShiftSpace, "cmd_shift_space"),
+        (.Off, "off"),
+    ]
+    let looks: [(Look, str); 2] = [(.Dark, "dark"), (.Light, "light")]
+    for (shortcut, sname) in shortcuts {
+        for (look, lname) in looks {
+            let text = "{\"shortcut\":\"$sname\",\"look\":\"$lname\"}"
+            let s = Settings { shortcut, look }
+            assert encode(s) == text
+            assert decode(std.bytes.of_str(text).view_of()) == .Some(s)
+        }
+    }
+}
+
+test "a missing, unknown or wrongly typed field falls back alone" {
+    assert decode(std.bytes.of_str("{}").view_of()) == .Some(Settings {})
+    assert decode(std.bytes.of_str("{\"look\":\"light\"}").view_of()) == .Some(Settings { look: .Light })
+    assert decode(std.bytes.of_str("{\"shortcut\":\"off\"}").view_of()) == .Some(Settings { shortcut: .Off })
+    assert decode(std.bytes.of_str("{\"shortcut\":\"hyper_k\",\"look\":\"light\",\"new\":[1]}").view_of()) == .Some(Settings { look: .Light })
+    assert decode(std.bytes.of_str("{\"shortcut\":\"off\",\"look\":\"sepia\"}").view_of()) == .Some(Settings { shortcut: .Off })
+    assert decode(std.bytes.of_str("{\"shortcut\":5,\"look\":\"light\"}").view_of()) == .Some(Settings { look: .Light })
+    assert decode(std.bytes.of_str("{\"shortcut\":\"off\",\"look\":null}").view_of()) == .Some(Settings { shortcut: .Off })
+}
+
+test "text that is not a JSON object is rejected" {
+    assert decode(std.bytes.of_str("").view_of()) == .None
+    assert decode(std.bytes.of_str("{\"look\":\"light\"").view_of()) == .None
+    assert decode(std.bytes.of_str("[]").view_of()) == .None
+    assert decode(std.bytes.of_str("\"light\"").view_of()) == .None
+    assert decode(std.bytes.of_str("{} trailing").view_of()) == .None
+}
+
+test "shortcuts have distinct keys with a modifier, and Off has none" {
+    assert Shortcut.Off.key() == .None
+    let on: [Shortcut; 3] = [.CtrlOptSpace, .OptSpace, .CmdShiftSpace]
+    let seen: Vec<(u32, ui.Mods)> = []
+    for s in on {
+        let .Some((code, mods)) = s.key() else {
+            assert false
+            return
+        }
+        assert code == 49
+        assert mods.ctrl || mods.opt || mods.cmd
+        assert !seen.contains((code, mods))
+        seen.push((code, mods))
+    }
+}
+
+test "path is under Application Support" {
+    assert path(HOME_DIR) == FILE
+}
+
+test "load gives defaults for a missing file and creates nothing" {
+    provide { std.sys.MemFs } {
+        assert load(FILE) == Settings {}
+        assert !(std.sys.Fs.exists(FILE)?)
+    }
+}
+
+test "save creates the folder, and saving twice keeps the latest and no stray files" {
+    provide { std.sys.MemFs } {
+        save(FILE, Settings { shortcut: .Off, look: .Light })?
+        assert load(FILE) == Settings { shortcut: .Off, look: .Light }
+        save(FILE, Settings { shortcut: .OptSpace })?
+        assert load(FILE) == Settings { shortcut: .OptSpace }
+        assert std.sys.Fs.list(DIR)?.len() == 1
+    }
+}
+
+test "a damaged file is left alone by load and backed up by save" {
+    provide { std.sys.MemFs } {
+        put("{\"look\":")?
+        assert load(FILE) == Settings {}
+        assert std.sys.Fs.read_text(FILE)? == "{\"look\":"
+        save(FILE, Settings { look: .Light })?
+        save(FILE, Settings { look: .Light })?
+        assert std.sys.Fs.read_text(BACKUP)? == "{\"look\":"
+        assert load(FILE) == Settings { look: .Light }
+        assert std.sys.Fs.list(DIR)?.len() == 2
+    }
+}
+
+test "empty and non-UTF-8 files count as damaged" {
+    provide { std.sys.MemFs } {
+        put("")?
+        assert load(FILE) == Settings {}
+        save(FILE, Settings {})?
+        assert std.sys.Fs.read_text(BACKUP)? == ""
+
+        let junk: [u8; 3] = [0xff, 0xfe, 0x00]
+        std.sys.Fs.write_atomic(FILE, junk)?
+        assert load(FILE) == Settings {}
+        save(FILE, Settings {})?
+        assert std.sys.Fs.read(BACKUP)?.view_of() == junk
+    }
+}
+
+test "a partly unknown file loads and is not treated as damaged" {
+    provide { std.sys.MemFs } {
+        put("{\"shortcut\":\"hyper_k\",\"look\":\"light\"}")?
+        assert load(FILE) == Settings { look: .Light }
+        save(FILE, load(FILE))?
+        assert !(std.sys.Fs.exists(BACKUP)?)
+    }
+}

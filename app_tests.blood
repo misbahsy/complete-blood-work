@@ -1,0 +1,127 @@
+namespace complete_blood_work.app
+
+priv struct Rig { s: State, w: ui.Scene<Msg>, sh: ui.FakeShell }
+
+priv fn rig() -> Rig {
+    let r = Rig { s: State.new(complete_blood_work.settings.Settings {}), w: ui.Scene.open<Msg>(512, 420.0, 600.0), sh: ui.FakeShell {} }
+    r.frame()
+    r
+}
+
+priv fn Rig.frame(mut r: Rig) { let _ = r.w.step_with(r.s, mut r.sh, ui.OutlineText {}, draw) }
+
+priv fn Rig.input(mut r: Rig, move ev: ui.Input) {
+    r.w.input_with(mut r.s, ev, draw) { mut s, move msg, move cmds =>
+        update(mut s, move msg, mut cmds)
+        move cmds
+    }
+    r.frame()
+}
+
+priv fn Rig.send(mut r: Rig, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut r.s, move msg, mut cmds)
+    r.w.invalidate()
+    r.frame()
+}
+
+priv fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key }) }
+
+test "the hotkey opens the window, and closes it only when it is in front" {
+    let r = rig()
+    r.key(.Hotkey { id: 1 })
+    assert r.s.visible && r.s.todo.raise
+    r.s.todo = Todo {}
+    r.key(.Hotkey { id: 1 })
+    assert r.s.visible && r.s.todo.raise
+    r.send(.Focused(true))
+    r.key(.Hotkey { id: 1 })
+    assert !r.s.visible
+}
+
+test "arrow keys and Return work while typing in the search box" {
+    let r = rig()
+    r.input(.Focus { id: search_id() })
+    r.input(.Commit { text: "compress" })
+    assert r.s.query == "compress"
+    let list = shown(r.s)
+    assert list.len() > 1
+    r.key(.Down)
+    assert r.s.selected == 1
+    r.key(.Enter)
+    assert r.s.notice.starts_with(r.s.tools[list[1]].name)
+}
+
+test "the selection stays inside the list" {
+    let r = rig()
+    r.send(.Move(-1))
+    assert r.s.selected == 0
+    r.send(.Move(999))
+    assert r.s.selected == r.s.tools.len() - 1
+    r.send(.Search("no such tool"))
+    r.send(.Move(1))
+    r.send(.PickSelected)
+    assert r.s.selected == 0 && r.s.notice.is_empty()
+}
+
+test "dropped files show only the tools that can use them" {
+    let r = rig()
+    r.send(.Search("sleep"))
+    r.send(.Show(.Settings))
+    r.send(.Files(["/Users/me/Résumé 2026.PDF"]))
+    assert r.s.page == .Tools && r.s.visible
+    let list = shown(r.s)
+    assert list.len() == 1 && r.s.tools[list[0]].id == .Pdf
+    assert files_title(r.s.files) == "Résumé 2026.PDF"
+    r.input(.Activate { id: ui.key("root").child("files").child("clear") })
+    assert shown(r.s).len() == r.s.tools.len()
+}
+
+test "cancelling the file picker keeps the files already chosen" {
+    let r = rig()
+    r.send(.Files(["/a.png", "/b.png"]))
+    r.send(.Files([]))
+    assert r.s.files.len() == 2
+}
+
+test "Escape goes back one step at a time" {
+    let r = rig()
+    r.send(.Open)
+    r.send(.Search("pdf"))
+    r.send(.Show(.Settings))
+    r.key(.Escape)
+    assert r.s.page == .Tools && r.s.query == "pdf"
+    r.key(.Escape)
+    assert r.s.query.is_empty() && r.s.visible
+    r.key(.Escape)
+    assert !r.s.visible
+}
+
+test "only the screen recorder opens a web page" {
+    let r = rig()
+    for tool in complete_blood_work.catalog.all() {
+        r.s.todo = Todo {}
+        r.send(.Pick(tool.id))
+        assert r.s.todo.open_link == (tool.id == .ScreenRecorder)
+    }
+}
+
+test "changing a setting saves it" {
+    let r = rig()
+    r.send(.SetShortcut(.Off))
+    assert r.s.todo.save && r.s.prefs.shortcut == .Off
+    r.s.todo = Todo {}
+    r.send(.SetLook(.Light))
+    assert r.s.todo.save && r.s.prefs.look == .Light
+}
+
+test "nothing is cut off or overlapping at the smallest window size" {
+    for page in [Page.Tools, Page.Settings] {
+        let r = rig()
+        r.input(.Resize { width: 380.0, height: 420.0 })
+        r.send(.Show(page))
+        let found = ui.lint_layout(r.w, ui.LayoutLintConfig {})
+        for f in found { dbg(f.detail.clone()) }
+        assert found.is_empty()
+    }
+}

@@ -1,13 +1,110 @@
 namespace complete_blood_work
 
-pub fn greet() -> str {
-    "hello from complete_blood_work\n"
+priv const HOTKEY_ID: u32 = 1
+
+priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell } {
+    match event {
+        complete_blood_work.native.TOGGLE => .Toggle
+        complete_blood_work.native.OPEN => .Open
+        complete_blood_work.native.SETTINGS => .Show(.Settings)
+        complete_blood_work.native.QUIT => .Quit
+        complete_blood_work.native.DROP => .Files(complete_blood_work.native.take_dropped())
+        complete_blood_work.native.DRAG_IN => .Dragging(true)
+        _ => .Dragging(false)
+    }
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
+priv fn chosen_files() -> Vec<str> needs { ui.desktop.Host } {
+    let options = ui.desktop.OpenFileOptions { prompt: .Some("Choose"), allows_multiple: true }
+    let picked = ui.desktop.open_files(options) catch { _ => .None }
+    move picked ?? []
 }
 
-test "greets" {
-    assert greet() == "hello from complete_blood_work\n"
+pub fn main() -> u8 {
+    provide { ui.WindowHost, complete_blood_work.native.Shell, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
+        let file = complete_blood_work.settings.path(std.sys.Env.var("HOME") ?? "")
+        let s = complete_blood_work.app.State.new(complete_blood_work.settings.load(file))
+        s.visible = true
+        let fd: i32 = -1
+        let bound: complete_blood_work.settings.Shortcut = .Off
+
+        let r = ui.app.Runner.open<ui.app.Main, complete_blood_work.app.Msg>()
+        defer r.close()
+        r.set_quit_policy(.Explicit)
+        while r.next(
+            mut s,
+            { s, mut sh =>
+                sh.window_with(ui.app.MAIN, "Complete Blood Work", ui.app.WindowSpec {
+                    kind: .Standard {
+                        initial_size: ui.app.Size { w: 420.0, h: 600.0 }
+                        min: .Some(ui.app.Size { w: 380.0, h: 420.0 })
+                        visible: s.visible
+                    }
+                    theme: complete_blood_work.app.theme(s)
+                })
+                sh.on_close(.Hide)
+                sh.on_change { info => .Focused(info.focused) }
+                sh.on_quit(.Quit)
+                if fd >= 0 { sh.fd(fd, .Native) }
+            },
+            { _id, s, mut v => complete_blood_work.app.draw(s, mut v) },
+            { mut s, move msg, mut cmds =>
+                if msg is .Native {
+                    loop {
+                        let event = complete_blood_work.native.Shell.next_event()
+                        if event == 0 { break }
+                        complete_blood_work.app.update(mut s, native_msg(event), mut cmds)
+                    }
+                } else {
+                    complete_blood_work.app.update(mut s, move msg, mut cmds)
+                }
+            },
+        ) {
+            if fd < 0 {
+                if !r.is_open(ui.app.MAIN) { return 2 }
+                fd = complete_blood_work.native.Shell.start()
+                if fd < 0 { return 3 }
+                let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_dock_icon_visible(false) }
+                let _ = complete_blood_work.native.Shell.accept_drops()
+                r.wake_now()
+            }
+            if bound != s.prefs.shortcut {
+                bound = s.prefs.shortcut
+                let ok = true
+                let _ = r.with_window(ui.app.MAIN) { mut w =>
+                    let _ = w.unregister_hotkey(HOTKEY_ID)
+                    if bound.key() is .Some((code, mods)) { ok = w.register_hotkey(HOTKEY_ID, code, mods) }
+                }
+                if !ok {
+                    s.notice = "Another app is already using ${bound.label()}. Please pick a different shortcut."
+                    r.invalidate_all()
+                }
+            }
+            let todo = s.todo
+            s.todo = complete_blood_work.app.Todo {}
+            if todo.raise { let _ = r.with_window(ui.app.MAIN) { mut w => w.set_visible(true) } }
+            if todo.save {
+                complete_blood_work.settings.save(file, s.prefs) catch {
+                    std.sys.IoError { .. } => {
+                        s.notice = "Your settings could not be saved. They will reset when you quit."
+                        r.invalidate_all()
+                    }
+                }
+            }
+            if todo.open_link {
+                ui.desktop.open_url(complete_blood_work.app.BLOODSHOT_URL) catch {
+                    _ => {
+                        s.notice = "Your web browser could not be opened."
+                        r.invalidate_all()
+                    }
+                }
+            }
+            if todo.choose_files {
+                let _ = r.send(mut s, ui.app.MAIN, .Files(chosen_files())) { mut s, move msg, mut cmds =>
+                    complete_blood_work.app.update(mut s, move msg, mut cmds)
+                }
+            }
+        }
+        0
+    }
 }

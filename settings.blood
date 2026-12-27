@@ -1,0 +1,108 @@
+namespace complete_blood_work.settings
+
+@derive(Copy, Eq, Show)
+pub enum Shortcut {
+    CtrlOptSpace
+    OptSpace
+    CmdShiftSpace
+    Off
+}
+
+pub fn Shortcut.label(s: Shortcut) -> str {
+    match s {
+        .CtrlOptSpace => "Control + Option + Space",
+        .OptSpace => "Option + Space",
+        .CmdShiftSpace => "Command + Shift + Space",
+        .Off => "No shortcut",
+    }
+}
+
+/// Carbon virtual key code and modifiers for `ui.Window.register_hotkey`.
+pub fn Shortcut.key(s: Shortcut) -> Option<(u32, ui.Mods)> {
+    let space: u32 = 49
+    match s {
+        .CtrlOptSpace => .Some((space, ui.Mods { ctrl: true, opt: true })),
+        .OptSpace => .Some((space, ui.Mods { opt: true })),
+        .CmdShiftSpace => .Some((space, ui.Mods { cmd: true, shift: true })),
+        .Off => .None,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Look {
+    Dark
+    Light
+}
+
+@derive(Copy, Eq, Show)
+pub struct Settings {
+    pub shortcut: Shortcut = .CtrlOptSpace
+    pub look: Look = .Dark
+}
+
+pub fn encode(s: Settings) -> str {
+    let shortcut = match s.shortcut {
+        .CtrlOptSpace => "ctrl_opt_space",
+        .OptSpace => "opt_space",
+        .CmdShiftSpace => "cmd_shift_space",
+        .Off => "off",
+    }
+    let look = match s.look {
+        .Dark => "dark",
+        .Light => "light",
+    }
+    "{\"shortcut\":\"$shortcut\",\"look\":\"$look\"}"
+}
+
+priv fn decode(bytes: [u8]) -> Option<Settings> {
+    let doc = try std.json.Doc.parse_bytes(bytes)
+    let .Ok(d) = doc else { return .None }
+    let root = d.root()
+    if !root.is_object() { return .None }
+    let defaults = Settings {}
+    let shortcut = defaults.shortcut
+    let look = defaults.look
+    if root.get("shortcut") is .Some(n) {
+        if n.as_str() is .Some(name) {
+            shortcut = match name {
+                "ctrl_opt_space" => .CtrlOptSpace,
+                "opt_space" => .OptSpace,
+                "cmd_shift_space" => .CmdShiftSpace,
+                "off" => .Off,
+                _ => shortcut,
+            }
+        }
+    }
+    if root.get("look") is .Some(n) {
+        if n.as_str() is .Some(name) {
+            look = match name {
+                "dark" => .Dark,
+                "light" => .Light,
+                _ => look,
+            }
+        }
+    }
+    .Some(Settings { shortcut, look })
+}
+
+pub fn path(home: str) -> str {
+    "$home/Library/Application Support/Complete Blood Work/settings.json"
+}
+
+pub fn load(file: str) -> Settings needs { std.sys.Fs } {
+    let bytes = try std.sys.Fs.read(file)
+    let .Ok(b) = bytes else { return Settings {} }
+    decode(b.view_of()) ?? Settings {}
+}
+
+pub fn save(file: str, s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.parent(file) catch { NotFound {} => "." }
+    std.sys.Fs.make_dir_all(dir)?
+    if std.sys.Fs.exists(file)? {
+        let old = std.sys.Fs.read(file)?
+        if decode(old.view_of()).is_none() {
+            std.sys.Fs.write_atomic(std.path.join(dir, "settings.damaged.json"), old.view_of())?
+        }
+    }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(encode(s)).view_of())?
+}
