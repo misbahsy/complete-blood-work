@@ -1,0 +1,175 @@
+namespace complete_blood_work.app
+
+priv const SHORTCUTS: [complete_blood_work.settings.Shortcut; 4] = [.CtrlOptSpace, .OptSpace, .CmdShiftSpace, .Off]
+
+priv const AWAKE_CHOICES: [u64; 5] = [15, 30, 60, 120, 300]
+
+priv fn heading(title: str, sub: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let big = ink(mut v, t.text, 26.0, ui.FACE_BOLD)
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.col("heading", ui.Box { gap: 4.0 }) { mut v =>
+        v.text("title", title, big)
+        v.describe_heading()
+        v.text("sub", sub, small)
+    }
+}
+
+priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme, mut v: ui.View<Msg>) {
+    for tool in s.tools {
+        if tool.id != id { continue }
+        v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+            tile(symbol(id), color(id), 48.0, mut v)
+            heading(tool.name, tool.summary, t, mut v)
+        }
+    }
+    match id {
+        .KeepAwake => awake_page(s, t, mut v)
+        .Passwords => passwords_page(s, t, mut v)
+        .QrCode => qr_page(s, t, mut v)
+        .Units => units_page(s, t, mut v)
+        _ => {}
+    }
+}
+
+priv fn awake_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let on = s.awake_until.is_some()
+    let title = ink(mut v, t.text, 22.0, ui.FACE_SEMIBOLD)
+    let sub = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.row("status", ui.Box { gap: 16.0, align: .Center, style: card(t, mut v) }) { mut v =>
+        let mark = v.style(ui.Style { color: .Some(if on { t.accent } else { t.subtle }) })
+        v.system_symbol_styled("icon", if on { "cup.and.saucer.fill" } else { "moon.zzz.fill" }, 40.0, 28.0, 1, .StyleInk, mark)
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("title", if on { "Staying awake" } else { "Sleeping as usual" }, title)
+            v.text("sub", if on { awake_text(s) } else { "Pick a time below" }, sub)
+            v.describe_live_polite()
+        }
+        if on { ui.kit.button(mut v, "stop", "Turn off", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Awake(.Off)) }
+    }
+    v.grid("times", ui.Box { gap: 10.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
+        for minutes in AWAKE_CHOICES {
+            let label = complete_blood_work.awake.duration(minutes)
+            ui.kit.button(mut v, label, label, ui.kit.ButtonStyle { size: .Lg, fill: true }, theme(s), .Awake(.For { minutes }))
+        }
+        ui.kit.button(mut v, "forever", "Until I turn it off", ui.kit.ButtonStyle { size: .Lg, fill: true }, theme(s), .Awake(.Forever))
+    }
+    v.text("note", "Closing the lid or choosing Sleep from the Apple menu still puts your Mac to sleep.", sub)
+    v.spacer("rest", .Fill, .Fill)
+}
+
+priv fn passwords_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let o = s.password_options
+    let secret = ink(mut v, t.text, if s.password.len() > 34 { 15.0 } else { 22.0 }, ui.FACE_MONO)
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.col("result", ui.Box { gap: 16.0, style: card(t, mut v) }) { mut v =>
+        v.text("password", s.password, secret)
+        v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .CopyPassword)
+            ui.kit.button(mut v, "another", "Make another", ui.kit.ButtonStyle {}, theme(s), .NewPassword)
+            v.text("strength", if s.toast.is_empty() { complete_blood_work.passwords.strength(o).label() } else { s.toast }, small)
+        }
+    }
+    let label = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
+    v.row("length", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+        v.text_box("label", "${o.length} characters", .Fixed(130.0), .Hug, label)
+        ui.kit.slider(mut v, "slider", "Length", o.length.to_f32(), ui.kit.SliderSpec {
+            min: complete_blood_work.passwords.MIN_LENGTH.to_f32(), max: complete_blood_work.passwords.MAX_LENGTH.to_f32(), step: 1.0, width: 260.0
+        }, theme(s)) { x => Msg.PasswordLength(x.to_u64()) }
+    }
+    v.col("options", ui.Box { gap: 0.0 }) { mut v =>
+        ui.kit.switch(mut v, "capitals", "Capital letters", o.capitals, .Capitals, theme(s))
+        ui.kit.switch(mut v, "numbers", "Numbers", o.numbers, .Numbers, theme(s))
+        ui.kit.switch(mut v, "symbols", "Symbols", o.symbols, .Symbols, theme(s))
+    }
+    v.text("note", "Letters that look alike, such as l and 1, are left out. Nothing is saved, so copy it before you leave.", small)
+    v.spacer("rest", .Fill, .Fill)
+}
+
+priv fn entry(key: str, label: str, value: str, w: ui.Sizing, t: ui.Theme, mut v: ui.View<Msg>, send: |move str| -> Msg) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 9.0)
+        font: ui.Font.sized(15.0, ui.FACE_REGULAR), focus_for: id
+        color: .Some(if value.is_empty() { t.subtle } else { t.text })
+    })
+    v.field(key, label, value, ui.FieldSpec { w, h: .Fixed(40.0), style: st }) { move text => send(move text) }
+}
+
+priv fn qr_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    entry("text", "Paste a link or type some text", s.qr_text, .Fill, t, mut v) { move text => .QrText(move text) }
+    if s.qr_image.is_some() {
+        qr_tile(s, 240.0, t, mut v)
+        v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "copy", "Copy picture", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .CopyQr)
+            ui.kit.button(mut v, "save", "Save…", ui.kit.ButtonStyle {}, theme(s), .SaveQr)
+            v.text("toast", s.toast, small)
+        }
+    }
+    v.text("note", if s.qr_problem.is_empty() { "Point a phone camera at the code to open it. It never expires." } else { s.qr_problem }, small)
+    v.spacer("rest", .Fill, .Fill)
+}
+
+priv fn units_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let kinds: Vec<str> = []
+    let at: u64 = 0
+    for i in 0..UNIT_KINDS.len() {
+        kinds.push(UNIT_KINDS[i].label())
+        if UNIT_KINDS[i] == s.unit_kind { at = i }
+    }
+    ui.kit.segments(mut v, "kind", kinds, at, 560.0, theme(s)) { i => Msg.UnitKind(i) }
+
+    let units = complete_blood_work.units.units(s.unit_kind)
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.row("amount", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+        entry("input", "Amount", s.unit_amount, .Fixed(140.0), t, mut v) { move text => .UnitAmount(move text) }
+        v.text("unit", units[s.unit_from].name, ink(mut v, t.text, 15.0, ui.FACE_MEDIUM))
+        v.text("toast", s.toast, small)
+    }
+    let amount = try std.num.parse_f64(s.unit_amount.replace(",", "").trim())
+    let name = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    let value = ink(mut v, t.text, 15.0, ui.FACE_MEDIUM)
+    v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+        for i in 0..units.len() {
+            let from = i == s.unit_from
+            let row = v.style(ui.Style {
+                bg: .Some(if from { t.surface } else { ui.Color.clear() }), hover_bg: .Some(t.surface)
+                radius: 9.0, pad: ui.Insets.xy(12.0, 0.0)
+            })
+            v.row(units[i].name, ui.Box { h: .Fixed(42.0), gap: 10.0, align: .Center, style: row }) { mut v =>
+                v.text_box("name", units[i].name, .Fixed(140.0), .Hug, name)
+                let shown = match amount {
+                    .Ok(x) => complete_blood_work.units.show_number(complete_blood_work.units.convert(x, s.unit_kind, s.unit_from, i))
+                    .Err(_) => "–"
+                }
+                v.text("value", shown, value)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                ui.kit.button(mut v, "from", "Convert from", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme(s), .UnitFrom(i))
+                ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Copy(shown))
+            }
+        }
+    }
+}
+
+priv fn settings_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    heading("Settings", "Everything stays on this Mac. There is no account and nothing is sent anywhere.", t, mut v)
+    let label = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
+    let detail = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.col("shortcut", ui.Box { gap: 8.0 }) { mut v =>
+        v.text("label", "Keyboard shortcut", label)
+        v.text("detail", "Press these keys in any app to open or hide this window", detail)
+        v.grid("choices", ui.Box { gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
+            for choice in SHORTCUTS {
+                let kind: ui.kit.ButtonKind = if s.prefs.shortcut == choice { .Primary } else { .Secondary }
+                ui.kit.button(mut v, choice.label(), choice.label(), ui.kit.ButtonStyle { kind, fill: true }, theme(s), .SetShortcut(choice))
+                v.describe(if s.prefs.shortcut == choice { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+    }
+    v.col("look", ui.Box { gap: 8.0 }) { mut v =>
+        v.text("label", "Appearance", label)
+        ui.kit.segments(mut v, "choice", ["Dark", "Light"], if s.prefs.look == .Dark { 0 } else { 1 }, 240.0, theme(s)) { i =>
+            if i == 0 { Msg.SetLook(.Dark) } else { Msg.SetLook(.Light) }
+        }
+    }
+    v.spacer("rest", .Fill, .Fill)
+}

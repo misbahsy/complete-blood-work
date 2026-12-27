@@ -1,0 +1,377 @@
+namespace complete_blood_work.qr
+
+priv fn repeated(n: u64) -> str {
+    let s: str = ""
+    for i in 0..n {
+        s.push(if i % 7 == 6 { "." } else { "k" })
+    }
+    s
+}
+
+priv fn refusal(text: str) -> Option<Error> {
+    let c = encode(text) catch { e => return .Some(e) }
+    assert c.size > 0
+    .None
+}
+
+/// The data and error correction polynomial evaluated at a^power.
+priv fn syndrome(data: [u8], ecc: [u8], power: u64) -> u64 {
+    let x: u64 = 1
+    for _ in 0..power {
+        x = gf_mul(x, 2)
+    }
+    let value: u64 = 0
+    for b in data {
+        value = gf_mul(value, x) ^ b.to_u64()
+    }
+    for b in ecc {
+        value = gf_mul(value, x) ^ b.to_u64()
+    }
+    value
+}
+
+test "Reed-Solomon matches the standard's 01234567 example (Annex I)" {
+    let data: Vec<u8> = [0x10, 0x20, 0x0C, 0x56, 0x61, 0x80, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11]
+    let want: Vec<u8> = [0xA5, 0x24, 0xD4, 0xC1, 0xED, 0x36, 0xC7, 0x87, 0x2C, 0x55]
+    assert reed_solomon(data, 10) == want
+}
+
+test "Reed-Solomon matches the HELLO WORLD 1-M example" {
+    let data: Vec<u8> = [32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17]
+    let want: Vec<u8> = [196, 35, 39, 119, 235, 215, 231, 226, 93, 23]
+    assert reed_solomon(data, 10) == want
+}
+
+test "every error correction length used leaves zero syndromes" {
+    let data: Vec<u8> = [(i * 37 % 256).to_u8() for i in 0..47]
+    let lengths: [u64; 8] = [10, 16, 18, 22, 24, 26, 28, 30]
+    for n in lengths {
+        let ecc = reed_solomon(data, n)
+        for power in 0..n {
+            assert syndrome(data, ecc, power) == 0
+        }
+    }
+}
+
+test "byte mode stream is mode, length, data, terminator, pads" {
+    let want: Vec<u8> = [0x40, 0x26, 0x86, 0x90, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11]
+    assert data_bytes(1, "hi") == want
+    // Version 10 switches to a 16 bit length.
+    let long = data_bytes(10, "hi")
+    assert long.len() == 216
+    assert long[0] == 0x40 && long[1] == 0x00 && long[2] == 0x26 && long[3] == 0x86 && long[4] == 0x90
+}
+
+test "data codewords match the level M column of the standard" {
+    let want: [u64; 40] = [
+        16, 28, 44, 64, 86, 108, 124, 154, 182, 216, 254, 290, 334, 365, 415, 453, 507, 563, 627, 669,
+        714, 782, 860, 914, 1000, 1062, 1128, 1193, 1267, 1373, 1455, 1541, 1631, 1725, 1812, 1914, 1992, 2102, 2216, 2334,
+    ]
+    for v in 1..=40 {
+        assert data_codewords(v) == want[v - 1]
+    }
+}
+
+test "function patterns leave exactly the codewords and remainder bits free" {
+    for v in 1..=40 {
+        let remainder: u64 = if v == 1 {
+            0
+        } else if v <= 6 {
+            7
+        } else if v <= 13 {
+            0
+        } else if v <= 20 {
+            3
+        } else if v <= 27 {
+            4
+        } else if v <= 34 {
+            3
+        } else {
+            0
+        }
+        let path = data_path(function_patterns(v))
+        assert path.len() == total_codewords(v) * 8 + remainder
+        let seen: Set<u64> = []
+        for at in path {
+            assert seen.insert(at)
+        }
+    }
+}
+
+test "alignment centres match Annex E" {
+    assert alignment_positions(1).is_empty()
+    assert alignment_positions(2) == [6, 18]
+    assert alignment_positions(7) == [6, 22, 38]
+    assert alignment_positions(15) == [6, 26, 48, 70]
+    assert alignment_positions(32) == [6, 34, 60, 86, 112, 138]
+    assert alignment_positions(36) == [6, 24, 50, 76, 102, 128, 154]
+    assert alignment_positions(39) == [6, 26, 54, 82, 110, 138, 166]
+    assert alignment_positions(40) == [6, 30, 58, 86, 114, 142, 170]
+}
+
+test "format bits match the standard's table for level M" {
+    let want: [u64; 8] = [
+        0b101010000010010, 0b101000100100101, 0b101111001111100, 0b101101101001011,
+        0b100010111111001, 0b100000011001110, 0b100111110010111, 0b100101010100000,
+    ]
+    for mask in 0..8 {
+        assert format_bits(mask) == want[mask]
+    }
+}
+
+test "version bits match the standard's table" {
+    assert version_bits(7) == 0b000111110010010100
+    assert version_bits(8) == 0b001000010110111100
+    assert version_bits(21) == 0b010101011010000011
+    assert version_bits(32) == 0b100000100111010101
+    assert version_bits(40) == 0b101000110001101001
+}
+
+test "finders, timing and the dark module are where a scanner looks" {
+    let c = encode("https://example.com")?
+    assert c.size == 25
+    let finder: [str; 8] = ["#######.", "#.....#.", "#.###.#.", "#.###.#.", "#.###.#.", "#.....#.", "#######.", "........"]
+    for y in 0..8 {
+        for x in 0..8 {
+            let dark = finder[y].byte(x) == '#'
+            assert c.dark(x, y) == dark
+            assert c.dark(c.size - 1 - x, y) == dark
+            assert c.dark(x, c.size - 1 - y) == dark
+        }
+    }
+    for i in 8..c.size - 8 {
+        assert c.dark(i, 6) == (i % 2 == 0)
+        assert c.dark(6, i) == (i % 2 == 0)
+    }
+    assert c.dark(8, c.size - 8)
+    // The single alignment pattern of version 2.
+    assert c.dark(18, 18) && !c.dark(17, 18) && c.dark(16, 18)
+    assert !c.dark(25, 0) && !c.dark(0, 25)
+}
+
+/// Reads a symbol back as a scanner would and returns its codewords.
+priv fn read_back(c: Code) -> Vec<u8> {
+    let version = (c.size - 17) / 4
+    let first: u64 = 0
+    let second: u64 = 0
+    let near: [(u64, u64); 15] = [
+        (8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 7), (8, 8),
+        (7, 8), (5, 8), (4, 8), (3, 8), (2, 8), (1, 8), (0, 8),
+    ]
+    for i in 0..15 {
+        if c.dark(near[i].0, near[i].1) {
+            first |= 1 << i
+        }
+        let x = if i < 8 { c.size - 1 - i } else { 8 }
+        let y = if i < 8 { 8 } else { c.size - 15 + i }
+        if c.dark(x, y) {
+            second |= 1 << i
+        }
+    }
+    assert first == second
+    let mask: u64 = 8
+    for m in 0..8 {
+        if format_bits(m) == first {
+            mask = m
+        }
+    }
+    assert mask < 8
+    if version >= 7 {
+        let low: u64 = 0
+        let high: u64 = 0
+        for i in 0..18 {
+            if c.dark(c.size - 11 + i % 3, i / 3) {
+                high |= 1 << i
+            }
+            if c.dark(i / 3, c.size - 11 + i % 3) {
+                low |= 1 << i
+            }
+        }
+        assert high == version_bits(version)
+        assert low == version_bits(version)
+    }
+    let g = function_patterns(version)
+    let path = data_path(g)
+    let words: Vec<u8> = Vec.filled(total_codewords(version), 0)
+    for i in 0..words.len() * 8 {
+        let x = path[i] % c.size
+        let y = path[i] / c.size
+        if c.dark(x, y) != mask_bit(mask, x, y) {
+            words[i / 8] |= (1 << (7 - i % 8)).to_u8()
+        }
+    }
+    words
+}
+
+test "placed modules read back as the codewords, across block layouts and version info" {
+    let lengths: [u64; 8] = [1, 14, 63, 122, 180, 331, 666, 2331]
+    for n in lengths {
+        let text = repeated(n)
+        let c = encode(text)?
+        let version = (c.size - 17) / 4
+        assert read_back(c) == codewords(version, text)
+    }
+}
+
+test "interleaving takes one codeword per block, long blocks last" {
+    // Version 8 has two blocks of 38 data codewords and two of 39.
+    let text = repeated(150)
+    let data = data_bytes(8, text)
+    let words = codewords(8, text)
+    assert words.len() == 242
+    let starts: [u64; 4] = [0, 38, 76, 115]
+    for b in 0..4 {
+        assert words[b] == data[starts[b]]
+        assert words[4 + b] == data[starts[b] + 1]
+    }
+    assert words[152] == data[114]
+    assert words[153] == data[153]
+    let ecc = reed_solomon(data[115..154], 22)
+    assert words[154 + 3] == ecc[0]
+    assert words[241] == ecc[21]
+}
+
+test "smallest version at each capacity boundary, counted in bytes" {
+    assert encode(repeated(14))?.size == 21
+    assert encode(repeated(15))?.size == 25
+    assert encode(repeated(180))?.size == 53
+    assert encode(repeated(181))?.size == 57
+    assert encode(repeated(213))?.size == 57
+    assert encode(repeated(214))?.size == 61
+    assert encode(repeated(2331))?.size == 177
+    assert refusal(repeated(2332)) == .Some(.TooLong)
+    assert refusal("") == .Some(.Empty)
+    // Seven characters, fourteen bytes; one more byte needs version 2.
+    assert encode("ééééééé")?.size == 21
+    assert encode("éééééééa")?.size == 25
+}
+
+priv fn square(rows: [str]) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for row in rows {
+        for i in 0..row.len() {
+            out.push(row.byte(i) == '#')
+        }
+    }
+    out
+}
+
+test "penalty: runs" {
+    let light: Vec<bool> = Vec.filled(25, false)
+    assert run_penalty(light, 5) == 30
+    let dark: Vec<bool> = Vec.filled(36, true)
+    assert run_penalty(dark, 6) == 48
+    assert run_penalty(square(["#.#", ".#.", "#.#"]), 3) == 0
+}
+
+test "penalty: blocks count every overlapping 2x2" {
+    assert block_penalty(square(["###", "###", "###"]), 3) == 12
+    assert block_penalty(square(["##.", "##.", "..#"]), 3) == 3
+}
+
+test "penalty: finder lookalikes in either direction" {
+    let grid: Vec<bool> = Vec.filled(121, false)
+    let row: str = "#.###.#...."
+    for i in 0..11 {
+        grid[i] = row.byte(i) == '#'
+    }
+    assert finder_penalty(grid, 11) == 40
+    let turned: Vec<bool> = Vec.filled(121, false)
+    let back: str = "....#.###.#"
+    for i in 0..11 {
+        turned[i * 11] = back.byte(i) == '#'
+    }
+    assert finder_penalty(turned, 11) == 40
+}
+
+test "penalty: dark share in steps of five percent" {
+    let shares: [(u64, u64); 6] = [(50, 0), (54, 0), (55, 10), (45, 10), (46, 0), (100, 100)]
+    for share in shares {
+        let dark: Vec<bool> = [i < share.0 for i in 0..100]
+        assert balance_penalty(dark) == share.1
+    }
+}
+
+priv fn read_u32(bytes: [u8], at: u64) -> u64 {
+    let value: u64 = 0
+    for i in 0..4 {
+        value = value * 256 + bytes[at + i].to_u64()
+    }
+    value
+}
+
+test "png is a valid greyscale image of the symbol with a four module quiet zone" {
+    let c = encode("https://example.com")?
+    let bytes = png(c, 3)
+    let width: u64 = (25 + 8) * 3
+    let signature: [u8; 8] = [0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A]
+    for i in 0..8 {
+        assert bytes[i] == signature[i]
+    }
+    let kinds: Vec<str> = []
+    let idat: Vec<u8> = []
+    let at: u64 = 8
+    while at < bytes.len() {
+        let len = read_u32(bytes, at)
+        let kind = std.text.from_utf8_slice(bytes[at + 4..at + 8])?
+        assert read_u32(bytes, at + 8 + len) == std.hash.crc32(bytes[at + 4..at + 8 + len]).to_u64()
+        if kind == "IHDR" {
+            assert len == 13
+            assert read_u32(bytes, at + 8) == width
+            assert read_u32(bytes, at + 12) == width
+            assert bytes[at + 16] == 8 && bytes[at + 17] == 0 && bytes[at + 20] == 0
+        }
+        if kind == "IDAT" {
+            for b in bytes[at + 8..at + 8 + len] {
+                idat.push(b)
+            }
+        }
+        kinds.push(kind.clone())
+        at += 12 + len
+    }
+    assert kinds == ["IHDR", "IDAT", "IEND"]
+    // The CRC every PNG file ends with.
+    assert read_u32(bytes, bytes.len() - 4) == 0xAE426082
+    let pixels = std.compress.deflate.inflate_zlib(idat, std.compress.deflate.Options.default())?
+    assert pixels.len() == (width + 1) * width
+    for y in 0..width {
+        assert pixels[y * (width + 1)] == 0
+        for x in 0..width {
+            let mx = x / 3
+            let my = y / 3
+            let dark = mx >= 4 && my >= 4 && c.dark(mx - 4, my - 4)
+            assert pixels[y * (width + 1) + 1 + x] == if dark { 0 } else { 255 }
+        }
+    }
+}
+
+test "quick answers add https only to bare web addresses" {
+    assert answer("qr mysite.com") == .Some("https://mysite.com")
+    assert answer("qr Example.COM/Some/Path?q=A") == .Some("https://Example.COM/Some/Path?q=A")
+    assert answer("qr localhost.dev:8080/x") == .Some("https://localhost.dev:8080/x")
+    assert answer("qr codes.com") == .Some("https://codes.com")
+    assert answer("qr https://x.org/a") == .Some("https://x.org/a")
+    assert answer("qr WIFI://x.org") == .Some("WIFI://x.org")
+    assert answer("qr hello world") == .Some("hello world")
+    assert answer("qr me@example.com") == .Some("me@example.com")
+    assert answer("qr mailto:me@example.com") == .Some("mailto:me@example.com")
+    assert answer("qr 3.14") == .Some("3.14")
+    assert answer("qr notes.txt") == .Some("notes.txt")
+    assert answer("qr wait...") == .Some("wait...")
+}
+
+test "quick answers accept the command's spellings and keep the text's case" {
+    assert answer("QR Hello") == .Some("Hello")
+    assert answer("  Qr   Hello  ") == .Some("Hello")
+    assert answer("qrcode Hello") == .Some("Hello")
+    assert answer("qr code Hello") == .Some("Hello")
+    assert answer("QR Code mysite.com") == .Some("https://mysite.com")
+    assert answer("qr codeword") == .Some("codeword")
+}
+
+test "quick answers ignore a bare command and other words" {
+    let none: [str; 9] = ["qr", "qr    ", "QR", "qrcode", "qr code", "qr code  ", "qrs tuv", "qrx", "make qr x"]
+    for query in none {
+        assert answer(query) == .None
+    }
+}

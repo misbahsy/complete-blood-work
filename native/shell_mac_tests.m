@@ -1,4 +1,4 @@
-// Run: clang -fobjc-arc -framework AppKit native/shell_mac_tests.m -o build/native_tests && build/native_tests
+// Run: clang -fobjc-arc -framework AppKit -framework IOKit native/shell_mac_tests.m -o build/native_tests && build/native_tests
 #include "shell_mac.m"
 
 #define CHECK(ok) do { if (!(ok)) { fprintf(stderr, "failed: %s (line %d)\n", #ok, __LINE__); exit(1); } } while (0)
@@ -49,6 +49,18 @@ int main(void) {
 
         CHECK(!drop(view, @[[NSURL URLWithString:@"https://example.com"], @"text"]));
         CHECK(cbw_shell_next_event() == 0);
+        CHECK(cbw_shell_stay_awake(600) == 1 && g_awake != kIOPMNullAssertionID);
+        IOPMAssertionID first = g_awake;
+        CHECK(cbw_shell_stay_awake(0) == 1 && g_awake != first);
+        CFDictionaryRef gone = IOPMAssertionCopyProperties(first);
+        CHECK(gone == NULL);
+        CFDictionaryRef held = IOPMAssertionCopyProperties(g_awake);
+        CHECK(held != NULL);
+        CFRelease(held);
+        cbw_shell_allow_sleep();
+        cbw_shell_allow_sleep();
+        CHECK(g_awake == kIOPMNullAssertionID);
+
         puts("native tests passed");
     }
     return 0;

@@ -1,28 +1,53 @@
-/// The app's state, messages and window. It never touches macOS itself: `State.todo` lists what
-/// `main` has to do after each turn.
+/// The app's state and messages. It never touches macOS itself: `State.todo` lists what `main` has
+/// to do after each turn.
 namespace complete_blood_work.app
 
-@derive(Copy, Eq, Show) pub enum Page { Tools, Settings }
-
 @derive(Copy, Eq, Show)
+pub enum Page {
+    Home
+    Tool(complete_blood_work.catalog.ToolId)
+    Settings
+}
+
 pub struct Todo {
     pub raise: bool = false
     pub save: bool = false
-    pub choose_files: bool = false
     pub open_link: bool = false
+    pub password: bool = false
+    pub qr: bool = false
+    pub copy_qr: bool = false
+    pub save_qr: bool = false
+    pub clock: bool = false
+    pub copy: Option<str> = .None
+    pub copy_secret: Option<str> = .None
+    pub awake: Option<complete_blood_work.awake.Request> = .None
 }
 
 pub struct State {
     pub tools: Vec<complete_blood_work.catalog.Tool>
     pub prefs: complete_blood_work.settings.Settings = complete_blood_work.settings.Settings {}
-    pub page: Page = .Tools
+    pub page: Page = .Home
     pub visible: bool = false
     pub focused: bool = false
     pub dragging: bool = false
     pub query: str = ""
+    pub answer: Option<Answer> = .None
     pub files: Vec<str> = []
     pub selected: u64 = 0
     pub notice: str = ""
+    pub toast: str = ""
+    pub toasts: u64 = 0
+    pub password: str = ""
+    pub password_options: complete_blood_work.passwords.Options = complete_blood_work.passwords.Options {}
+    pub qr_text: str = ""
+    pub qr_image: Option<ui.ImageId> = .None
+    pub qr_problem: str = ""
+    pub unit_kind: complete_blood_work.units.Kind = .Length
+    pub unit_from: u64 = 0
+    pub unit_amount: str = "1"
+    /// `.Some(.None)` keeps the Mac awake until it is turned off.
+    pub awake_until: Option<Option<u64>> = .None
+    pub now_ns: u64 = 0
     pub todo: Todo = Todo {}
 }
 
@@ -41,46 +66,94 @@ pub enum Msg {
     Dragging(bool)
     Show(Page)
     Search(str)
+    Example(str)
     Files(Vec<str>)
     ClearFiles
-    ChooseFiles
     Move(i64)
-    PickSelected
-    Pick(complete_blood_work.catalog.ToolId)
+    Return
+    Copy(str)
+    NewPassword
+    CopyPassword
+    PasswordLength(u64)
+    Capitals
+    Numbers
+    Symbols
+    QrText(str)
+    CopyQr
+    SaveQr
+    UnitKind(u64)
+    UnitFrom(u64)
+    UnitAmount(str)
+    Awake(complete_blood_work.awake.Request)
+    AwakeDone
+    Clock
     SetShortcut(complete_blood_work.settings.Shortcut)
     SetLook(complete_blood_work.settings.Look)
     Notice(str)
+    Toast(str)
+    ToastDone(u64)
 }
 
 pub const BLOODSHOT_URL: str = "https://github.com/DaniGarridoNunez/bloodshot"
 
-priv const SHORTCUTS: [complete_blood_work.settings.Shortcut; 4] = [.CtrlOptSpace, .OptSpace, .CmdShiftSpace, .Off]
+pub fn search_id() -> ui.Id { ui.key("root").child("content").child("search").child("input") }
 
-pub fn search_id() -> ui.Id { ui.key("root").child("search") }
+priv fn usable(tool: complete_blood_work.catalog.Tool) -> bool { tool.status != .Planned }
 
-/// Indexes into `s.tools` in the order the list shows them.
+/// Indexes into `s.tools` that Home lists, best first. Tools that are not built yet stay out.
 pub fn shown(s: State) -> Vec<u64> {
-    if s.files.is_empty() { return complete_blood_work.catalog.search(s.tools, s.query) }
-    let ids = complete_blood_work.catalog.suggest(s.files)
-    let out: Vec<u64> = []
-    for id in ids {
-        for i in 0..s.tools.len() { if s.tools[i].id == id { out.push(i) } }
+    let found: Vec<u64> = []
+    if s.files.is_empty() {
+        for i in complete_blood_work.catalog.search(s.tools, s.query) { if usable(s.tools[i]) { found.push(i) } }
+        return found
     }
-    out
+    for id in complete_blood_work.catalog.suggest(s.files) {
+        for i in 0..s.tools.len() { if s.tools[i].id == id && usable(s.tools[i]) { found.push(i) } }
+    }
+    found
 }
 
 priv fn show(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.visible = true
     s.todo.raise = true
-    if s.page == .Tools { cmds.focus(search_id()) }
+    if s.page == .Home { cmds.focus(search_id()) }
 }
 
-priv fn pick(mut s: State, id: complete_blood_work.catalog.ToolId) {
-    for tool in s.tools {
-        if tool.id == id {
-            match tool.status {
-                .Link => s.todo.open_link = true
-                _ => s.notice = "${tool.name} is not ready yet. It is coming in a later version."
+priv fn go(mut s: State, page: Page) {
+    if page == .Tool(.ScreenRecorder) {
+        s.todo.open_link = true
+        return
+    }
+    s.page = page
+    s.notice = ""
+    if page == .Tool(.Passwords) && s.password.is_empty() { s.todo.password = true }
+}
+
+priv fn set_query(mut s: State, text: str) {
+    s.query = text.clone()
+    s.files.clear()
+    s.selected = 0
+    s.notice = ""
+    s.answer = answer(text)
+    match s.answer {
+        .Some(.Password(o)) => { s.password_options = o; s.password = ""; s.todo.password = true }
+        .Some(.Qr(t)) => { s.qr_text = t.clone(); s.todo.qr = true }
+        _ => {}
+    }
+}
+
+/// Return does the obvious thing with the answer, or opens the selected tool.
+priv fn press_return(mut s: State) {
+    match s.answer {
+        .Some(.Units(a)) => s.todo.copy = .Some(a.result.clone())
+        .Some(.Password(_)) => s.todo.copy_secret = .Some(s.password.clone())
+        .Some(.Qr(_)) => s.todo.copy_qr = true
+        .Some(.Awake(r)) => s.todo.awake = .Some(r)
+        .None => {
+            let list = shown(s)
+            if s.selected < list.len() {
+                let id = s.tools[list[s.selected]].id
+                go(mut s, .Tool(id))
             }
         }
     }
@@ -93,62 +166,62 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Open => show(mut s, mut cmds)
         .Hide => s.visible = false
         .Escape => {
-            if s.page == .Settings {
-                s.page = .Tools
+            s.notice = ""
+            if s.page != .Home {
+                s.page = .Home
                 cmds.focus(search_id())
-            } else if !s.files.is_empty() {
-                s.files.clear()
-            } else if !s.query.is_empty() {
-                s.query = ""
+            } else if !s.files.is_empty() || !s.query.is_empty() {
+                set_query(mut s, "")
             } else {
                 s.visible = false
             }
-            s.selected = 0
-            s.notice = ""
         }
         .Quit => cmds.quit()
         .Focused(on) => s.focused = on
         .Dragging(on) => s.dragging = on
         .Show(page) => {
-            s.page = page
-            s.notice = ""
+            go(mut s, page)
             show(mut s, mut cmds)
         }
-        .Search(text) => {
-            s.query = text
-            s.files.clear()
-            s.selected = 0
-            s.notice = ""
+        .Search(text) => set_query(mut s, text)
+        .Example(text) => {
+            set_query(mut s, text)
+            cmds.focus(search_id())
         }
         .Files(files) => {
             s.dragging = false
             if files.is_empty() { return }
+            set_query(mut s, "")
             s.files = files
-            s.query = ""
-            s.selected = 0
-            s.notice = ""
-            s.page = .Tools
+            s.page = .Home
             show(mut s, mut cmds)
         }
-        .ClearFiles => {
-            s.files.clear()
-            s.selected = 0
-            s.notice = ""
-        }
-        .ChooseFiles => s.todo.choose_files = true
+        .ClearFiles => s.files.clear()
         .Move(by) => {
             let last = shown(s).len().to_i64() - 1
             let next = s.selected.to_i64() + by
             s.selected = std.num.max<i64>(0, std.num.min<i64>(last, next)).to_u64()
         }
-        .PickSelected => {
-            let list = shown(s)
-            if s.selected < list.len() {
-                let id = s.tools[list[s.selected]].id
-                pick(mut s, id)
-            }
+        .Return => press_return(mut s)
+        .Copy(text) => s.todo.copy = .Some(text)
+        .NewPassword => s.todo.password = true
+        .CopyPassword => s.todo.copy_secret = .Some(s.password.clone())
+        .PasswordLength(n) => {
+            if n != s.password_options.length { s.todo.password = true }
+            s.password_options.length = n
         }
-        .Pick(id) => pick(mut s, id)
+        .Capitals => { s.password_options.capitals = !s.password_options.capitals; s.todo.password = true }
+        .Numbers => { s.password_options.numbers = !s.password_options.numbers; s.todo.password = true }
+        .Symbols => { s.password_options.symbols = !s.password_options.symbols; s.todo.password = true }
+        .QrText(text) => { s.qr_text = text; s.todo.qr = true }
+        .CopyQr => s.todo.copy_qr = true
+        .SaveQr => s.todo.save_qr = true
+        .UnitKind(i) => { s.unit_kind = UNIT_KINDS[i]; s.unit_from = 0 }
+        .UnitFrom(i) => s.unit_from = i
+        .UnitAmount(text) => s.unit_amount = text
+        .Awake(r) => s.todo.awake = .Some(r)
+        .AwakeDone => s.todo.awake = .Some(.Off)
+        .Clock => s.todo.clock = true
         .SetShortcut(shortcut) => {
             s.prefs.shortcut = shortcut
             s.notice = ""
@@ -159,114 +232,16 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.todo.save = true
         }
         .Notice(text) => s.notice = text
+        .Toast(text) => {
+            s.toast = text
+            s.toasts += 1
+            cmds.after(std.time.millis(1800), .ToastDone(s.toasts))
+        }
+        .ToastDone(n) => if n == s.toasts { s.toast = "" }
     }
 }
 
-pub fn theme(s: State) -> ui.tokens.Theme {
-    match s.prefs.look { .Dark => .Dark, .Light => .Light }
-}
-
-priv fn colors(s: State) -> ui.Theme {
-    match s.prefs.look { .Dark => ui.Theme.dark(), .Light => ui.Theme.light() }
-}
-
-priv fn symbol(id: complete_blood_work.catalog.ToolId) -> str {
-    match id {
-        .KeepAwake => "cup.and.saucer"
-        .ColorPicker => "eyedropper"
-        .QrCode => "qrcode"
-        .Passwords => "key"
-        .Json => "curlybraces"
-        .Units => "ruler"
-        .ReadAloud => "speaker.wave.2"
-        .Clipboard => "doc.on.clipboard"
-        .Images => "photo"
-        .Pdf => "doc.richtext"
-        .Screenshot => "camera.viewfinder"
-        .CopyText => "text.viewfinder"
-        .Windows => "macwindow"
-        .Video => "film"
-        .Dictation => "mic"
-        .ScreenRecorder => "record.circle"
-    }
-}
-
-pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = colors(s)
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
-        match s.page {
-            .Tools => tools_page(s, t, mut v)
-            .Settings => settings_page(s, t, mut v)
-        }
-        if !s.notice.is_empty() {
-            let box = v.style(ui.Style {
-                bg: .Some(t.accent.with_alpha(0.12)), border: .Some(t.accent.with_alpha(0.4)), border_w: 1.0
-                radius: 8.0, pad: ui.Insets.xy(12.0, 10.0)
-            })
-            let text = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-            v.row("notice", ui.Box { style: box }) { mut v =>
-                v.text("text", s.notice, text)
-                v.describe_live_polite()
-            }
-        }
-    }
-    v.key(ui.KeyIn.Hotkey { id: 1 }, ui.Mods {}, .Toggle)
-    v.key(.Escape, ui.Mods {}, .Escape)
-    v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods { cmd: true }, .Show(.Settings))
-}
-
-priv fn tools_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    let field = v.style(ui.Style {
-        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 8.0
-        pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR), focus_for: search_id()
-    })
-    v.field("search", "Search tools", s.query, ui.FieldSpec { h: .Fixed(38.0), style: field }) { move text => .Search(move text) }
-    v.on_key(.Down, ui.Mods {}, .Move(1))
-    v.on_key(.Up, ui.Mods {}, .Move(-1))
-    v.on_key(.Enter, ui.Mods {}, .PickSelected)
-
-    file_area(s, t, mut v)
-
-    let list = shown(s)
-    if list.is_empty() {
-        let st = v.style(ui.Style { color: .Some(t.muted), pad: ui.Insets.all(12.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-        v.text("empty", if s.files.is_empty() { "No tools match your search." } else { "No tool here can use these files together." }, st)
-        v.spacer("rest", .Fill, .Fill)
-    } else {
-        v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
-            for i in 0..list.len() { tool_row(s.tools[list[i]], i == s.selected, t, theme(s), mut v) }
-        }
-    }
-    footer(s, mut v)
-}
-
-priv fn file_area(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    let area = v.style(ui.Style {
-        bg: .Some(if s.dragging { t.accent.with_alpha(0.16) } else { t.surface })
-        border: .Some(if s.dragging { t.accent } else { t.border }), border_w: 1.0, radius: 8.0
-        pad: ui.Insets.xy(12.0, 10.0)
-    })
-    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
-    let detail = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
-    v.row("files", ui.Box { style: area, gap: 10.0, align: .Center }) { mut v =>
-        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-            if s.files.is_empty() {
-                v.text("title", if s.dragging { "Let go to add" } else { "Drop files here" }, title)
-                v.text("detail", "See which tools can use them", detail)
-            } else {
-                v.text("title", files_title(s.files), title)
-                v.text("detail", "These tools can use this", detail)
-            }
-        }
-        let button = ui.kit.ButtonStyle { size: .Sm }
-        if s.files.is_empty() {
-            ui.kit.button(mut v, "choose", "Choose…", button, theme(s), .ChooseFiles)
-        } else {
-            ui.kit.button(mut v, "clear", "Clear", button, theme(s), .ClearFiles)
-        }
-    }
-}
+pub const UNIT_KINDS: [complete_blood_work.units.Kind; 6] = [.Length, .Weight, .Temperature, .Volume, .Speed, .Data]
 
 pub fn files_title(files: [str]) -> str {
     if files.len() != 1 { return "${files.len()} files" }
@@ -274,60 +249,18 @@ pub fn files_title(files: [str]) -> str {
     parts[parts.len() - 1].clone()
 }
 
-priv fn tool_row(tool: complete_blood_work.catalog.Tool, selected: bool, t: ui.Theme, theme: ui.tokens.Theme, mut v: ui.View<Msg>) {
-    let row = v.style(ui.Style {
-        bg: .Some(if selected { ui.Color.over_srgb(t.surface, t.text, 0.1) } else { ui.Color.clear() })
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.05)), radius: 8.0, pad: ui.Insets.xy(10.0, 7.0)
-    })
-    let icon = v.style(ui.Style { color: .Some(t.accent) })
-    let name = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
-    let summary = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
-    v.row(tool.name, ui.Box { style: row, gap: 12.0, align: .Center }) { mut v =>
-        v.on_click(.Pick(tool.id))
-        v.system_symbol_styled("icon", symbol(tool.id), 22.0, 16.0, 1, .StyleInk, icon)
-        v.col("words", ui.Box { gap: 1.0 }) { mut v =>
-            v.text("name", tool.name, name)
-            v.text("summary", tool.summary, summary)
-        }
-        match tool.status {
-            .Planned => ui.kit.badge(mut v, "status", "Coming soon", .Neutral, theme)
-            _ => {}
-        }
+/// Whole minutes left, rounded up, or `.None` when there is no end time.
+pub fn awake_left(s: State) -> Option<u64> {
+    if s.awake_until is .Some(.Some(end)) {
+        if end <= s.now_ns { return .Some(0) }
+        return .Some((end - s.now_ns + 59_999_999_999) / 60_000_000_000)
     }
+    .None
 }
 
-priv fn footer(s: State, mut v: ui.View<Msg>) {
-    v.row("footer", ui.Box { gap: 8.0 }) { mut v =>
-        ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme(s), .Show(.Settings))
-        v.spacer("gap", .Fill, .Fixed(1.0))
-        ui.kit.button(mut v, "quit", "Quit", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme(s), .Quit)
-    }
-}
-
-priv fn settings_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
-    let label = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
-    let detail = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
-    v.text("title", "Settings", title)
-    v.describe_heading()
-    v.col("shortcut", ui.Box { gap: 6.0 }) { mut v =>
-        v.text("label", "Keyboard shortcut", label)
-        v.text("detail", "Press these keys in any app to open or hide this window", detail)
-        for choice in SHORTCUTS {
-            let kind: ui.kit.ButtonKind = if s.prefs.shortcut == choice { .Primary } else { .Secondary }
-            ui.kit.button(mut v, choice.label(), choice.label(), ui.kit.ButtonStyle { kind, fill: true }, theme(s), .SetShortcut(choice))
-            v.describe(if s.prefs.shortcut == choice { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        }
-    }
-    v.col("look", ui.Box { gap: 6.0 }) { mut v =>
-        v.text("label", "Appearance", label)
-        ui.kit.segments(mut v, "choice", ["Dark", "Light"], if s.prefs.look == .Dark { 0 } else { 1 }, 240.0, theme(s)) { i =>
-            if i == 0 { Msg.SetLook(.Dark) } else { Msg.SetLook(.Light) }
-        }
-    }
-    v.text("private", "Everything stays on this Mac. There is no account and nothing is sent anywhere.", detail)
-    v.spacer("rest", .Fill, .Fill)
-    v.row("footer", ui.Box {}) { mut v =>
-        ui.kit.button(mut v, "back", "Back to tools", ui.kit.ButtonStyle {}, theme(s), .Show(.Tools))
+pub fn awake_text(s: State) -> str {
+    match awake_left(s) {
+        .Some(m) => "${complete_blood_work.awake.duration(m)} left"
+        .None => "Until you turn it off"
     }
 }

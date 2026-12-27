@@ -17,15 +17,14 @@ test "all lists every tool once, in enum order" {
     assert [t.id for t in all()] == want
 }
 
-test "only the screen recorder is a link" {
+test "only finished tools are ready, and only the screen recorder is a link" {
+    let ready: Vec<ToolId> = []
     for t in all() {
-        if t.id == .ScreenRecorder {
-            assert t.status == .Link
-            assert t.summary.contains("Bloodshot")
-        } else {
-            assert t.status == .Planned
-        }
+        if t.status == .Ready { ready.push(t.id) }
+        assert (t.status == .Link) == (t.id == .ScreenRecorder)
+        if t.status == .Link { assert t.summary.contains("Bloodshot") }
     }
+    assert ready == [.KeepAwake, .QrCode, .Passwords, .Units]
 }
 
 test "beginner words find the right tool first" {

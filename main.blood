@@ -14,11 +14,19 @@ priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_b
     }
 }
 
-priv fn chosen_files() -> Vec<str> needs { ui.desktop.Host } {
-    let options = ui.desktop.OpenFileOptions { prompt: .Some("Choose"), allows_multiple: true }
-    let picked = ui.desktop.open_files(options) catch { _ => .None }
-    move picked ?? []
+
+/// Asks where to save the picture. False means it failed; cancelling counts as fine.
+priv fn save_picture(png: [u8]) -> bool needs { ui.desktop.Host, std.sys.Fs } {
+    let options = ui.desktop.SaveFileOptions { default_name: .Some("QR code.png"), allowed_extensions: ["png"] }
+    let picked = try ui.desktop.save_file(options)
+    match picked {
+        .Ok(.Some(path)) => (try std.sys.Fs.write_atomic(path, png)).is_ok()
+        .Ok(.None) => true
+        .Err(_) => false
+    }
 }
+
+priv const QR_SCALE: u64 = 12
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, complete_blood_work.native.Shell, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
@@ -27,6 +35,8 @@ pub fn main() -> u8 {
         s.visible = true
         let fd: i32 = -1
         let bound: complete_blood_work.settings.Shortcut = .Off
+        let in_dock = true
+        let qr: Option<complete_blood_work.qr.Code> = .None
 
         let r = ui.app.Runner.open<ui.app.Main, complete_blood_work.app.Msg>()
         defer r.close()
@@ -36,16 +46,20 @@ pub fn main() -> u8 {
             { s, mut sh =>
                 sh.window_with(ui.app.MAIN, "Complete Blood Work", ui.app.WindowSpec {
                     kind: .Standard {
-                        initial_size: ui.app.Size { w: 420.0, h: 600.0 }
-                        min: .Some(ui.app.Size { w: 380.0, h: 420.0 })
+                        initial_size: ui.app.Size { w: 880.0, h: 600.0 }
+                        min: .Some(ui.app.Size { w: 820.0, h: 540.0 })
+                        toolbar: .Unified { sidebar_w: complete_blood_work.app.sidebar_width() }
                         visible: s.visible
                     }
                     theme: complete_blood_work.app.theme(s)
                 })
                 sh.on_close(.Hide)
                 sh.on_change { info => .Focused(info.focused) }
-                sh.on_quit(.Quit)
                 if fd >= 0 { sh.fd(fd, .Native) }
+                if s.awake_until is .Some(.Some(end)) {
+                    sh.at("awake", end, .AwakeDone)
+                    if s.visible { sh.every("clock", std.time.millis(10_000), .Clock) }
+                }
             },
             { _id, s, mut v => complete_blood_work.app.draw(s, mut v) },
             { mut s, move msg, mut cmds =>
@@ -64,9 +78,13 @@ pub fn main() -> u8 {
                 if !r.is_open(ui.app.MAIN) { return 2 }
                 fd = complete_blood_work.native.Shell.start()
                 if fd < 0 { return 3 }
-                let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_dock_icon_visible(false) }
                 let _ = complete_blood_work.native.Shell.accept_drops()
                 r.wake_now()
+            }
+            // The Dock shows the app only while its window is open.
+            if in_dock != s.visible {
+                in_dock = s.visible
+                let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_dock_icon_visible(in_dock) }
             }
             if bound != s.prefs.shortcut {
                 bound = s.prefs.shortcut
@@ -80,31 +98,99 @@ pub fn main() -> u8 {
                     r.invalidate_all()
                 }
             }
-            let todo = s.todo
-            s.todo = complete_blood_work.app.Todo {}
+
+            let todo = std.mem.replace(mut s.todo, complete_blood_work.app.Todo {})
+            let toast = ""
             if todo.raise { let _ = r.with_window(ui.app.MAIN) { mut w => w.set_visible(true) } }
             if todo.save {
-                complete_blood_work.settings.save(file, s.prefs) catch {
-                    std.sys.IoError { .. } => {
-                        s.notice = "Your settings could not be saved. They will reset when you quit."
-                        r.invalidate_all()
-                    }
+                let saved = try complete_blood_work.settings.save(file, s.prefs)
+                if saved.is_err() {
+                    s.notice = "Your settings could not be saved. They will reset when you quit."
+                    r.invalidate_all()
                 }
             }
             if todo.open_link {
-                ui.desktop.open_url(complete_blood_work.app.BLOODSHOT_URL) catch {
-                    _ => {
-                        s.notice = "Your web browser could not be opened."
-                        r.invalidate_all()
-                    }
+                let opened = try ui.desktop.open_url(complete_blood_work.app.BLOODSHOT_URL)
+                if opened.is_err() {
+                    s.notice = "Your web browser could not be opened."
+                    r.invalidate_all()
                 }
             }
-            if todo.choose_files {
-                let _ = r.send(mut s, ui.app.MAIN, .Files(chosen_files())) { mut s, move msg, mut cmds =>
+            if todo.password {
+                match try complete_blood_work.passwords.make(s.password_options) {
+                    .Ok(text) => s.password = text
+                    .Err(_) => s.notice = "macOS could not make a random password. Please try again."
+                }
+                r.invalidate_all()
+            }
+            if todo.qr {
+                if s.qr_image is .Some(old) { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(old) } }
+                s.qr_image = .None
+                s.qr_problem = ""
+                qr = .None
+                let made = try complete_blood_work.qr.encode(s.qr_text)
+                match made {
+                    .Ok(code) => {
+                        let (pixels, side) = complete_blood_work.app.qr_pixels(code, QR_SCALE)
+                        let _ = r.with_window(ui.app.MAIN) { mut w => s.qr_image = .Some(w.upload_image(pixels, side, side)) }
+                        qr = .Some(code.clone())
+                    }
+                    .Err(.TooLong) => s.qr_problem = "That is too much text for one QR code. Try something shorter."
+                    .Err(.Empty) => {}
+                }
+                r.invalidate_all()
+            }
+            if todo.copy is .Some(text) {
+                toast = if ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN), text) { "Copied" } else { "Could not copy" }
+            }
+            if todo.copy_secret is .Some(text) {
+                toast = if complete_blood_work.native.Shell.copy_secret(text) == 1 { "Copied" } else { "Could not copy" }
+            }
+            if todo.copy_qr && qr is .Some(code) {
+                let copied = try ui.desktop.clipboard_write_png(complete_blood_work.qr.png(code, QR_SCALE))
+                toast = if copied.is_ok() { "Copied" } else { "Could not copy" }
+            }
+            if todo.save_qr && qr is .Some(code) {
+                if !save_picture(complete_blood_work.qr.png(code, QR_SCALE)) {
+                    s.notice = "The picture could not be saved there. Try another folder."
+                    r.invalidate_all()
+                }
+            }
+            if todo.awake is .Some(request) {
+                let now = r.now_ns()
+                s.now_ns = now
+                match request {
+                    .Off => {
+                        complete_blood_work.native.Shell.allow_sleep()
+                        s.awake_until = .None
+                        toast = "Turned off"
+                    }
+                    .Forever => if complete_blood_work.native.Shell.stay_awake(0) == 1 {
+                        s.awake_until = .Some(.None)
+                        toast = "On"
+                    } else {
+                        s.notice = "macOS did not allow this. Please try again."
+                    }
+                    .For { minutes } => if complete_blood_work.native.Shell.stay_awake(minutes * 60) == 1 {
+                        s.awake_until = .Some(.Some(now + minutes * 60_000_000_000))
+                        toast = "On"
+                    } else {
+                        s.notice = "macOS did not allow this. Please try again."
+                    }
+                }
+                r.invalidate_all()
+            }
+            if todo.clock {
+                s.now_ns = r.now_ns()
+                r.invalidate_all()
+            }
+            if !toast.is_empty() {
+                let _ = r.send(mut s, ui.app.MAIN, .Toast(toast)) { mut s, move msg, mut cmds =>
                     complete_blood_work.app.update(mut s, move msg, mut cmds)
                 }
             }
         }
+        complete_blood_work.native.Shell.allow_sleep()
         0
     }
 }

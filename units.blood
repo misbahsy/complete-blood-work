@@ -1,0 +1,402 @@
+namespace complete_blood_work.units
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Length
+    Weight
+    Temperature
+    Volume
+    Speed
+    Data
+}
+
+pub fn Kind.label(k: Kind) -> str {
+    match k {
+        .Length => "Length",
+        .Weight => "Weight",
+        .Temperature => "Temperature",
+        .Volume => "Volume",
+        .Speed => "Speed",
+        .Data => "File size",
+    }
+}
+
+/// `(value + shift) * factor` is the value in the kind's base unit.
+pub struct Unit {
+    pub name: str
+    pub short: str
+    priv singular: str
+    priv aliases: str
+    priv factor: f64
+    priv shift: f64
+    priv pick: str
+}
+
+/// `aliases` is a `|` list of further spellings; `pick` is the short form of
+/// the unit to convert to when none is asked for.
+priv fn unit(name: str, singular: str, short: str, aliases: str, factor: f64, pick: str) -> Unit {
+    Unit {
+        name: name.clone()
+        short: short.clone()
+        singular: singular.clone()
+        aliases: aliases.clone()
+        factor
+        shift: 0.0
+        pick: pick.clone()
+    }
+}
+
+priv fn degrees(name: str, singular: str, short: str, aliases: str, factor: f64, shift: f64, pick: str) -> Unit {
+    let u = unit(name, singular, short, aliases, factor, pick)
+    u.shift = shift
+    u
+}
+
+/// Commonest first.
+pub fn units(k: Kind) -> Vec<Unit> {
+    let gallon: f64 = 3.785411784
+    let pound: f64 = 453.59237
+    match k {
+        .Length => [
+            unit("miles", "mile", "mi", "", 1609.344, "km"),
+            unit("kilometers", "kilometer", "km", "kilometre|kilometres|kms", 1000.0, "mi"),
+            unit("feet", "foot", "ft", "'", 0.3048, "m"),
+            unit("inches", "inch", "in", "\"", 0.0254, "cm"),
+            unit("centimeters", "centimeter", "cm", "centimetre|centimetres|cms", 0.01, "in"),
+            unit("meters", "meter", "m", "metre|metres", 1.0, "ft"),
+            unit("yards", "yard", "yd", "yds", 0.9144, "m"),
+            unit("millimeters", "millimeter", "mm", "millimetre|millimetres", 0.001, "in"),
+        ],
+        .Weight => [
+            unit("pounds", "pound", "lb", "lbs", pound, "kg"),
+            unit("kilograms", "kilogram", "kg", "kgs|kilo|kilos", 1000.0, "lb"),
+            unit("ounces", "ounce", "oz", "", pound / 16.0, "g"),
+            unit("grams", "gram", "g", "gramme|grammes", 1.0, "oz"),
+            unit("stone", "stone", "st", "stones", pound * 14.0, "kg"),
+            unit("tonnes", "tonne", "t", "metric ton|metric tons", 1000000.0, "lb"),
+        ],
+        .Temperature => [
+            degrees("degrees Fahrenheit", "degree Fahrenheit", "°F", "f|fahrenheit|degrees f|degree f|deg f", 5.0 / 9.0, -32.0, "°C"),
+            degrees("degrees Celsius", "degree Celsius", "°C", "c|celsius|centigrade|degrees c|degree c|deg c|degrees centigrade", 1.0, 0.0, "°F"),
+            degrees("kelvin", "kelvin", "K", "kelvins", 1.0, -273.15, "°C"),
+        ],
+        .Volume => [
+            unit("cups", "cup", "cup", "us cup|us cups", gallon / 16.0, "mL"),
+            unit("liters", "liter", "L", "litre|litres", 1.0, "US gal"),
+            unit("milliliters", "milliliter", "mL", "millilitre|millilitres|mls", 0.001, "fl oz"),
+            unit("US gallons", "US gallon", "US gal", "gal|gals|gallon|gallons", gallon, "L"),
+            unit("fluid ounces", "fluid ounce", "fl oz", "floz|oz|ounce|ounces", gallon / 128.0, "mL"),
+            unit("tablespoons", "tablespoon", "tbsp", "tbs|tbsps", gallon / 256.0, "mL"),
+            unit("teaspoons", "teaspoon", "tsp", "tsps", gallon / 768.0, "mL"),
+        ],
+        .Speed => [
+            unit("miles per hour", "mile per hour", "mph", "mile per hour", 1609.344 / 3600.0, "km/h"),
+            unit("kilometers per hour", "kilometer per hour", "km/h", "kmh|kph|kmph|kilometres per hour|kilometre per hour|km per hour", 1.0 / 3.6, "mph"),
+            unit("meters per second", "meter per second", "m/s", "mps|metres per second|metre per second", 1.0, "km/h"),
+            unit("knots", "knot", "kn", "kt|kts", 1852.0 / 3600.0, "mph"),
+        ],
+        .Data => [
+            unit("GB", "GB", "GB", "gigabyte|gigabytes|gig|gigs", 1000000000.0, "MB"),
+            unit("MB", "MB", "MB", "megabyte|megabytes|meg|megs", 1000000.0, "KB"),
+            unit("KB", "KB", "KB", "kilobyte|kilobytes", 1000.0, "MB"),
+            unit("TB", "TB", "TB", "terabyte|terabytes", 1000000000000.0, "GB"),
+            unit("bytes", "byte", "B", "", 1.0, "KB"),
+        ],
+    }
+}
+
+pub fn convert(value: f64, k: Kind, from: u64, to: u64) -> f64 {
+    let all = units(k)
+    let a = all[from]
+    let b = all[to]
+    if from == to {
+        return value
+    }
+    (value + a.shift) * a.factor / b.factor - b.shift
+}
+
+/// Two decimals, or four significant digits below 1.
+pub fn show_number(x: f64) -> str {
+    let size = std.f64.abs(x)
+    // Anything smaller is rounding noise from a conversion, not an amount.
+    if size < 0.0000000000001 {
+        return "0"
+    }
+    if size >= 1000000000000000000.0 {
+        return std.text.fmt_f64_sci(x, 2)
+    }
+    let decimals: u64 = 2
+    if size < 1.0 {
+        decimals = std.num.min((3.0 - std.f64.floor(std.f64.log10(size))).to_u64(), 18)
+    }
+    let text = std.text.fmt_f64_fixed(size, decimals)
+    let parts = std.text.split(text, ".")
+    let whole = parts[0].clone()
+    let out = if x < 0.0 { "-" } else { "" }
+    for i in 0..whole.len() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push(",")
+        }
+        out.push(whole[i..i + 1])
+    }
+    if parts.len() == 2 {
+        let end = parts[1].len()
+        while end > 0 && parts[1].byte(end - 1) == '0' {
+            end -= 1
+        }
+        if end > 0 {
+            out.push(".")
+            out.push(parts[1][0..end])
+        }
+    }
+    out
+}
+
+pub struct Answer {
+    pub input: str
+    pub result: str
+    pub kind: Kind
+    pub from: u64
+    pub to: u64
+    pub value: f64
+}
+
+@derive(Copy)
+priv struct Found {
+    kind: Kind
+    index: u64
+}
+
+/// Every unit spelled `phrase`; "oz" is both a weight and a volume.
+priv fn lookup(phrase: str) -> Vec<Found> {
+    let kinds: Vec<Kind> = [.Length, .Weight, .Temperature, .Volume, .Speed, .Data]
+    let found: Vec<Found> = []
+    for kind in kinds {
+        let all = units(kind)
+        for index in 0..all.len() {
+            if spells(all[index], phrase) {
+                found.push(Found { kind, index })
+            }
+        }
+    }
+    found
+}
+
+priv fn spells(u: Unit, phrase: str) -> bool {
+    if phrase.is_empty() {
+        return false
+    }
+    if phrase == std.text.lower(u.name) || phrase == std.text.lower(u.singular) {
+        return true
+    }
+    // "°F" is typed as "f" once the degree sign is dropped; those are listed.
+    if phrase == std.text.lower(u.short) {
+        return true
+    }
+    for alias in std.text.split(u.aliases, "|") {
+        if phrase == alias {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn is_letter(b: u8) -> bool { b >= 'a' && b <= 'z' }
+
+/// A number with its sign and thousands commas removed, or a word, `'`, `"`
+/// or `=`. `.None` on anything else.
+priv fn tokens(query: str) -> Option<Vec<str>> {
+    let s = std.text.lower(query)
+    s = s.replace("°", " ").replace("º", " ").replace("−", "-")
+    s = s.replace("’", "'").replace("′", "'").replace("”", "\"").replace("″", "\"").replace("“", "\"")
+    let out: Vec<str> = []
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b = s.byte(i)
+        let signed = b == '-' && out.is_empty()
+        if is_digit(b) || ((signed || b == '.') && i + 1 < n && (is_digit(s.byte(i + 1)) || (signed && s.byte(i + 1) == '.'))) {
+            let number = ""
+            number.push(s[i..i + 1])
+            i += 1
+            while i < n {
+                let c = s.byte(i)
+                if is_digit(c) || c == '.' {
+                    number.push(s[i..i + 1])
+                    i += 1
+                } else if c == ',' && thousands(s, i) {
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            out.push(number)
+        } else if is_letter(b) {
+            let start = i
+            while i < n && (is_letter(s.byte(i)) || s.byte(i) == '/') {
+                i += 1
+            }
+            out.push(s[start..i].clone())
+        } else if b == '\'' || b == '"' || b == '=' {
+            out.push(s[i..i + 1].clone())
+            i += 1
+        } else if b == ' ' || b == '\t' || b == '.' || b == '?' {
+            i += 1
+        } else {
+            return .None
+        }
+    }
+    .Some(out)
+}
+
+/// The comma at `i` is followed by exactly three digits.
+priv fn thousands(s: str, i: u64) -> bool {
+    if i + 3 >= s.len() {
+        return false
+    }
+    for j in i + 1..i + 4 {
+        if !is_digit(s.byte(j)) {
+            return false
+        }
+    }
+    i + 4 >= s.len() || !is_digit(s.byte(i + 4))
+}
+
+priv fn number(token: str) -> Option<f64> {
+    try {
+        let x = std.num.parse_f64(token)?
+        if std.f64.is_finite(x) { .Some(x) } else { .None }
+    } catch {
+        std.Malformed => .None,
+    }
+}
+
+priv fn connects(word: str) -> bool {
+    word == "in" || word == "to" || word == "=" || word == "into" || word == "as"
+}
+
+priv fn phrase(words: [str], from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to {
+        if i > from {
+            out.push(" ")
+        }
+        out.push(words[i])
+    }
+    out
+}
+
+/// `target` is `.None` to use the source unit's usual partner.
+priv fn build(value: f64, source: Found, amount: str, target: Option<Found>) -> Answer {
+    let all = units(source.kind)
+    let from = all[source.index]
+    let to: u64 = 0
+    if target is .Some(t) {
+        to = t.index
+    } else {
+        for i in 0..all.len() {
+            if all[i].short == from.pick {
+                to = i
+            }
+        }
+    }
+    let converted = convert(value, source.kind, source.index, to)
+    let result = show_number(converted)
+    let name = if result == "1" { all[to].singular.clone() } else { all[to].name.clone() }
+    Answer {
+        input: amount.clone()
+        result: "$result $name"
+        kind: source.kind
+        from: source.index
+        to
+        value
+    }
+}
+
+/// `words` is everything after the amount. Tries "unit connector unit" at each
+/// connector, then a bare unit.
+priv fn parse(words: [str], value: f64, feet_inches: Option<str>) -> Option<Answer> {
+    let n = words.len()
+    for back in 0..n {
+        let at = n - 1 - back
+        if !connects(words[at]) || at + 1 == n {
+            continue
+        }
+        let targets = lookup(phrase(words, at + 1, n))
+        for source in sources(words, at, feet_inches.is_some()) {
+            for target in targets {
+                if source.kind == target.kind {
+                    return .Some(build(value, source, described(value, source, feet_inches), .Some(target)))
+                }
+            }
+        }
+    }
+    let found = sources(words, n, feet_inches.is_some())
+    if found.is_empty() {
+        return .None
+    }
+    let source = found[0]
+    // A bare "4k" is a video size, not a temperature.
+    if phrase(words, 0, n) == "k" {
+        return .None
+    }
+    .Some(build(value, source, described(value, source, feet_inches), .None))
+}
+
+/// With feet and inches the unit is already known: inches.
+priv fn sources(words: [str], end: u64, feet_inches: bool) -> Vec<Found> {
+    if !feet_inches {
+        return lookup(phrase(words, 0, end))
+    }
+    if end == 0 { lookup("inches") } else { [] }
+}
+
+priv fn described(value: f64, source: Found, feet_inches: Option<str>) -> str {
+    if feet_inches is .Some(text) {
+        return text.clone()
+    }
+    let all = units(source.kind)
+    let shown = show_number(value)
+    let name = if value == 1.0 { all[source.index].singular.clone() } else { all[source.index].name.clone() }
+    "$shown $name"
+}
+
+/// "5'11" and "5 ft 11 in", read as inches.
+priv fn feet_inches(words: [str]) -> Option<Answer> {
+    if words.len() < 3 || !(words[1] == "'" || words[1] == "ft" || words[1] == "foot" || words[1] == "feet") {
+        return .None
+    }
+    let feet = number(words[0])?
+    let inches = number(words[2])?
+    if feet < 0.0 || inches < 0.0 {
+        return .None
+    }
+    let feet_name = if feet == 1.0 { "foot" } else { "feet" }
+    let inch_name = if inches == 1.0 { "inch" } else { "inches" }
+    let text = "${show_number(feet)} $feet_name ${show_number(inches)} $inch_name"
+    let total = feet * 12.0 + inches
+    // "in" after the number is the inch mark, unless it has to be the connector
+    // in "5'11 in cm".
+    if words.len() > 3 && (words[3] == "\"" || words[3] == "in" || words[3] == "inch" || words[3] == "inches") {
+        if parse(words[4..words.len()], total, .Some(text.clone())) is .Some(a) {
+            return .Some(a)
+        }
+    }
+    parse(words[3..words.len()], total, .Some(text))
+}
+
+/// Understands "20 miles in km", "5'11 in cm", "72f" and the like; `.None` for
+/// anything that is not clearly a conversion.
+pub fn answer(query: str) -> Option<Answer> {
+    let words = tokens(query)?
+    if words.len() < 2 {
+        return .None
+    }
+    let value = number(words[0])?
+    if feet_inches(words.view_of()) is .Some(a) {
+        return .Some(a)
+    }
+    parse(words[1..words.len()], value, .None)
+}

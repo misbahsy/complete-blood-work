@@ -1,0 +1,17 @@
+namespace complete_blood_work.app
+
+/// What the search bar can answer straight away.
+pub enum Answer {
+    Units(complete_blood_work.units.Answer)
+    Password(complete_blood_work.passwords.Options)
+    Qr(str)
+    Awake(complete_blood_work.awake.Request)
+}
+
+pub fn answer(query: str) -> Option<Answer> {
+    if complete_blood_work.qr.answer(query) is .Some(text) { return .Some(.Qr(text)) }
+    if complete_blood_work.passwords.answer(query) is .Some(o) { return .Some(.Password(o)) }
+    if complete_blood_work.awake.answer(query) is .Some(r) { return .Some(.Awake(r)) }
+    if complete_blood_work.units.answer(query) is .Some(a) { return .Some(.Units(a)) }
+    .None
+}

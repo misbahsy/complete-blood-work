@@ -6,6 +6,9 @@ pub extern service Shell {
     fn next_event() -> u32 = "cbw_shell_next_event"
     fn drop_len() -> u64 = "cbw_shell_drop_len"
     fn take_drop(mut out: [u8]) -> u64 = "cbw_shell_take_drop"
+    fn stay_awake(seconds: u64) -> u32 = "cbw_shell_stay_awake"
+    fn allow_sleep() = "cbw_shell_allow_sleep"
+    fn copy_secret(text: [u8]) -> u32 = "cbw_shell_copy_secret"
 }
 
 pub const TOGGLE: u32 = 't'

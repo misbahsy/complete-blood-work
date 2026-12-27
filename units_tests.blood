@@ -1,0 +1,207 @@
+namespace complete_blood_work.units
+
+priv fn close(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) <= 0.000000000001 * std.f64.max(1.0, std.f64.abs(b))
+}
+
+priv fn at(k: Kind, short: str) -> u64 {
+    let all = units(k)
+    for i in 0..all.len() {
+        if all[i].short == short {
+            return i
+        }
+    }
+    assert false
+    0
+}
+
+priv fn conv(value: f64, k: Kind, from: str, to: str) -> f64 {
+    convert(value, k, at(k, from), at(k, to))
+}
+
+priv fn says(query: str) -> str {
+    if answer(query) is .Some(a) {
+        return "${a.input} -> ${a.result}"
+    }
+    "none"
+}
+
+priv fn kinds() -> Vec<Kind> { [.Length, .Weight, .Temperature, .Volume, .Speed, .Data] }
+
+test "known values" {
+    assert close(conv(1.0, .Length, "mi", "km"), 1.609344)
+    assert close(conv(1.0, .Length, "ft", "in"), 12.0)
+    assert close(conv(1.0, .Length, "yd", "ft"), 3.0)
+    assert close(conv(1.0, .Length, "in", "mm"), 25.4)
+    assert conv(-40.0, .Temperature, "°C", "°F") == -40.0
+    assert conv(0.0, .Temperature, "°C", "°F") == 32.0
+    assert conv(32.0, .Temperature, "°F", "°C") == 0.0
+    assert conv(0.0, .Temperature, "°C", "K") == 273.15
+    assert close(conv(32.0, .Temperature, "°F", "K"), 273.15)
+    assert close(conv(1.0, .Weight, "lb", "g"), 453.59237)
+    assert close(conv(1.0, .Weight, "lb", "oz"), 16.0)
+    assert close(conv(1.0, .Weight, "st", "lb"), 14.0)
+    assert close(conv(1.0, .Weight, "t", "kg"), 1000.0)
+    assert close(conv(1.0, .Volume, "US gal", "L"), 3.785411784)
+    assert close(conv(1.0, .Volume, "US gal", "cup"), 16.0)
+    assert close(conv(1.0, .Volume, "cup", "fl oz"), 8.0)
+    assert close(conv(1.0, .Volume, "fl oz", "tbsp"), 2.0)
+    assert close(conv(1.0, .Volume, "tbsp", "tsp"), 3.0)
+    assert close(conv(1.0, .Volume, "L", "mL"), 1000.0)
+    assert close(conv(36.0, .Speed, "km/h", "m/s"), 10.0)
+    assert close(conv(1.0, .Speed, "mph", "km/h"), 1.609344)
+    assert close(conv(1.0, .Speed, "kn", "km/h"), 1.852)
+    assert close(conv(1.0, .Data, "KB", "B"), 1000.0)
+    assert close(conv(1.0, .Data, "TB", "GB"), 1000.0)
+    assert close(conv(1.0, .Data, "GB", "MB"), 1000.0)
+}
+
+test "every pair of units round trips" {
+    for k in kinds() {
+        let n = units(k).len()
+        for a in 0..n {
+            for b in 0..n {
+                let there = convert(123.456, k, a, b)
+                assert std.f64.abs(convert(there, k, b, a) - 123.456) < 0.000000001
+                assert a == b || !close(there, 123.456)
+            }
+        }
+    }
+}
+
+test "every spelling of every unit is understood and means one thing per kind" {
+    for k in kinds() {
+        let all = units(k)
+        for i in 0..all.len() {
+            let spellings = std.text.split(all[i].aliases, "|")
+            spellings.push(std.text.lower(all[i].name))
+            spellings.push(std.text.lower(all[i].singular))
+            spellings.push(std.text.lower(all[i].short).replace("°", ""))
+            for spelling in spellings {
+                if spelling.is_empty() {
+                    continue
+                }
+                let here: u64 = 0
+                for found in lookup(spelling) {
+                    if found.kind == k {
+                        here += 1
+                        assert found.index == i
+                    }
+                }
+                assert here == 1
+                if spelling != "k" {
+                    assert answer("3 $spelling") is .Some(_)
+                }
+            }
+        }
+    }
+}
+
+test "every unit has a different partner to convert to" {
+    for k in kinds() {
+        let all = units(k)
+        for i in 0..all.len() {
+            if answer("3 ${all[i].name}") is .Some(a) {
+                assert a.kind == k && a.from == i && a.to != i
+                assert all[a.to].short == all[i].pick
+                assert a.result.starts_with(show_number(convert(a.value, k, a.from, a.to)))
+            } else {
+                assert false
+            }
+        }
+    }
+}
+
+test "the forms people type" {
+    assert says("20 miles in km") == "20 miles -> 32.19 kilometers"
+    assert says("20mi to km") == "20 miles -> 32.19 kilometers"
+    assert says("  20   MILES   In   KM  ") == "20 miles -> 32.19 kilometers"
+    assert says("20 miles into kilometres") == "20 miles -> 32.19 kilometers"
+    assert says("5'11 in cm") == "5 feet 11 inches -> 180.34 centimeters"
+    assert says("5’11” in cm") == "5 feet 11 inches -> 180.34 centimeters"
+    assert says("5'11\"") == "5 feet 11 inches -> 180.34 centimeters"
+    assert says("5 ft 11 in to cm") == "5 feet 11 inches -> 180.34 centimeters"
+    assert says("5 ft 11 in in cm") == "5 feet 11 inches -> 180.34 centimeters"
+    assert says("5 ft 11 in") == "5 feet 11 inches -> 180.34 centimeters"
+    assert says("5 foot 11 to m") == "5 feet 11 inches -> 1.8 meters"
+    assert says("5'") == "5 feet -> 1.52 meters"
+    assert says("6 ft") == "6 feet -> 1.83 meters"
+    assert says("6 ft in cm") == "6 feet -> 182.88 centimeters"
+    assert says("72f in c") == "72 degrees Fahrenheit -> 22.22 degrees Celsius"
+    assert says("72 °F to celsius") == "72 degrees Fahrenheit -> 22.22 degrees Celsius"
+    assert says("-40 c to f") == "-40 degrees Celsius -> -40 degrees Fahrenheit"
+    assert says("300 k to c") == "300 kelvin -> 26.85 degrees Celsius"
+    assert says("1,500 g in lb") == "1,500 grams -> 3.31 pounds"
+    assert says("2.5 cups = ml") == "2.5 cups -> 591.47 milliliters"
+    assert says(".5 kg=g") == "0.5 kilograms -> 500 grams"
+    assert says("12 in in cm") == "12 inches -> 30.48 centimeters"
+    assert says("10 cm in in") == "10 centimeters -> 3.94 inches"
+    assert says("12 in to ft") == "12 inches -> 1 foot"
+    assert says("1 mile") == "1 mile -> 1.61 kilometers"
+    assert says("8 oz in cups") == "8 fluid ounces -> 1 cup"
+    assert says("8 oz") == "8 ounces -> 226.8 grams"
+    assert says("20 fl. oz to ml") == "20 fluid ounces -> 591.47 milliliters"
+    assert says("60 miles per hour in km/h") == "60 miles per hour -> 96.56 kilometers per hour"
+    assert says("100 kph") == "100 kilometers per hour -> 62.14 miles per hour"
+    assert says("100 kmh to mph") == "100 kilometers per hour -> 62.14 miles per hour"
+    assert says("2 litres to gallons") == "2 liters -> 0.5283 US gallons"
+    assert says("20 miles in km?") == "20 miles -> 32.19 kilometers"
+    assert says("1 byte to tb") == "1 byte -> 0.000000000001 TB"
+}
+
+test "a bare amount picks the useful unit" {
+    assert says("20 miles") == "20 miles -> 32.19 kilometers"
+    assert says("20 km") == "20 kilometers -> 12.43 miles"
+    assert says("212f") == "212 degrees Fahrenheit -> 100 degrees Celsius"
+    assert says("100 c") == "100 degrees Celsius -> 212 degrees Fahrenheit"
+    assert says("10 lb") == "10 pounds -> 4.54 kilograms"
+    assert says("10 kg") == "10 kilograms -> 22.05 pounds"
+    assert says("10 inches") == "10 inches -> 25.4 centimeters"
+    assert says("10 cm") == "10 centimeters -> 3.94 inches"
+}
+
+test "the value and indexes reproduce the result" {
+    if answer("5'11 in cm") is .Some(a) {
+        assert a.value == 71.0
+        assert a.kind == .Length
+        assert a.from == at(.Length, "in")
+        assert a.to == at(.Length, "cm")
+        assert close(convert(a.value, a.kind, a.from, a.to), 180.34)
+    } else {
+        assert false
+    }
+}
+
+test "everything else is not a conversion" {
+    let queries: Vec<str> = [
+        "", "   ", "keep awake", "pdf", "in", "20", "m", "miles", "miles in km", "to km",
+        "20 miles in kg", "20 lb to ml", "20 foos", "20 miles in foos", "20 minutes", "20 mins",
+        "20 meterstick", "20 milesx in km", "3 images to pdf", "4k", "1password", "mp4 to gif",
+        "20 miles in", "20 miles km", "20 miles in km please", "miles 20", "20 20 km",
+        "1,5 g", "1,,500 g", "1,50,000 g", "1.2.3 km", "- 5 km", "20-30 km", "-", "°", "🙂 20 km",
+        "20 km 🙂", "20 kmé", "5'11 in kg", "-5'11", "inf km", "2024",
+    ]
+    for q in queries {
+        assert says(q) == "none"
+    }
+    let huge = std.text.repeat("9", 400)
+    assert answer("$huge km") is .None
+}
+
+test "numbers are written for people" {
+    assert show_number(0.0) == "0"
+    assert show_number(-0.0) == "0"
+    assert show_number(-0.00000000000000000001) == "0"
+    assert show_number(1.0) == "1"
+    assert show_number(100.0) == "100"
+    assert show_number(1234.5) == "1,234.5"
+    assert show_number(-1234.5) == "-1,234.5"
+    assert show_number(1234567.891) == "1,234,567.89"
+    assert show_number(999.999) == "1,000"
+    assert show_number(0.99999) == "1"
+    assert show_number(0.000621371) == "0.0006214"
+    assert show_number(-0.5) == "-0.5"
+    assert show_number(3.10) == "3.1"
+    assert show_number(1000000000000.0) == "1,000,000,000,000"
+    assert show_number(1000000000000000000000.0) == "1.00e+21"
+}

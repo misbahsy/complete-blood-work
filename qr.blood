@@ -1,0 +1,598 @@
+namespace complete_blood_work.qr
+
+/// A QR symbol, without its quiet zone.
+pub struct Code {
+    pub size: u64
+    priv modules: Vec<bool>
+}
+
+pub fn Code.dark(c: Code, x: u64, y: u64) -> bool {
+    x < c.size && y < c.size && c.modules[y * c.size + x]
+}
+
+@derive(Eq, Show)
+pub enum Error {
+    Empty
+    TooLong
+}
+
+// ISO/IEC 18004 error correction level M, versions 1 to 40.
+const ECC_PER_BLOCK: [u64; 40] = [
+    10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26,
+    26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+]
+const BLOCKS: [u64; 40] = [
+    1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16,
+    17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49,
+]
+
+pub fn encode(text: str) -> Code fails { Error } {
+    if text.is_empty() {
+        fail .Empty
+    }
+    for version in 1..=40 {
+        if text.len() <= byte_capacity(version) {
+            return build(version, codewords(version, text))
+        }
+    }
+    fail .TooLong
+}
+
+priv fn size_of(version: u64) -> u64 { version * 4 + 17 }
+
+priv fn data_codewords(version: u64) -> u64 {
+    total_codewords(version) - ECC_PER_BLOCK[version - 1] * BLOCKS[version - 1]
+}
+
+/// Modules left after the function patterns, in whole bytes.
+priv fn total_codewords(version: u64) -> u64 {
+    let bits = (16 * version + 128) * version + 64
+    if version >= 2 {
+        let aligns = version / 7 + 2
+        bits -= (25 * aligns - 10) * aligns - 55
+    }
+    if version >= 7 {
+        bits -= 36
+    }
+    bits / 8
+}
+
+/// Mode indicator (4 bits) and length (8 or 16 bits) come out of the data codewords.
+priv fn byte_capacity(version: u64) -> u64 {
+    data_codewords(version) - if version < 10 { 2 } else { 3 }
+}
+
+/// The byte-mode bit stream, padded to the version's data capacity.
+priv fn data_bytes(version: u64, text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let count = text.len()
+    // The 4-bit mode 0100 leaves every later byte shifted by a nibble.
+    let carry: u64 = 4
+    if version >= 10 {
+        out.push((carry * 16 + count / 4096).to_u8())
+        out.push((count / 16 % 256).to_u8())
+    } else {
+        out.push((carry * 16 + count / 16).to_u8())
+    }
+    carry = count % 16
+    for i in 0..count {
+        let b = text.byte(i).to_u64()
+        out.push((carry * 16 + b / 16).to_u8())
+        carry = b % 16
+    }
+    // The last nibble, followed by the 4-bit terminator.
+    out.push((carry * 16).to_u8())
+    let pad: u8 = 0xEC
+    while out.len() < data_codewords(version) {
+        out.push(pad)
+        pad = if pad == 0xEC { 0x11 } else { 0xEC }
+    }
+    out
+}
+
+/// Product in GF(256) modulo x^8 + x^4 + x^3 + x^2 + 1.
+priv fn gf_mul(a: u64, b: u64) -> u64 {
+    let product: u64 = 0
+    for i in 0..8 {
+        product <<= 1
+        if product >= 256 {
+            product ^= 0x11D
+        }
+        if (b >> (7 - i)) & 1 == 1 {
+            product ^= a
+        }
+    }
+    product
+}
+
+/// Reed-Solomon error correction codewords: the remainder of data * x^n by the
+/// generator with roots a^0 .. a^(n-1).
+priv fn reed_solomon(data: [u8], n: u64) -> Vec<u8> {
+    // Generator coefficients, highest power first, without the leading 1.
+    let generator: Vec<u64> = Vec.filled(n, 0)
+    generator[n - 1] = 1
+    let root: u64 = 1
+    for _ in 0..n {
+        for j in 0..n {
+            generator[j] = gf_mul(generator[j], root)
+            if j + 1 < n {
+                generator[j] ^= generator[j + 1]
+            }
+        }
+        root = gf_mul(root, 2)
+    }
+    let rem: Vec<u64> = Vec.filled(n, 0)
+    for byte in data {
+        let factor = byte.to_u64() ^ rem[0]
+        for j in 0..n {
+            let next = if j + 1 < n { rem[j + 1] } else { 0 }
+            rem[j] = next ^ gf_mul(generator[j], factor)
+        }
+    }
+    [r.to_u8() for r in rem]
+}
+
+/// Data split into blocks, each given its error correction, then interleaved.
+priv fn codewords(version: u64, text: str) -> Vec<u8> {
+    let data = data_bytes(version, text)
+    let blocks = BLOCKS[version - 1]
+    let ecc_len = ECC_PER_BLOCK[version - 1]
+    let short = data.len() / blocks
+    // The last `data.len() % blocks` blocks hold one extra codeword.
+    let first_long = blocks - data.len() % blocks
+    let starts: Vec<u64> = []
+    let lengths: Vec<u64> = []
+    let ecc: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    for b in 0..blocks {
+        let len = if b < first_long { short } else { short + 1 }
+        starts.push(at)
+        lengths.push(len)
+        ecc.push(reed_solomon(data[at..at + len], ecc_len))
+        at += len
+    }
+    let out: Vec<u8> = []
+    for i in 0..short + 1 {
+        for b in 0..blocks {
+            if i < lengths[b] {
+                out.push(data[starts[b] + i])
+            }
+        }
+    }
+    for i in 0..ecc_len {
+        for b in 0..blocks {
+            out.push(ecc[b][i])
+        }
+    }
+    out
+}
+
+priv struct Grid {
+    size: u64
+    dark: Vec<bool>
+    // Function patterns: not used for data and never masked.
+    fixed: Vec<bool>
+}
+
+priv fn put(mut g: Grid, x: u64, y: u64, dark: bool) {
+    g.dark[y * g.size + x] = dark
+    g.fixed[y * g.size + x] = true
+}
+
+priv fn distance(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// Alignment pattern centre coordinates (the standard's Annex E).
+priv fn alignment_positions(version: u64) -> Vec<u64> {
+    if version == 1 {
+        return []
+    }
+    let count = version / 7 + 2
+    let span = size_of(version) - 13
+    let step = (span + count - 2) / (count - 1)
+    step += step % 2
+    // Version 32 is the one entry which does not follow the rounding.
+    if version == 32 {
+        step = 26
+    }
+    let out: Vec<u64> = [6]
+    for i in 1..count {
+        out.push(size_of(version) - 7 - (count - 1 - i) * step)
+    }
+    out
+}
+
+/// Every function pattern, with format information left light until a mask is chosen.
+priv fn function_patterns(version: u64) -> Grid {
+    let size = size_of(version)
+    let g = Grid { size, dark: Vec.filled(size * size, false), fixed: Vec.filled(size * size, false) }
+    for i in 0..size {
+        put(mut g, i, 6, i % 2 == 0)
+        put(mut g, 6, i, i % 2 == 0)
+    }
+    // Finders with their light separator: centres at 3 or size - 4.
+    for corner in 0..3 {
+        let cx = if corner == 1 { size - 4 } else { 3 }
+        let cy = if corner == 2 { size - 4 } else { 3 }
+        for y in cy.saturating_sub(4)..std.num.min(cy + 5, size) {
+            for x in cx.saturating_sub(4)..std.num.min(cx + 5, size) {
+                let ring = std.num.max(distance(x, cx), distance(y, cy))
+                put(mut g, x, y, ring != 2 && ring != 4)
+            }
+        }
+    }
+    let centres = alignment_positions(version)
+    let last = size - 7
+    for cx in centres {
+        for cy in centres {
+            // The three which would sit on a finder are left out.
+            if (cx == 6 && (cy == 6 || cy == last)) || (cx == last && cy == 6) {
+                continue
+            }
+            for y in cy - 2..cy + 3 {
+                for x in cx - 2..cx + 3 {
+                    put(mut g, x, y, std.num.max(distance(x, cx), distance(y, cy)) != 1)
+                }
+            }
+        }
+    }
+    put_format(mut g, 0)
+    put(mut g, 8, size - 8, true)
+    if version >= 7 {
+        let bits = version_bits(version)
+        for i in 0..18 {
+            let dark = (bits >> i) & 1 == 1
+            put(mut g, size - 11 + i % 3, i / 3, dark)
+            put(mut g, i / 3, size - 11 + i % 3, dark)
+        }
+    }
+    g
+}
+
+/// `value` followed by the remainder of its BCH code.
+priv fn bch(value: u64, generator: u64, check_bits: u64) -> u64 {
+    let rem = value
+    for _ in 0..check_bits {
+        rem <<= 1
+        if (rem >> check_bits) & 1 == 1 {
+            rem ^= generator
+        }
+    }
+    (value << check_bits) | rem
+}
+
+/// Level M is 00, so only the mask number is in the five data bits.
+priv fn format_bits(mask: u64) -> u64 { bch(mask, 0x537, 10) ^ 0x5412 }
+
+priv fn version_bits(version: u64) -> u64 { bch(version, 0x1F25, 12) }
+
+/// Both copies of the 15 format bits, least significant first.
+priv fn put_format(mut g: Grid, bits: u64) {
+    let size = g.size
+    for i in 0..15 {
+        let dark = (bits >> i) & 1 == 1
+        // Around the top left finder, stepping over the timing patterns.
+        if i < 6 {
+            put(mut g, 8, i, dark)
+        } else if i < 8 {
+            put(mut g, 8, i + 1, dark)
+        } else if i == 8 {
+            put(mut g, 7, 8, dark)
+        } else {
+            put(mut g, 14 - i, 8, dark)
+        }
+        // Split between the other two finders.
+        if i < 8 {
+            put(mut g, size - 1 - i, 8, dark)
+        } else {
+            put(mut g, 8, size - 15 + i, dark)
+        }
+    }
+}
+
+/// Where the data bits go, in order: two columns at a time from the right,
+/// alternately upwards and downwards, skipping the vertical timing column.
+priv fn data_path(g: Grid) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let right = g.size - 1
+    let upward = true
+    while right >= 1 {
+        if right == 6 {
+            right = 5
+        }
+        for step in 0..g.size {
+            let y = if upward { g.size - 1 - step } else { step }
+            for side in 0..2 {
+                let at = y * g.size + right - side
+                if !g.fixed[at] {
+                    out.push(at)
+                }
+            }
+        }
+        upward = !upward
+        if right < 2 {
+            break
+        }
+        right -= 2
+    }
+    out
+}
+
+/// The standard's mask conditions, with i the row and j the column.
+priv fn mask_bit(mask: u64, x: u64, y: u64) -> bool {
+    let i = y
+    let j = x
+    match mask {
+        0 => (i + j) % 2 == 0,
+        1 => i % 2 == 0,
+        2 => j % 3 == 0,
+        3 => (i + j) % 3 == 0,
+        4 => (i / 2 + j / 3) % 2 == 0,
+        5 => i * j % 2 + i * j % 3 == 0,
+        6 => (i * j % 2 + i * j % 3) % 2 == 0,
+        _ => ((i + j) % 2 + i * j % 3) % 2 == 0,
+    }
+}
+
+/// Flips the data modules selected by `mask`; applying it twice restores them.
+priv fn apply_mask(mut g: Grid, mask: u64) {
+    for y in 0..g.size {
+        for x in 0..g.size {
+            let at = y * g.size + x
+            if !g.fixed[at] && mask_bit(mask, x, y) {
+                g.dark[at] = !g.dark[at]
+            }
+        }
+    }
+}
+
+priv fn build(version: u64, words: Vec<u8>) -> Code {
+    let g = function_patterns(version)
+    let path = data_path(g)
+    // Any remainder modules past the last codeword stay light.
+    for i in 0..words.len() * 8 {
+        g.dark[path[i]] = (words[i / 8].to_u64() >> (7 - i % 8)) & 1 == 1
+    }
+    let best: u64 = 0
+    let lowest: u64 = std.u64.MAX
+    for mask in 0..8 {
+        apply_mask(mut g, mask)
+        put_format(mut g, format_bits(mask))
+        let score = penalty(g.dark, g.size)
+        if score < lowest {
+            lowest = score
+            best = mask
+        }
+        apply_mask(mut g, mask)
+    }
+    apply_mask(mut g, best)
+    put_format(mut g, format_bits(best))
+    Code { size: g.size, modules: g.dark.clone() }
+}
+
+/// The four penalty rules; the mask with the lowest total is used.
+priv fn penalty(dark: [bool], size: u64) -> u64 {
+    run_penalty(dark, size) + block_penalty(dark, size) + finder_penalty(dark, size) + balance_penalty(dark)
+}
+
+/// Rows for `vertical == false`, columns otherwise.
+priv fn line_at(dark: [bool], size: u64, line: u64, i: u64, vertical: bool) -> bool {
+    if vertical { dark[i * size + line] } else { dark[line * size + i] }
+}
+
+/// Rule 1: a run of 5 or more of one colour costs 3, plus 1 for each module past 5.
+priv fn run_penalty(dark: [bool], size: u64) -> u64 {
+    let total: u64 = 0
+    for direction in 0..2 {
+        for line in 0..size {
+            let run: u64 = 0
+            let colour = false
+            for i in 0..size {
+                let here = line_at(dark, size, line, i, direction == 1)
+                if i > 0 && here == colour {
+                    run += 1
+                } else {
+                    run = 1
+                    colour = here
+                }
+                if run == 5 {
+                    total += 3
+                } else if run > 5 {
+                    total += 1
+                }
+            }
+        }
+    }
+    total
+}
+
+/// Rule 2: every 2x2 square of one colour costs 3.
+priv fn block_penalty(dark: [bool], size: u64) -> u64 {
+    let total: u64 = 0
+    for y in 0..size - 1 {
+        for x in 0..size - 1 {
+            let a = dark[y * size + x]
+            if a == dark[y * size + x + 1] && a == dark[(y + 1) * size + x] && a == dark[(y + 1) * size + x + 1] {
+                total += 3
+            }
+        }
+    }
+    total
+}
+
+/// Rule 3: a finder-like 1:1:3:1:1 with four light modules beside it costs 40.
+priv fn finder_penalty(dark: [bool], size: u64) -> u64 {
+    let total: u64 = 0
+    for direction in 0..2 {
+        for line in 0..size {
+            let window: u64 = 0
+            for i in 0..size {
+                let bit: u64 = if line_at(dark, size, line, i, direction == 1) { 1 } else { 0 }
+                window = ((window << 1) | bit) & 0x7FF
+                if i >= 10 && (window == 0b101_1101_0000 || window == 0b000_0101_1101) {
+                    total += 40
+                }
+            }
+        }
+    }
+    total
+}
+
+/// Rule 4: 10 for each full 5% the share of dark modules is away from half.
+priv fn balance_penalty(dark: [bool]) -> u64 {
+    let count: u64 = 0
+    for d in dark {
+        if d {
+            count += 1
+        }
+    }
+    let total = dark.len()
+    10 * (distance(count * 20, total * 10) / total)
+}
+
+const QUIET: u64 = 4
+
+/// A black on white 8-bit greyscale PNG with the quiet zone.
+pub fn png(c: Code, scale: u64) -> Vec<u8> {
+    let zoom = std.num.max(scale, 1)
+    let width = (c.size + 2 * QUIET) * zoom
+    let pixels: Vec<u8> = Vec.with_capacity((width + 1) * width)
+    let white: u8 = 255
+    let black: u8 = 0
+    let unfiltered: u8 = 0
+    for py in 0..width {
+        pixels.push(unfiltered)
+        let y = py / zoom
+        for px in 0..width {
+            let x = px / zoom
+            let dark = x >= QUIET && y >= QUIET && c.dark(x - QUIET, y - QUIET)
+            pixels.push(if dark { black } else { white })
+        }
+    }
+    let header: Vec<u8> = []
+    push_u32(mut header, width)
+    push_u32(mut header, width)
+    // Bit depth 8, greyscale, deflate, adaptive filtering, no interlace.
+    let tail: [u8; 5] = [8, 0, 0, 0, 0]
+    for b in tail {
+        header.push(b)
+    }
+    let out: Vec<u8> = []
+    let signature: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    for b in signature {
+        out.push(b)
+    }
+    push_chunk(mut out, "IHDR", header)
+    push_chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib(pixels))
+    push_chunk(mut out, "IEND", [])
+    out
+}
+
+priv fn push_u32(mut out: Vec<u8>, value: u64) {
+    for i in 0..4 {
+        out.push(((value >> (24 - 8 * i)) & 255).to_u8())
+    }
+}
+
+priv fn push_chunk(mut out: Vec<u8>, kind: str, data: [u8]) {
+    push_u32(mut out, data.len())
+    let start = out.len()
+    for i in 0..kind.len() {
+        out.push(kind.byte(i))
+    }
+    for b in data {
+        out.push(b)
+    }
+    let crc = std.hash.crc32(out[start..])
+    push_u32(mut out, crc.to_u64())
+}
+
+/// The quick answer for "qr something": the text to put in the code.
+pub fn answer(query: str) -> Option<str> {
+    let (command, rest) = first_word(query.trim())
+    let name = std.text.lower(command)
+    if name != "qr" && name != "qrcode" {
+        return .None
+    }
+    let (next, after) = first_word(rest)
+    let text = if name == "qr" && std.text.lower(next) == "code" { after } else { rest }
+    if text.is_empty() {
+        return .None
+    }
+    if is_web_address(text) {
+        .Some("https://$text")
+    } else {
+        .Some(text.clone())
+    }
+}
+
+/// Splits at the first white space; the rest is trimmed.
+priv fn first_word(s: str) -> (str, str) {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            return (s[0..i].clone(), s[i..].trim().clone())
+        }
+    }
+    (s.clone(), "")
+}
+
+/// A host with a plausible ending and no scheme, such as "example.com/page".
+priv fn is_web_address(text: str) -> bool {
+    if text.contains(" ") || text.contains("\t") || text.contains("\n") || text.contains("://") {
+        return false
+    }
+    let end: u64 = text.len()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '/' || b == '?' || b == '#' {
+            end = i
+            break
+        }
+    }
+    let host = text[0..end].clone()
+    // An email address or "mailto:..." is not a web address.
+    if host.contains("@") {
+        return false
+    }
+    let parts = std.text.split(host, ":")
+    if parts.len() > 2 || (parts.len() == 2 && !all_digits(parts[1])) {
+        return false
+    }
+    let labels = std.text.split(parts[0], ".")
+    if labels.len() < 2 {
+        return false
+    }
+    for label in labels {
+        if label.is_empty() {
+            return false
+        }
+    }
+    let ending = std.text.lower(labels[labels.len() - 1])
+    if ending.len() < 2 {
+        return false
+    }
+    for i in 0..ending.len() {
+        let b = ending.byte(i)
+        if b < 'a' || b > 'z' {
+            return false
+        }
+    }
+    // Common file names, which look like addresses but are not.
+    let files: [str; 10] = ["txt", "pdf", "png", "jpg", "jpeg", "doc", "docx", "json", "csv", "html"]
+    for file in files {
+        if labels.len() == 2 && ending == file && end == text.len() {
+            return false
+        }
+    }
+    true
+}
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' {
+            return false
+        }
+    }
+    !s.is_empty()
+}

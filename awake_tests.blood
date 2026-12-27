@@ -1,0 +1,25 @@
+namespace complete_blood_work.awake
+
+test "typed times" {
+    assert answer("awake 2h") == .Some(.For { minutes: 120 })
+    assert answer("Keep awake for 30 min") == .Some(.For { minutes: 30 })
+    assert answer("stay awake 1h 30m") == .Some(.For { minutes: 90 })
+    assert answer("awake 1h30m") == .Some(.For { minutes: 90 })
+    assert answer("  awake   1 hour ") == .Some(.For { minutes: 60 })
+    assert answer("awake 24h") == .Some(.For { minutes: 1440 })
+    assert answer("awake") == .Some(.Forever)
+    assert answer("keep awake off") == .Some(.Off)
+}
+
+test "anything unclear is not a time" {
+    for q in ["", "keep", "awakening", "awake 2", "awake h", "awake 0h", "awake 25h", "awake 2 days", "awake 99999999999999999999h", "awake 2h 5", "i am awake"] {
+        assert answer(q) == .None
+    }
+}
+
+test "durations read naturally" {
+    assert duration(1) == "1 minute"
+    assert duration(45) == "45 minutes"
+    assert duration(60) == "1 hour"
+    assert duration(121) == "2 hours 1 minute"
+}

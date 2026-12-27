@@ -29,4 +29,12 @@ uint64_t cbw_shell_drop_len(void);
 // Copies those paths into out and forgets them. Returns 0 and keeps them if out is too small.
 uint64_t cbw_shell_take_drop(uint8_t *out, uint64_t cap);
 
+// Stops the Mac and its screen from sleeping for this many seconds, or until cbw_shell_allow_sleep
+// when it is 0. Replaces an earlier request. Returns 1, or 0 if macOS refused.
+uint32_t cbw_shell_stay_awake(uint64_t seconds);
+void cbw_shell_allow_sleep(void);
+
+// Copies text marked as private, so that clipboard history apps leave it out. Returns 1 on success.
+uint32_t cbw_shell_copy_secret(const uint8_t *text, uint64_t len);
+
 #endif

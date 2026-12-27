@@ -3,12 +3,14 @@
 #import <AppKit/AppKit.h>
 #include <fcntl.h>
 #include <unistd.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 
 static int g_pipe[2] = {-1, -1};
 static NSStatusItem *g_item;
 static NSMenu *g_menu;
 static id g_target;
 static NSData *g_drop;
+static IOPMAssertionID g_awake = kIOPMNullAssertionID;
 
 static void send_event(uint8_t byte) {
     if (g_pipe[1] >= 0) (void)write(g_pipe[1], &byte, 1);
@@ -69,7 +71,38 @@ static void send_event(uint8_t byte) {
     g_item.menu = nil;
 }
 - (void)menuPicked:(NSMenuItem *)sender { send_event((uint8_t)sender.tag); }
+- (void)quitAsked:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
+    (void)event; (void)reply;
+    send_event(CBW_EV_QUIT);
+}
+- (void)openedAgain:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
+    (void)event; (void)reply;
+    send_event(CBW_EV_OPEN);
+}
 @end
+
+// Blood 0.0.25 reports quitting the app as closing its window, and ignores opening it again.
+// Remove this when `ui.app.Runner` handles `ui.QUIT_APP` and `ui.EV_REOPEN`.
+static void catch_quit_and_reopen(void) {
+    NSAppleEventManager *events = NSAppleEventManager.sharedAppleEventManager;
+    [events setEventHandler:g_target andSelector:@selector(quitAsked:reply:)
+              forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
+    [events setEventHandler:g_target andSelector:@selector(openedAgain:reply:)
+              forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
+    for (NSMenuItem *top in NSApp.mainMenu.itemArray) {
+        for (NSMenuItem *item in top.submenu.itemArray) {
+            if (![item.keyEquivalent isEqualToString:@"q"]) continue;
+            item.target = g_target;
+            item.action = @selector(menuPicked:);
+            item.tag = CBW_EV_QUIT;
+        }
+    }
+}
+
+static void set_icon(NSString *symbol, NSString *tip) {
+    g_item.button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
+    g_item.button.toolTip = tip;
+}
 
 static void add_menu_item(NSString *title, uint8_t event) {
     NSMenuItem *item = [g_menu addItemWithTitle:title action:@selector(menuPicked:) keyEquivalent:@""];
@@ -95,12 +128,12 @@ int32_t cbw_shell_start(void) {
 
     g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     NSStatusBarButton *button = g_item.button;
-    button.image = [NSImage imageWithSystemSymbolName:@"drop.fill" accessibilityDescription:@"Complete Blood Work"];
-    button.toolTip = @"Complete Blood Work";
+    set_icon(@"drop.fill", @"Complete Blood Work");
     button.target = g_target;
     button.action = @selector(iconClicked:);
     [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
     [button addSubview:[[CbwDropView alloc] initWithFrame:button.bounds]];
+    catch_quit_and_reopen();
     return g_pipe[0];
 }
 
@@ -129,4 +162,31 @@ uint64_t cbw_shell_take_drop(uint8_t *out, uint64_t cap) {
     memcpy(out, g_drop.bytes, len);
     g_drop = nil;
     return len;
+}
+
+uint32_t cbw_shell_stay_awake(uint64_t seconds) {
+    IOPMAssertionID next = kIOPMNullAssertionID;
+    IOReturn result = IOPMAssertionCreateWithDescription(kIOPMAssertPreventUserIdleDisplaySleep,
+        CFSTR("Complete Blood Work: Keep awake"), NULL, NULL, NULL, (CFTimeInterval)seconds,
+        kIOPMAssertionTimeoutActionRelease, &next);
+    if (result != kIOReturnSuccess) return 0;
+    cbw_shell_allow_sleep();
+    g_awake = next;
+    set_icon(@"cup.and.saucer.fill", @"Complete Blood Work: keeping your Mac awake");
+    return 1;
+}
+
+void cbw_shell_allow_sleep(void) {
+    if (g_awake != kIOPMNullAssertionID) IOPMAssertionRelease(g_awake);
+    g_awake = kIOPMNullAssertionID;
+    set_icon(@"drop.fill", @"Complete Blood Work");
+}
+
+uint32_t cbw_shell_copy_secret(const uint8_t *text, uint64_t len) {
+    NSString *string = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];
+    if (!string) return 0;
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    [board clearContents];
+    [board setString:@"" forType:@"org.nspasteboard.ConcealedType"];
+    return [board setString:string forType:NSPasteboardTypeString];
 }

@@ -3,7 +3,7 @@ namespace complete_blood_work.app
 priv struct Rig { s: State, w: ui.Scene<Msg>, sh: ui.FakeShell }
 
 priv fn rig() -> Rig {
-    let r = Rig { s: State.new(complete_blood_work.settings.Settings {}), w: ui.Scene.open<Msg>(512, 420.0, 600.0), sh: ui.FakeShell {} }
+    let r = Rig { s: State.new(complete_blood_work.settings.Settings {}), w: ui.Scene.open<Msg>(1024, 880.0, 600.0), sh: ui.FakeShell {} }
     r.frame()
     r
 }
@@ -39,86 +39,153 @@ test "the hotkey opens the window, and closes it only when it is in front" {
     assert !r.s.visible
 }
 
-test "arrow keys and Return work while typing in the search box" {
-    let r = rig()
+priv fn Rig.type(mut r: Rig, text: str) {
     r.input(.Focus { id: search_id() })
-    r.input(.Commit { text: "compress" })
-    assert r.s.query == "compress"
+    r.input(.Commit { text: text.clone() })
+}
+
+test "typing a conversion and pressing Return copies the result" {
+    let r = rig()
+    r.type("20 miles in km")
+    r.key(.Enter)
+    assert r.s.todo.copy == .Some("32.19 kilometers")
+}
+
+test "a typed password is copied privately, never as plain text" {
+    let r = rig()
+    r.type("password 24")
+    assert r.s.todo.password && r.s.password_options.length == 24
+    r.s.password = "made-by-main"
+    r.key(.Enter)
+    assert r.s.todo.copy_secret == .Some("made-by-main") && r.s.todo.copy == .None
+}
+
+test "a typed QR code and keep awake do their own thing on Return" {
+    let r = rig()
+    r.type("qr apple.com")
+    assert r.s.todo.qr && r.s.qr_text == "https://apple.com"
+    r.key(.Enter)
+    assert r.s.todo.copy_qr
+    r.send(.Example("awake 2h"))
+    r.key(.Enter)
+    assert r.s.todo.awake == .Some(.For { minutes: 120 })
+}
+
+test "an old answer goes away when the text changes" {
+    let r = rig()
+    r.type("72 f")
+    assert r.s.answer.is_some()
+    r.send(.Search("72 fa"))
+    assert r.s.answer.is_none()
+    r.key(.Enter)
+    assert r.s.todo.copy == .None
+}
+
+test "arrow keys and Return open a tool from the search box" {
+    let r = rig()
+    r.type("a")
     let list = shown(r.s)
     assert list.len() > 1
     r.key(.Down)
-    assert r.s.selected == 1
     r.key(.Enter)
-    assert r.s.notice.starts_with(r.s.tools[list[1]].name)
+    assert r.s.page == .Tool(r.s.tools[list[1]].id)
 }
 
-test "the selection stays inside the list" {
+test "tools that are not built yet never show up" {
     let r = rig()
-    r.send(.Move(-1))
-    assert r.s.selected == 0
-    r.send(.Move(999))
-    assert r.s.selected == r.s.tools.len() - 1
-    r.send(.Search("no such tool"))
-    r.send(.Move(1))
-    r.send(.PickSelected)
-    assert r.s.selected == 0 && r.s.notice.is_empty()
+    for word in ["", "pdf", "dictation", "a", "screen"] {
+        r.send(.Search(word.clone()))
+        for i in shown(r.s) { assert r.s.tools[i].status != .Planned }
+    }
+    r.send(.Files(["/a.pdf"]))
+    assert shown(r.s).is_empty()
 }
 
-test "dropped files show only the tools that can use them" {
+test "dropping a file shows its name, and Clear removes it" {
     let r = rig()
-    r.send(.Search("sleep"))
     r.send(.Show(.Settings))
     r.send(.Files(["/Users/me/Résumé 2026.PDF"]))
-    assert r.s.page == .Tools && r.s.visible
-    let list = shown(r.s)
-    assert list.len() == 1 && r.s.tools[list[0]].id == .Pdf
+    assert r.s.page == .Home && r.s.visible
     assert files_title(r.s.files) == "Résumé 2026.PDF"
-    r.input(.Activate { id: ui.key("root").child("files").child("clear") })
-    assert shown(r.s).len() == r.s.tools.len()
-}
-
-test "cancelling the file picker keeps the files already chosen" {
-    let r = rig()
-    r.send(.Files(["/a.png", "/b.png"]))
-    r.send(.Files([]))
-    assert r.s.files.len() == 2
+    r.input(.Activate { id: ui.key("root").child("content").child("files").child("clear") })
+    assert r.s.files.is_empty()
 }
 
 test "Escape goes back one step at a time" {
     let r = rig()
     r.send(.Open)
-    r.send(.Search("pdf"))
+    r.send(.Search("units"))
     r.send(.Show(.Settings))
     r.key(.Escape)
-    assert r.s.page == .Tools && r.s.query == "pdf"
+    assert r.s.page == .Home && r.s.query == "units"
     r.key(.Escape)
     assert r.s.query.is_empty() && r.s.visible
     r.key(.Escape)
     assert !r.s.visible
 }
 
-test "only the screen recorder opens a web page" {
+test "the screen recorder opens its web page and stays on this one" {
     let r = rig()
-    for tool in complete_blood_work.catalog.all() {
-        r.s.todo = Todo {}
-        r.send(.Pick(tool.id))
-        assert r.s.todo.open_link == (tool.id == .ScreenRecorder)
+    r.send(.Show(.Tool(.ScreenRecorder)))
+    assert r.s.todo.open_link && r.s.page == .Home
+}
+
+test "opening the password maker makes one, and coming back keeps it" {
+    let r = rig()
+    r.send(.Show(.Tool(.Passwords)))
+    assert r.s.todo.password
+    r.s.todo = Todo {}
+    r.s.password = "keep-me"
+    r.send(.Show(.Home))
+    r.send(.Show(.Tool(.Passwords)))
+    assert !r.s.todo.password
+}
+
+test "changing the kind of unit starts from a unit that exists" {
+    let r = rig()
+    r.send(.Show(.Tool(.Units)))
+    for i in 0..UNIT_KINDS.len() {
+        r.send(.UnitFrom(complete_blood_work.units.units(r.s.unit_kind).len() - 1))
+        r.send(.UnitKind(i))
+        assert r.s.unit_from == 0
     }
+    r.send(.UnitAmount("abc"))
+}
+
+test "time left rounds up and never goes below zero" {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    s.awake_until = .Some(.Some(120_000_000_000))
+    assert awake_left(s) == .Some(2)
+    s.now_ns = 60_000_000_001
+    assert awake_left(s) == .Some(1)
+    s.now_ns = 500_000_000_000
+    assert awake_left(s) == .Some(0)
+    s.awake_until = .Some(.None)
+    assert awake_text(s) == "Until you turn it off"
+}
+
+test "only the newest Copied message hides itself" {
+    let r = rig()
+    r.send(.Toast("Copied"))
+    r.send(.Toast("Copied again"))
+    r.send(.ToastDone(1))
+    assert r.s.toast == "Copied again"
+    r.send(.ToastDone(2))
+    assert r.s.toast.is_empty()
 }
 
 test "changing a setting saves it" {
     let r = rig()
     r.send(.SetShortcut(.Off))
     assert r.s.todo.save && r.s.prefs.shortcut == .Off
-    r.s.todo = Todo {}
-    r.send(.SetLook(.Light))
-    assert r.s.todo.save && r.s.prefs.look == .Light
 }
 
 test "nothing is cut off or overlapping at the smallest window size" {
-    for page in [Page.Tools, Page.Settings] {
+    let pages = [Page.Home, Page.Settings, Page.Tool(.KeepAwake), Page.Tool(.Passwords), Page.Tool(.QrCode), Page.Tool(.Units)]
+    for page in pages {
         let r = rig()
-        r.input(.Resize { width: 380.0, height: 420.0 })
+        r.input(.Resize { width: 820.0, height: 540.0 })
+        r.s.password = "hT7#qRwm4KzPx_9vNd2=EbYshT7#qRwm4KzPx_9vNd2=EbYshT7#qRwm4KzPx_9v"
         r.send(.Show(page))
         let found = ui.lint_layout(r.w, ui.LayoutLintConfig {})
         for f in found { dbg(f.detail.clone()) }

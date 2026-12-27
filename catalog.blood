@@ -38,21 +38,21 @@ pub struct Tool {
 
 pub fn all() -> Vec<Tool> {
     [
-        tool(.KeepAwake, "Keep awake", "Stop your Mac from going to sleep for a while", "sleep caffeine timer insomnia display"),
-        tool(.ColorPicker, "Color picker", "Copy the color of anything you see on screen", "colour eyedropper hex rgb hsl"),
-        tool(.QrCode, "QR code maker", "Turn a link or some text into a square code a phone can scan", "qrcode barcode share url"),
-        tool(.Passwords, "Password maker", "Make a strong new password that is hard to guess", "passwords generator random secure login"),
-        tool(.Json, "JSON formatter", "Tidy up JSON text so it is easier to read", "pretty print validate developer"),
-        tool(.Units, "Unit converter", "Change between units, like miles and kilometers", "measure length weight temperature pounds celsius"),
-        tool(.ReadAloud, "Read aloud", "Hear the text you selected spoken out loud", "speak speech voice tts listen"),
-        tool(.Clipboard, "Clipboard history", "Find things you copied earlier and use them again", "paste pasteboard copy pin"),
-        tool(.Images, "Image tools", "Make pictures smaller, resize them or change their file type", "photo heic jpg jpeg png shrink compress convert resize"),
-        tool(.Pdf, "PDF tools", "Join, split, shrink or sign PDF files", "merge combine compress signature document split"),
-        tool(.Screenshot, "Screenshot", "Take a picture of your screen and add arrows, text or blur", "snip snipping capture print screen grab annotate"),
-        tool(.CopyText, "Copy text from screen", "Copy words you can see on screen, even inside a picture or video", "ocr scan recognize extract"),
-        tool(.Windows, "Arrange windows", "Snap windows to halves, quarters or the whole screen", "resize tile split maximize layout"),
-        tool(.Video, "Video tools", "Trim a video, make it smaller or turn it into a GIF", "movie clip cut compress convert mp4 mov"),
-        tool(.Dictation, "Dictation", "Speak and have your words typed for you, without the internet", "voice typing microphone speech talk"),
+        tool(.KeepAwake, "Keep awake", "Stop your Mac from going to sleep for a while", "sleep caffeine timer insomnia display", .Ready),
+        tool(.ColorPicker, "Color picker", "Copy the color of anything you see on screen", "colour eyedropper hex rgb hsl", .Planned),
+        tool(.QrCode, "QR code maker", "Turn a link or some text into a square code a phone can scan", "qrcode barcode share url", .Ready),
+        tool(.Passwords, "Password maker", "Make a strong new password that is hard to guess", "passwords generator random secure login", .Ready),
+        tool(.Json, "JSON formatter", "Tidy up JSON text so it is easier to read", "pretty print validate developer", .Planned),
+        tool(.Units, "Unit converter", "Change between units, like miles and kilometers", "measure length weight temperature pounds celsius", .Ready),
+        tool(.ReadAloud, "Read aloud", "Hear the text you selected spoken out loud", "speak speech voice tts listen", .Planned),
+        tool(.Clipboard, "Clipboard history", "Find things you copied earlier and use them again", "paste pasteboard copy pin", .Planned),
+        tool(.Images, "Image tools", "Make pictures smaller, resize them or change their file type", "photo heic jpg jpeg png shrink compress convert resize", .Planned),
+        tool(.Pdf, "PDF tools", "Join, split, shrink or sign PDF files", "merge combine compress signature document split", .Planned),
+        tool(.Screenshot, "Screenshot", "Take a picture of your screen and add arrows, text or blur", "snip snipping capture print screen grab annotate", .Planned),
+        tool(.CopyText, "Copy text from screen", "Copy words you can see on screen, even inside a picture or video", "ocr scan recognize extract", .Planned),
+        tool(.Windows, "Arrange windows", "Snap windows to halves, quarters or the whole screen", "resize tile split maximize layout", .Planned),
+        tool(.Video, "Video tools", "Trim a video, make it smaller or turn it into a GIF", "movie clip cut compress convert mp4 mov", .Planned),
+        tool(.Dictation, "Dictation", "Speak and have your words typed for you, without the internet", "voice typing microphone speech talk", .Planned),
         Tool {
             id: .ScreenRecorder
             name: "Screen recorder"
@@ -63,8 +63,8 @@ pub fn all() -> Vec<Tool> {
     ]
 }
 
-priv fn tool(id: ToolId, name: str, summary: str, keywords: str) -> Tool {
-    Tool { id, name: name.clone(), summary: summary.clone(), keywords: keywords.clone(), status: .Planned }
+priv fn tool(id: ToolId, name: str, summary: str, keywords: str, status: Status) -> Tool {
+    Tool { id, name: name.clone(), summary: summary.clone(), keywords: keywords.clone(), status }
 }
 
 /// Indexes into `tools`, best match first. Every word of `query` has to match.
