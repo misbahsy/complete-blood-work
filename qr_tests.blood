@@ -30,7 +30,7 @@ priv fn syndrome(data: [u8], ecc: [u8], power: u64) -> u64 {
     value
 }
 
-test "Reed-Solomon matches the standard's 01234567 example (Annex I)" {
+test "Reed-Solomon matches the 01234567 1-M block" {
     let data: Vec<u8> = [0x10, 0x20, 0x0C, 0x56, 0x61, 0x80, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11]
     let want: Vec<u8> = [0xA5, 0x24, 0xD4, 0xC1, 0xED, 0x36, 0xC7, 0x87, 0x2C, 0x55]
     assert reed_solomon(data, 10) == want
@@ -98,15 +98,24 @@ test "function patterns leave exactly the codewords and remainder bits free" {
     }
 }
 
-test "alignment centres match Annex E" {
+test "alignment centres match the standard's table for every version" {
     assert alignment_positions(1).is_empty()
-    assert alignment_positions(2) == [6, 18]
-    assert alignment_positions(7) == [6, 22, 38]
-    assert alignment_positions(15) == [6, 26, 48, 70]
-    assert alignment_positions(32) == [6, 34, 60, 86, 112, 138]
-    assert alignment_positions(36) == [6, 24, 50, 76, 102, 128, 154]
-    assert alignment_positions(39) == [6, 26, 54, 82, 110, 138, 166]
-    assert alignment_positions(40) == [6, 30, 58, 86, 114, 142, 170]
+    // Versions 2 to 40: the centres after the first, which is always 6.
+    let rows: [str; 39] = [
+        "18", "22", "26", "30", "34", "22 38", "24 42", "26 46", "28 50", "30 54", "32 58", "34 62",
+        "26 46 66", "26 48 70", "26 50 74", "30 54 78", "30 56 82", "30 58 86", "34 62 90",
+        "28 50 72 94", "26 50 74 98", "30 54 78 102", "28 54 80 106", "32 58 84 110", "30 58 86 114", "34 62 90 118",
+        "26 50 74 98 122", "30 54 78 102 126", "26 52 78 104 130", "30 56 82 108 134", "34 60 86 112 138",
+        "30 58 86 114 142", "34 62 90 118 146", "30 54 78 102 126 150", "24 50 76 102 128 154",
+        "28 54 80 106 132 158", "32 58 84 110 136 162", "26 54 82 110 138 166", "30 58 86 114 142 170",
+    ]
+    for v in 2..=40 {
+        let text: str = "6"
+        for at in alignment_positions(v)[1..] {
+            text.push(" $at")
+        }
+        assert text == "6 ${rows[v - 2]}"
+    }
 }
 
 test "format bits match the standard's table for level M" {
@@ -116,6 +125,49 @@ test "format bits match the standard's table for level M" {
     ]
     for mask in 0..8 {
         assert format_bits(mask) == want[mask]
+    }
+}
+
+test "mask conditions take i as the row and j as the column" {
+    // (mask, x, y, flipped), worked by hand from the eight conditions.
+    let points: [(u64, u64, u64, bool); 16] = [
+        (0, 1, 1, true), (0, 1, 0, false), (1, 1, 0, true), (1, 0, 1, false),
+        (2, 0, 1, true), (2, 1, 0, false), (3, 1, 2, true), (3, 1, 1, false),
+        (4, 2, 0, true), (4, 3, 0, false), (5, 2, 3, true), (5, 1, 1, false),
+        (6, 1, 1, true), (6, 2, 2, false), (7, 1, 2, false), (7, 2, 2, false),
+    ]
+    for p in points {
+        assert mask_bit(p.0, p.1, p.2) == p.3
+    }
+    assert mask_bit(7, 1, 3) && !mask_bit(4, 0, 2) && mask_bit(4, 1, 4)
+}
+
+test "the chosen mask has the lowest penalty of the eight" {
+    let texts: [str; 3] = ["https://mysite.com", "a", "Hello, world! 1234567890"]
+    for text in texts {
+        let c = encode(text)?
+        let version = (c.size - 17) / 4
+        let g = function_patterns(version)
+        let path = data_path(g)
+        let words = codewords(version, text)
+        for i in 0..words.len() * 8 {
+            g.dark[path[i]] = (words[i / 8].to_u64() >> (7 - i % 8)) & 1 == 1
+        }
+        let scores: Vec<u64> = []
+        let chosen: u64 = 8
+        for mask in 0..8 {
+            apply_mask(mut g, mask)
+            put_format(mut g, format_bits(mask))
+            scores.push(penalty(g.dark, g.size))
+            if g.dark == c.modules {
+                chosen = mask
+            }
+            apply_mask(mut g, mask)
+        }
+        assert chosen < 8
+        for score in scores {
+            assert scores[chosen] <= score
+        }
     }
 }
 
@@ -282,6 +334,19 @@ test "penalty: finder lookalikes in either direction" {
         turned[i * 11] = back.byte(i) == '#'
     }
     assert finder_penalty(turned, 11) == 40
+    // Light on both sides is one pattern, not two; with neither side it is none.
+    let both: Vec<bool> = Vec.filled(225, false)
+    let middle: str = "....#.###.#...."
+    for i in 0..15 {
+        both[i] = middle.byte(i) == '#'
+    }
+    assert finder_penalty(both, 15) == 40
+    let boxed: Vec<bool> = Vec.filled(121, false)
+    let crowded: str = "###.###.###"
+    for i in 0..11 {
+        boxed[i] = crowded.byte(i) == '#'
+    }
+    assert finder_penalty(boxed, 11) == 0
 }
 
 test "penalty: dark share in steps of five percent" {

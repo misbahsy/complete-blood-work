@@ -44,17 +44,22 @@ priv fn data_codewords(version: u64) -> u64 {
     total_codewords(version) - ECC_PER_BLOCK[version - 1] * BLOCKS[version - 1]
 }
 
-/// Modules left after the function patterns, in whole bytes.
+/// The square, less each function pattern, in whole bytes.
 priv fn total_codewords(version: u64) -> u64 {
-    let bits = (16 * version + 128) * version + 64
+    let size = size_of(version)
+    // Three 8x8 finders with separators, two timing lines between them, two
+    // copies of the 15 format bits and the dark module.
+    let used = 3 * 64 + 2 * (size - 16) + 31
     if version >= 2 {
-        let aligns = version / 7 + 2
-        bits -= (25 * aligns - 10) * aligns - 55
+        let across = version / 7 + 2
+        // 5x5 alignment patterns, less the three on finders. Those on a timing
+        // line share five modules with it.
+        used += 25 * (across * across - 3) - 10 * (across - 2)
     }
     if version >= 7 {
-        bits -= 36
+        used += 2 * 18
     }
-    bits / 8
+    (size * size - used) / 8
 }
 
 /// Mode indicator (4 bits) and length (8 or 16 bits) come out of the data codewords.
@@ -108,16 +113,14 @@ priv fn gf_mul(a: u64, b: u64) -> u64 {
 /// Reed-Solomon error correction codewords: the remainder of data * x^n by the
 /// generator with roots a^0 .. a^(n-1).
 priv fn reed_solomon(data: [u8], n: u64) -> Vec<u8> {
-    // Generator coefficients, highest power first, without the leading 1.
-    let generator: Vec<u64> = Vec.filled(n, 0)
-    generator[n - 1] = 1
+    // The generator polynomial, highest power first: the product of (x - a^i).
+    let generator: Vec<u64> = [1]
     let root: u64 = 1
     for _ in 0..n {
-        for j in 0..n {
-            generator[j] = gf_mul(generator[j], root)
-            if j + 1 < n {
-                generator[j] ^= generator[j + 1]
-            }
+        generator.push(0)
+        for back in 1..generator.len() {
+            let j = generator.len() - back
+            generator[j] ^= gf_mul(generator[j - 1], root)
         }
         root = gf_mul(root, 2)
     }
@@ -126,7 +129,7 @@ priv fn reed_solomon(data: [u8], n: u64) -> Vec<u8> {
         let factor = byte.to_u64() ^ rem[0]
         for j in 0..n {
             let next = if j + 1 < n { rem[j + 1] } else { 0 }
-            rem[j] = next ^ gf_mul(generator[j], factor)
+            rem[j] = next ^ gf_mul(generator[j + 1], factor)
         }
     }
     [r.to_u8() for r in rem]
@@ -419,7 +422,8 @@ priv fn block_penalty(dark: [bool], size: u64) -> u64 {
     total
 }
 
-/// Rule 3: a finder-like 1:1:3:1:1 with four light modules beside it costs 40.
+/// Rule 3: each finder-like 1:1:3:1:1 with four light modules before or after
+/// it costs 40.
 priv fn finder_penalty(dark: [bool], size: u64) -> u64 {
     let total: u64 = 0
     for direction in 0..2 {
@@ -428,13 +432,31 @@ priv fn finder_penalty(dark: [bool], size: u64) -> u64 {
             for i in 0..size {
                 let bit: u64 = if line_at(dark, size, line, i, direction == 1) { 1 } else { 0 }
                 window = ((window << 1) | bit) & 0x7FF
-                if i >= 10 && (window == 0b101_1101_0000 || window == 0b000_0101_1101) {
+                // Light before the core ends at i; light after it ends at i too,
+                // and is skipped when the light before already counted it.
+                let before = i >= 10 && window == 0b000_0101_1101
+                let after = i >= 10 && window == 0b101_1101_0000
+                    && !(i >= 14 && light_run(dark, size, line, i - 14, direction == 1))
+                if before {
+                    total += 40
+                }
+                if after {
                     total += 40
                 }
             }
         }
     }
     total
+}
+
+/// Whether the four modules from `from` are light.
+priv fn light_run(dark: [bool], size: u64, line: u64, from: u64, vertical: bool) -> bool {
+    for i in from..from + 4 {
+        if line_at(dark, size, line, i, vertical) {
+            return false
+        }
+    }
+    true
 }
 
 /// Rule 4: 10 for each full 5% the share of dark modules is away from half.
