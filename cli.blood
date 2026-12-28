@@ -138,7 +138,7 @@ pub fn show(s: complete_blood_work.kit.Spec) -> str {
     for f in s.fields {
         out.push("\n  ${f.key}: ${f.label}. ${kind_words(f)}")
         if !f.hint.is_empty() { out.push(". ${f.hint}") }
-        if !f.start.is_empty() { out.push(". Starts as ${f.start}") } else if f.optional { out.push(". Optional") } else { out.push(". Required") }
+        if !f.start.is_empty() { out.push(". Starts as ${f.start.replace("\n", "\\n")}") } else if f.optional { out.push(". Optional") } else { out.push(". Required") }
     }
     out
 }
