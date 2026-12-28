@@ -124,10 +124,10 @@ priv fn timeline(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn playhead(mut c: ui.canvas.Ctx, at: f32, h: f32) {
+priv fn playhead(mut c: ui.canvas.Ctx, at: f32, h: f32, t: ui.Theme) {
     let x = std.num.max<f32>(1.0, at)
-    fill(mut c, x - 2.0, 0.0, x + 2.0, h, ui.Color.from_rgb(0x000000, 0.35))
-    fill(mut c, x - 1.0, 0.0, x + 1.0, h, ui.Color.from_rgb(0xffffff, 1.0))
+    fill(mut c, x - 2.0, 0.0, x + 2.0, h, t.bg.with_alpha(0.7))
+    fill(mut c, x - 1.0, 0.0, x + 1.0, h, t.text)
 }
 
 priv fn strip_marks(mut c: ui.canvas.Ctx, e: Editing, t: ui.Theme, w: f32, k: f64) {
@@ -154,7 +154,7 @@ priv fn strip_marks(mut c: ui.canvas.Ctx, e: Editing, t: ui.Theme, w: f32, k: f6
     }
     fill(mut c, first, 0.0, last, 2.0, gold)
     fill(mut c, first, STRIP_H - 2.0, last, STRIP_H, gold)
-    playhead(mut c, (e.at * k).to_f32(), STRIP_H)
+    playhead(mut c, (e.at * k).to_f32(), STRIP_H, t)
 }
 
 priv fn wave(mut c: ui.canvas.Ctx, e: Editing, t: ui.Theme, w: f32, k: f64) {
@@ -168,7 +168,7 @@ priv fn wave(mut c: ui.canvas.Ctx, e: Editing, t: ui.Theme, w: f32, k: f64) {
         let ink = if e.project.part_at(source).is_some() { t.accent.with_alpha(0.8) } else { t.muted.with_alpha(0.3) }
         fill(mut c, x, (WAVE_H - h) / 2.0, x + 2.0, (WAVE_H + h) / 2.0, ink)
     }
-    playhead(mut c, (e.at * k).to_f32(), WAVE_H)
+    playhead(mut c, (e.at * k).to_f32(), WAVE_H, t)
 }
 
 priv fn zoom_lane(e: Editing, t: ui.Theme, w: f32, k: f64, mut v: ui.View<Msg>) {
@@ -195,7 +195,7 @@ priv fn zoom_lane(e: Editing, t: ui.Theme, w: f32, k: f64, mut v: ui.View<Msg>) 
                 drawn = std.num.max<f32>(left, drawn) + wide
             }
         }
-        v.canvas("head", ui.Size { w, h: ZOOMS_H }) { mut c, _time => playhead(mut c, (e.at * k).to_f32(), ZOOMS_H) }
+        v.canvas("head", ui.Size { w, h: ZOOMS_H }) { mut c, _time => playhead(mut c, (e.at * k).to_f32(), ZOOMS_H, t) }
     }
 }
 
@@ -413,20 +413,19 @@ priv fn export_panel(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
         .Choosing => {
             v.text("title", "Export your film", title)
             v.scroll("options", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
-                v.text("kind", "Kind of file", name)
                 ui.kit.segments(mut v, "format", ["MP4", "Smaller", "GIF"], e.format, width, theme(s)) { i => Msg.Recorder(.ExportFormat(i)) }
-                v.text("about", match e.format { 0 => "Plays everywhere", 1 => "Half the size, for newer devices", _ => "A moving picture without sound" }, small)
+                v.text("about", match e.format { 0 => "A video that plays everywhere", 1 => "Half the size, for newer devices", _ => "A moving picture without sound" }, small)
                 if e.format != 2 {
-                    v.text("size", "Quality", name)
                     ui.kit.segments(mut v, "sizes", ["1080p", "1440p", "4K"], e.size, width, theme(s)) { i => Msg.Recorder(.ExportSize(i)) }
-                    v.text("smooth", "Frames a second", name)
-                    ui.kit.segments(mut v, "fps", ["30", "60"], if e.fps == 30 { 0 } else { 1 }, width, theme(s)) { i => Msg.Recorder(.ExportFps(if i == 0 { 30 } else { 60 })) }
+                    ui.kit.segments(mut v, "fps", ["30 a second", "60 a second"], if e.fps == 30 { 0 } else { 1 }, width, theme(s)) { i => Msg.Recorder(.ExportFps(if i == 0 { 30 } else { 60 })) }
                 }
                 let (w, h, _) = export_shape(e)
                 v.text("pixels", "$w × $h, ${clock(e.project.duration())} long", small)
             }
-            ui.kit.button(mut v, "go", "Save as…", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme(s), .Recorder(.ExportStart))
-            ui.kit.button(mut v, "close", "Cancel", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportClose))
+            v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+                v.col("close", ui.Box {}) { mut v => ui.kit.button(mut v, "close", "Cancel", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportClose)) }
+                v.col("go", ui.Box {}) { mut v => ui.kit.button(mut v, "go", "Save as…", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme(s), .Recorder(.ExportStart)) }
+            }
         }
         .Running(done) => {
             v.text("title", "Saving your film…", title)

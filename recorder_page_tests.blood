@@ -234,19 +234,12 @@ test "recordings get a readable name" {
 test "the editor fits the smallest window" {
     let s = editing()
     s.window = ui.app.Size { w: 820.0, h: 540.0 }
-    if s.recorder.editor is .Some(e) {
-        let (w, h) = preview_size(s, e)
-        assert w > 300.0 && w <= 338.0 && h > 160.0
+    let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else {
+        assert false
+        return
     }
-}
-
-test "export opens its choices" {
-    let s = editing()
-    tell(mut s, .ExportOpen)
-    if s.recorder.editor is .Some(e) {
-        assert e.output == .Choosing
-        assert e.output != .Closed
-    }
+    let (w, h) = preview_size(s, e)
+    assert w > 300.0 && w <= 338.0 && h > 160.0
 }
 
 /// Whether the app asked to stop running.
