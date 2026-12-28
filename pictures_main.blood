@@ -17,8 +17,8 @@ pub fn do_pictures(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_bl
             .TakeThumb(id) => if upload(mut r, id * 4) is .Some(thumb) { tell_pictures(mut r, mut s, .Thumbed { id, thumb }) }
             .Preview(request) => complete_blood_work.native.Pictures.preview(request)
             .TakePreview(id) => {
-                let before = upload(mut r, id * 4 + 1)
-                let after = upload(mut r, id * 4 + 2)
+                let before = upload(mut r, 1)
+                let after = upload(mut r, 2)
                 let size: (f32, f32) = match before { .Some(t) => (t.w, t.h), .None => (0.0, 0.0) }
                 tell_pictures(mut r, mut s, .Previewed { id, before: image_of(before), after: image_of(after), w: size.0, h: size.1 })
             }

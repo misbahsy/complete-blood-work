@@ -159,3 +159,81 @@ test "turning a picture changes what is made of it" {
     tell(mut s, .Make)
     assert made_requests(asked(mut s))[0].turns == 2
 }
+
+priv fn draw_page(s: State, mut v: ui.View<Msg>) { draw(s, mut v) }
+
+priv fn on_page(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move msg, mut cmds)
+    cmds
+}
+
+priv fn pointer(mut w: ui.Scene<Msg>, mut s: State, ev: ui.Input) {
+    w.input_with(mut s, ev, draw_page, on_page)
+}
+
+/// Draws the page again after the state changed.
+priv fn redraw(mut w: ui.Scene<Msg>, s: State) {
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_page)
+}
+
+priv fn click(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    pointer(mut w, mut s, .Move { x, y })
+    pointer(mut w, mut s, .Down { x, y })
+    pointer(mut w, mut s, .Up { x, y })
+}
+
+/// The smallest window, where the first row is 115 points down and its cross 486 points across.
+priv fn small_window() -> State {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    s.window = ui.app.Size { w: 820.0, h: 540.0 }
+    s.page = .Tool(.Images)
+    let many: Vec<str> = []
+    for i in 0..40u64 { many.push(listed("/p/$i.jpg", "")) }
+    tell(mut s, .Result(added_reply(move many)))
+    s
+}
+
+test "clicking a row opens it, its cross removes it, and the wheel scrolls the list" {
+    let s = small_window()
+    let w = ui.Scene.open<Msg>(512, 820.0, 540.0)
+    w.prefer(.Instant)
+    redraw(mut w, s)
+    click(mut w, mut s, 350.0, 115.0)
+    assert s.pictures.look.is_some()
+    tell(mut s, .Close)
+    redraw(mut w, s)
+    click(mut w, mut s, 486.0, 115.0)
+    assert s.pictures.items.len() == 39 && s.pictures.items[0].id == 2 && s.pictures.look.is_none()
+    redraw(mut w, s)
+    pointer(mut w, mut s, .Wheel { x: 350.0, y: 200.0, dy: 130.0 })
+    assert s.pictures.scroll == 130.0
+    redraw(mut w, s)
+    // The third row has moved up to the top.
+    click(mut w, mut s, 350.0, 100.0)
+    if std.mem.replace(mut s.pictures.look, .None) is .Some(look) { assert look.id == 4 } else { assert false }
+}
+
+test "dragging on the preview moves the divider until the button is let go" {
+    let s = small_window()
+    tell(mut s, .Open(1))
+    let .Some(slot) = ui.ExternalSlot.new(2) else { assert false; return }
+    let image = ui.ImageId.external(slot)
+    tell(mut s, .Previewed { id: 1, before: .Some(image), after: .Some(image), w: 800.0, h: 800.0 })
+    let w = ui.Scene.open<Msg>(512, 820.0, 540.0)
+    w.prefer(.Instant)
+    redraw(mut w, s)
+    pointer(mut w, mut s, .Move { x: 300.0, y: 260.0 })
+    assert s.pictures.split == 0.5
+    pointer(mut w, mut s, .Down { x: 300.0, y: 260.0 })
+    let first = s.pictures.split
+    assert s.pictures.holding && first < 0.45
+    redraw(mut w, s)
+    pointer(mut w, mut s, .Move { x: 440.0, y: 260.0 })
+    assert s.pictures.split > 0.55
+    pointer(mut w, mut s, .Up { x: 440.0, y: 260.0 })
+    redraw(mut w, s)
+    pointer(mut w, mut s, .Move { x: 300.0, y: 260.0 })
+    assert !s.pictures.holding && s.pictures.split > 0.55
+}

@@ -260,7 +260,11 @@ static double footprint_mb(void) {
 
 static void write_big(NSString *dir) {
     CGImageRef big = quadrants(12000, 9000, kCGColorSpaceSRGB, NO);
-    for (int i = 0; i < 4; i++) write_image([dir stringByAppendingPathComponent:[NSString stringWithFormat:@"huge%d.jpg", i]], big, @"public.jpeg", nil, NULL);
+    for (int i = 0; i < 4; i++) {
+        // Two of them are stored on their side, as a camera held upright does.
+        NSDictionary *turn = @{(id)kCGImagePropertyOrientation: @(i < 2 ? 1 : 6)};
+        write_image([dir stringByAppendingPathComponent:[NSString stringWithFormat:@"huge%d.jpg", i]], big, @"public.jpeg", turn, NULL);
+    }
     CGImageRelease(big);
     CGImageRef photo = noise(4032, 3024);
     for (int i = 0; i < 24; i++) write_image([dir stringByAppendingPathComponent:[NSString stringWithFormat:@"photo%02d.jpg", i]], photo, @"public.jpeg", nil, NULL);
@@ -537,10 +541,10 @@ static void test_preview_and_thumbs(void) {
     CHECK([r[@"kind"] isEqual:@"preview"] && [r[@"seq"] intValue] == 42); // The older one says nothing
     CHECK(!next_result(1.0));
     CHECK([r[@"w"] intValue] == 400 && [r[@"h"] intValue] == 600 && [r[@"made"] intValue] > 0);
-    CHECK(cbw_pictures_pixels_size(5) == ((uint64_t)200 << 32 | 300) && cbw_pictures_pixels_size(6) == cbw_pictures_pixels_size(5));
+    CHECK(cbw_pictures_pixels_size(1) == ((uint64_t)200 << 32 | 300) && cbw_pictures_pixels_size(2) == cbw_pictures_pixels_size(1));
     NSMutableData *px = [NSMutableData dataWithLength:200 * 300 * 4];
-    CHECK(cbw_pictures_take_pixels(5, px.mutableBytes, 4) == 0 && cbw_pictures_take_pixels(5, px.mutableBytes, px.length) == px.length);
-    CHECK(cbw_pictures_pixels_size(5) == 0 && cbw_pictures_take_pixels(6, px.mutableBytes, px.length) == px.length);
+    CHECK(cbw_pictures_take_pixels(1, px.mutableBytes, 4) == 0 && cbw_pictures_take_pixels(1, px.mutableBytes, px.length) == px.length);
+    CHECK(cbw_pictures_pixels_size(1) == 0 && cbw_pictures_take_pixels(2, px.mutableBytes, px.length) == px.length);
     // The estimate is the size of the file that gets made.
     NSDictionary *made = make_one(path, @{@"format": @"jpeg", @"longest": @600, @"turns": @1});
     CHECK([made[@"made"] isEqual:r[@"made"]]);
@@ -562,6 +566,9 @@ static void test_batch_and_cancel(void) {
     CHECK(generator.terminationStatus == 0);
     NSDictionary *originals = snapshot(dir);
     CHECK(originals.count == 28);
+    NSDate *listing = NSDate.date;
+    CHECK([added(@[dir])[@"items"] count] == 28);
+    printf("lists 28 big pictures in %.2f s\n", -listing.timeIntervalSinceNow);
 
     __block double peak = 0;
     double start_mb = footprint_mb();
@@ -579,8 +586,8 @@ static void test_batch_and_cancel(void) {
     double seconds = -start.timeIntervalSinceNow;
     atomic_store(running, false);
     dispatch_semaphore_wait(stopped, DISPATCH_TIME_FOREVER);
-    printf("28 big pictures (4 of 12000x9000) in %.1f s, memory from %.0f MB up to %.0f MB\n", seconds, start_mb, peak);
-    CHECK(peak < 2000);
+    printf("28 big pictures (4 of 12000x9000, 2 of those turned) in %.1f s, memory from %.0f MB up to %.0f MB\n", seconds, start_mb, peak);
+    CHECK(peak < 2500);
 
     NSString *cancelled = folder(@"cancelled");
     for (NSString *name in originals) start_make([dir stringByAppendingPathComponent:name], @{@"dir": cancelled, @"batch": @2});

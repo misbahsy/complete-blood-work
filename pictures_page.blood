@@ -494,14 +494,14 @@ priv fn list_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     }
     v.on_input { move ev =>
         match ev.kind {
-            .Wheel { dy, precise, .. } => .Send(.Pictures(.Scroll(if precise { dy } else { dy * ROW })))
+            .Wheel { dy, .. } => .Send(.Pictures(.Scroll(dy)))
             _ => .Pass
         }
     }
 }
 
 /// The second line of a row, and whether it is bad news.
-priv fn detail(item: Picture) -> (str, bool) {
+priv fn detail(item: Picture, strip: bool) -> (str, bool) {
     let f = item.found
     let size = complete_blood_work.pictures.bytes_text(f.bytes)
     match item.progress {
@@ -509,16 +509,20 @@ priv fn detail(item: Picture) -> (str, bool) {
         .Waiting => ("Waiting…", false)
         .Working => ("Working on it…", false)
         .Done { made, path: _ } => ("$size → ${complete_blood_work.pictures.bytes_text(made)} · ${complete_blood_work.pictures.short_change(f.bytes, made)}", false)
-        .Small => ("Already small, so no copy was made", false)
+        .Small => if strip && f.location {
+            ("Already small. Choose Best for a copy without its location.", false)
+        } else {
+            ("Already small, so no copy was made", false)
+        }
         .Failed(why) => (why.clone(), true)
     }
 }
 
 priv fn picture_row(s: State, i: u64, busy: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let item = s.pictures.items[i]
-    let row = v.style(ui.Style { hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), bg: .Some(t.surface), pad: ui.Insets.xy(8.0, 0.0), radius: 8.0 })
+    let row = v.style(ui.Style { hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(8.0, 0.0), radius: 8.0 })
     let name = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
-    let (words, bad) = detail(item)
+    let (words, bad) = detail(item, s.pictures.options.strip)
     let small = ink(mut v, if bad { ui.Color.from_rgb(RED, 1.0) } else { t.muted }, 11.0, ui.FACE_REGULAR)
     let blank = v.style(ui.Style { bg: .Some(t.text.with_alpha(0.08)), radius: 4.0 })
     let good = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x2f9e44, 1.0)) })
@@ -663,6 +667,16 @@ priv fn label(key: str, text: str, t: ui.Theme, mut v: ui.View<Msg>, body: |mut 
     }
 }
 
+priv fn pixels_field(value: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let id = v.scope_id().child("custom")
+    let st = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(8.0, 3.0)
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), focus_for: id
+        color: .Some(if value.is_empty() { t.subtle } else { t.text })
+    })
+    v.field("custom", "1600", value, ui.FieldSpec { w: .Fixed(80.0), h: .Fixed(24.0), style: st }) { move text => .Pictures(.Custom(move text)) }
+}
+
 priv fn options_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = s.pictures
     let o = p.options
@@ -679,13 +693,18 @@ priv fn options_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     }
     label("quality", "Quality", t, mut v) { mut v =>
         ui.kit.segments(mut v, "choice", complete_blood_work.pictures.QUALITY_NAMES, o.quality, PANEL_W, theme(s)) { i => Msg.Pictures(.Quality(i)) }
-        if o.cutout || complete_blood_work.pictures.FORMATS[o.format] == "png" { v.text("note", "PNG keeps every detail, so this changes little.", small) }
+        if !o.cutout && complete_blood_work.pictures.FORMATS[o.format] == "png" { v.text("note", "PNG keeps every detail, so this changes little.", small) }
     }
-    label("size", "Longest side", t, mut v) { mut v =>
-        ui.kit.segments(mut v, "choice", complete_blood_work.pictures.SIZE_NAMES, o.size, PANEL_W, theme(s)) { i => Msg.Pictures(.Size(i)) }
-        if o.size == complete_blood_work.pictures.SIZES.len() {
-            entry("custom", "Pixels, such as 1600", o.custom, .Fixed(PANEL_W), t, mut v) { move text => .Pictures(.Custom(move text)) }
+    v.col("size", ui.Box { gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("label", "Longest side", ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM))
+            if o.size == complete_blood_work.pictures.SIZES.len() {
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                pixels_field(o.custom, t, mut v)
+                v.text("unit", "pixels", small)
+            }
         }
+        ui.kit.segments(mut v, "choice", complete_blood_work.pictures.SIZE_NAMES, o.size, PANEL_W, theme(s)) { i => Msg.Pictures(.Size(i)) }
     }
     label("limit", "Keep each file under", t, mut v) { mut v =>
         ui.kit.segments(mut v, "choice", complete_blood_work.pictures.LIMIT_NAMES, o.limit, PANEL_W, theme(s)) { i => Msg.Pictures(.Limit(i)) }
@@ -697,13 +716,11 @@ priv fn options_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         }
         ui.kit.switch(mut v, "cutout", "Remove the background", o.cutout, .Pictures(.Cutout), theme(s))
     }
-    label("folder", "Save copies", t, mut v) { mut v =>
+    let parts = std.text.split(p.folder, "/")
+    let place = if p.folder.is_empty() { "Save copies" } else { "Save copies into “${complete_blood_work.pictures.short_name(parts[parts.len() - 1], 24)}”" }
+    label("folder", place, t, mut v) { mut v =>
         ui.kit.segments(mut v, "choice", ["Next to originals", "In a folder…"], if p.folder.is_empty() { 0 } else { 1 }, PANEL_W, theme(s)) { i =>
             if i == 0 { Msg.Pictures(.NextToOriginals) } else { Msg.Pictures(.ChooseFolder) }
-        }
-        if !p.folder.is_empty() {
-            let parts = std.text.split(p.folder, "/")
-            v.text("name", "Into “${complete_blood_work.pictures.short_name(parts[parts.len() - 1], 36)}”", small)
         }
     }
 }
@@ -734,9 +751,19 @@ priv fn bottom_bar(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         } else {
             // What was saved goes on the first line, and anything else under it.
             let parts = std.text.split(complete_blood_work.pictures.summary(tally), " · ")
-            let head = if p.stopped { if tally.copies > 0 { "Stopped. ${parts[0]}" } else { "Stopped. No copies were made." } } else { parts[0].clone() }
+            let head = if !p.stopped {
+                parts[0].clone()
+            } else if tally.copies > 0 {
+                "Stopped after ${complete_blood_work.pictures.count_text(tally.copies, "copy", "copies")}"
+            } else {
+                "Stopped. No copies were made."
+            }
             let under = if !p.message.is_empty() {
                 p.message.clone()
+            } else if p.stopped && tally.copies > 0 && tally.after < tally.before {
+                // The first line has counted the copies, so this one is shorter.
+                parts[0] = "Saved ${complete_blood_work.pictures.bytes_text(tally.before - tally.after)}"
+                std.text.join(parts, " · ")
             } else if parts.len() > 1 {
                 std.text.join(parts.slice(1, parts.len()), " · ")
             } else if head.is_empty() {

@@ -117,7 +117,7 @@ static BOOL jpeg_cut_short(NSString *path) {
         if (marker == 0xda) return at + 2 + length >= n || !memmem(b + at + 2 + length, n - at - 2 - length, "\xff\xd9", 2);
         at += 2 + length;
     }
-    return YES;
+    return NO; // Anything unusual is for ImageIO to judge
 }
 
 // ImageIO reads half a picture without complaint, so the file's own lengths are checked.
@@ -661,8 +661,8 @@ static void preview(NSDictionary *job, uint64_t seq) {
         board |= [job[@"cutout"] boolValue] && after;
         NSArray *first = pixels_of(before, w, h, board);
         NSArray *second = after ? pixels_of(after, w, h, board) : nil;
-        if (first) pixels[@(item * 4 + 1)] = first;
-        if (second) pixels[@(item * 4 + 2)] = second;
+        if (first) pixels[@1] = first;
+        if (second) pixels[@2] = second;
         CGImageRelease(before);
     }
     CGImageRelease(after);
@@ -715,14 +715,19 @@ static void make(NSDictionary *job, uint64_t generation) {
     size_t room = take_room(p->width * p->height / 1000000);
     if (atomic_load(&g_generation) != generation) { give_room(room); return; }
     finish(@{@"kind": @"started", @"id": job[@"id"] ?: @0, @"batch": job[@"batch"] ?: @0}, nil);
-    CbwCopy *copy = convert(p, path, job);
-    NSString *problem = copy->problem, *saved = nil;
-    if (!problem && !copy->already_small && atomic_load(&g_generation) == generation) {
-        NSString *dir = job[@"dir"];
-        if (!dir.length) dir = path.stringByDeletingLastPathComponent;
-        NSString *suffix = [job[@"cutout"] boolValue] ? @"cutout" : copy->data.length < file_size(path) ? @"small" : @"copy";
-        NSString *stem = [NSString stringWithFormat:@"%@-%@", path.lastPathComponent.stringByDeletingPathExtension, suffix];
-        saved = save_new(copy->data, dir, stem, copy->extension.length ? copy->extension : extension_of_type(copy->type), generation, &problem);
+    CbwCopy *copy;
+    NSString *problem, *saved = nil;
+    // What the conversion used has to be freed before the room is given to the next picture.
+    @autoreleasepool {
+        copy = convert(p, path, job);
+        problem = copy->problem;
+        if (!problem && !copy->already_small && atomic_load(&g_generation) == generation) {
+            NSString *dir = job[@"dir"];
+            if (!dir.length) dir = path.stringByDeletingLastPathComponent;
+            NSString *suffix = [job[@"cutout"] boolValue] ? @"cutout" : copy->data.length < file_size(path) ? @"small" : @"copy";
+            NSString *stem = [NSString stringWithFormat:@"%@-%@", path.lastPathComponent.stringByDeletingPathExtension, suffix];
+            saved = save_new(copy->data, dir, stem, copy->extension.length ? copy->extension : extension_of_type(copy->type), generation, &problem);
+        }
     }
     give_room(room);
     if (!saved && !problem && !copy->already_small) return; // Cancelled
@@ -756,7 +761,10 @@ void cbw_pictures_cancel(void) {
 void cbw_pictures_reveal(const uint8_t *paths, uint64_t len) {
     NSMutableArray *urls = [NSMutableArray array];
     for (NSString *path in [text_of(paths, len) componentsSeparatedByString:@"\0"]) {
-        if (path.length && [NSFileManager.defaultManager fileExistsAtPath:path]) [urls addObject:[NSURL fileURLWithPath:path]];
+        if (!path.length || ![NSFileManager.defaultManager fileExistsAtPath:path]) continue;
+        // Files in other folders would each open another window.
+        NSURL *url = [NSURL fileURLWithPath:path];
+        if (!urls.count || [url.URLByDeletingLastPathComponent isEqual:[urls.firstObject URLByDeletingLastPathComponent]]) [urls addObject:url];
     }
     if (urls.count) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:urls];
 }
