@@ -27,16 +27,16 @@ const DEMO: str = "Website design, 1, 2400\n\"Photography, on site\", 6, 95.50\n
 
 priv fn kinds() -> Vec<Kind> {
     [
-        Kind { id: "invoice", title: "Invoice", icon: "doc.text.fill", summary: "Make a clear invoice with your items, tax and discount", keywords: "bill client payment due freelance", number: "INV-001", to_label: "Bill to", total: "Total due", items_label: "Items: description, quantity, price", items: DEMO, extra_label: "Due date", extra: "30 days from the invoice date", notes: "Thank you for your business.\nPayment by bank transfer. Please quote the invoice number." }
+        Kind { id: "invoice", title: "Invoice", icon: "doc.text.fill", summary: "Make a clear invoice with your items, tax and discount", keywords: "bill client payment due freelance", number: "INV-001", to_label: "Bill to", total: "Total due", items_label: "Items: description, quantity, price", items: DEMO, extra_label: "Due date", extra: "30 days", notes: "Thank you for your business.\nPayment by bank transfer. Please quote the invoice number." }
         Kind { id: "receipt", title: "Receipt", icon: "checkmark.seal", summary: "Make a receipt that shows what was paid for", keywords: "payment paid proof", number: "R-001", to_label: "Received from", total: "Amount paid", items_label: "Items: description, quantity, price", items: DEMO, extra_label: "Paid by", extra: "Card", notes: "Paid in full. Thank you." }
-        Kind { id: "quote", title: "Quote", icon: "text.bubble", summary: "Send a price offer with the date it is good until", keywords: "estimate offer proposal bid", number: "Q-001", to_label: "Quote for", total: "Total", items_label: "Items: description, quantity, price", items: DEMO, extra_label: "Valid until", extra: "30 days from the quote date", notes: "To accept, reply with the quote number." }
+        Kind { id: "quote", title: "Quote", icon: "text.bubble", summary: "Send a price offer with the date it is good until", keywords: "estimate offer proposal bid", number: "Q-001", to_label: "Quote for", total: "Total", items_label: "Items: description, quantity, price", items: DEMO, extra_label: "Valid until", extra: "30 days", notes: "To accept, reply with the quote number." }
         Kind { id: "simple-bill", title: "Bill", icon: "banknote", summary: "A quick bill for a customer: what they had and what it costs", keywords: "charge tab customer", number: "101", to_label: "Customer", total: "Amount due", items_label: "Items: description, quantity, price", items: "Lawn mowing, 2, 35\nHedge trimming, 1, 50", to: "Sam Rivera\n7 Elm Road", tax: false }
         Kind { id: "expense-report", title: "Expense report", icon: "creditcard", summary: "List what you spent, by category, to be paid back", keywords: "reimbursement claim travel costs", number: "EXP-001", to_label: "Submit to", total: "To be repaid", items_label: "Lines: date, description, category, amount", items: "2026-03-02, Train to client, Travel, 48.60\n2026-03-02, Lunch with client, Meals, 36.20\n2026-03-03, \"Hotel, one night\", Lodging, 189\n2026-03-04, Taxi, Travel, 22.75", from: "Alex Kim\nDesign team\nalex@northlight.example", from_label: "Who spent the money", to: "Northlight Studio\nAccounts", tax: false }
         Kind { id: "packing-slip", title: "Packing slip", icon: "shippingbox", summary: "List what is in a parcel, without prices", keywords: "delivery note shipment order contents", number: "PS-001", to_label: "Ship to", total: "Total items", items_label: "Items: description, quantity", items: "Ceramic mug, 4\n\"Poster, A2\", 2\nGift card, 1", extra_label: "Order number", extra: "1042", notes: "Please check the contents and tell us within 7 days if anything is missing.", tax: false }
         Kind { id: "purchase-order", title: "Purchase order", icon: "cart", summary: "Order goods from a supplier in writing", keywords: "po buy procurement vendor", number: "PO-001", to_label: "Supplier", total: "Order total", items_label: "Items: description, quantity, price", items: "Oak boards, 40, 12.80\n\"Brass screws, box\", 5, 7.25", from_label: "Your company", to: "Timber Supply Ltd\n9 Mill Road\nLeeds LS1 4AB", extra_label: "Deliver by", extra: "Within two weeks", notes: "Please confirm this order and quote its number on your invoice." }
-        Kind { id: "proforma-invoice", title: "Proforma invoice", icon: "doc.badge.clock", summary: "A first invoice before the sale, for offers or customs", keywords: "pro forma preliminary customs export", number: "PF-001", to_label: "Buyer", total: "Total", items_label: "Items: description, quantity, price", items: "Handmade ceramic bowls, 24, 18\nGift boxes, 24, 1.50", extra_label: "Valid until", extra: "30 days from this date", notes: "This is a proforma invoice. It is not a request for payment.\nCountry of origin: United States." }
+        Kind { id: "proforma-invoice", title: "Proforma invoice", icon: "doc.badge.clock", summary: "A first invoice before the sale, for offers or customs", keywords: "pro forma preliminary customs export", number: "PF-001", to_label: "Buyer", total: "Total", items_label: "Items: description, quantity, price", items: "Handmade ceramic bowls, 24, 18\nGift boxes, 24, 1.50", extra_label: "Valid until", extra: "30 days", notes: "This is a proforma invoice. It is not a request for payment.\nCountry of origin: United States." }
         Kind { id: "credit-note", title: "Credit note", icon: "arrow.uturn.backward.circle", summary: "Give money back or correct an invoice on paper", keywords: "refund correction return", number: "CN-001", to_label: "Credit to", total: "Total credit", items_label: "Items: description, quantity, price", items: "Returned: ceramic mug, 2, 14", extra_label: "For invoice", extra: "INV-001", notes: "Reason: items arrived damaged." }
-        Kind { id: "timesheet-to-invoice", title: "Invoice", icon: "clock.badge.checkmark", summary: "Turn the hours you worked into an invoice", keywords: "timesheet hourly rate freelance time billing", number: "INV-001", to_label: "Bill to", total: "Total due", items_label: "Work: task, hours, rate if different", items: "Mon: planning, 2.5\n\"Tue: design, first draft\", 6\nWed: review call, 0:45\nThu: build, 7, 95", extra_label: "Due date", extra: "14 days from the invoice date", notes: "Thank you." }
+        Kind { id: "timesheet-to-invoice", title: "Invoice", icon: "clock.badge.checkmark", summary: "Turn the hours you worked into an invoice", keywords: "timesheet hourly rate freelance time billing", number: "INV-001", to_label: "Bill to", total: "Total due", items_label: "Work: task, hours, rate if different", items: "Mon: planning, 2.5\n\"Tue: design, first draft\", 6\nWed: review call, 0:45\nThu: build, 7, 95", extra_label: "Due date", extra: "14 days", notes: "Thank you." }
     ]
 }
 
@@ -49,7 +49,7 @@ priv fn spec(k: Kind) -> complete_blood_work.kit.Spec {
     if k.id == "purchase-order" { fields.push(complete_blood_work.kit.area("deliver", "Deliver to", "Northlight Studio\n12 Harbor Lane\nPortland, OR 97201").maybe()) }
     fields.push(complete_blood_work.kit.line("number", "Number", k.number))
     fields.push(complete_blood_work.kit.line("date", "Date").maybe().hinted("Leave empty for today"))
-    if !k.extra_label.is_empty() { fields.push(complete_blood_work.kit.line("extra", k.extra_label, k.extra).maybe()) }
+    if !k.extra_label.is_empty() { fields.push(complete_blood_work.kit.line("extra", k.extra_label, k.extra).maybe().hinted("A date, or days to count from the date above, such as 30 days")) }
     let items = complete_blood_work.kit.area("items", k.items_label, k.items)
     fields.push(items.hinted("One per line. Put quotes around words or numbers that have a comma"))
     if k.id == "timesheet-to-invoice" { fields.push(complete_blood_work.kit.line("rate", "Pay per hour", "80")) }
@@ -376,7 +376,7 @@ priv fn make(k: Kind, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
     let number = a.get("number").trim().clone()
     let date = a.get("date").trim().clone()
     let meta: Vec<Vec<str>> = [["Number", number.clone()], ["Date", if date.is_empty() { here.today.clone() } else { date }]]
-    let extra = a.get("extra").trim().clone()
+    let extra = later(a.get("extra").trim(), meta[1][1], here.today)
     if !extra.is_empty() { meta.push([k.extra_label.clone(), extra]) }
     let letter = a.get("paper") == "US Letter" || (a.get("paper") == "Automatic" && !here.metric)
     let folder = a.get("folder")
@@ -394,6 +394,19 @@ priv fn make(k: Kind, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
     for t in shown { out.row(t[0], t[1]) }
     out.row("Pages", "${made.pages}")
     out.noted("Check the numbers and any tax rules that apply to you before sending it.")
+}
+
+/// "30 days" as the date that many days after `from`. Anything else stays as it was typed.
+pub fn later(typed: str, from: str, today: str) -> str {
+    let words = std.text.split_whitespace(typed)
+    if words.len() != 2 || (words[1] != "days" && words[1] != "day") { return typed.clone() }
+    let now = std.time.date(1970, std.time.Month(1), std.time.Day(1)) catch { _ => return typed.clone() }
+    let .Ok(read) = try complete_blood_work.tools.everyday.read_date(today, now, "") else { return typed.clone() }
+    let .Ok(start) = try complete_blood_work.tools.everyday.read_date(from, read, "") else { return "$typed after the date above" }
+    let read_count: Option<i64> = try std.num.parse_i64(words[0])
+    let .Some(count) = read_count else { return typed.clone() }
+    if count < 0 || count > 3650 { return typed.clone() }
+    complete_blood_work.tools.everyday.iso(std.time.civil_from_days(std.time.days_from_civil(start) + count))
 }
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {

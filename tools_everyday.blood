@@ -110,7 +110,7 @@ priv fn months_on(d: std.time.Date, months: i64, field: str) -> std.time.Date fa
     std.time.add_months(d, months)
 }
 
-priv fn iso(d: std.time.Date) -> str {
+pub fn iso(d: std.time.Date) -> str {
     let y = "${d.year}"
     while y.len() < 4 { y = "0$y" }
     "$y-${two(d.month.to_i64())}-${two(d.day.to_i64())}"

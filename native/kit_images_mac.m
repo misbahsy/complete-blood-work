@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Vision/Vision.h>
 #include <unistd.h>
 
@@ -533,7 +534,13 @@ static NSDictionary *compress(NSDictionary *a, NSString **why) {
         if (!data) { *problem = @"The picture could not be made smaller."; return nil; }
         if (limit && data.length > limit) { *problem = @"It cannot be made that small."; return nil; }
         uint64_t original = size_of(path);
-        if (data.length >= original) { *problem = @"Already as small as this setting can make it, so no copy was made."; return nil; }
+        // Asked for another type under a size, a picture may grow as long as it stays under it.
+        BOOL other_type = ![type isEqualToString:[UTType typeWithFilenameExtension:path.pathExtension].identifier];
+        if (data.length >= original && !(other_type && limit)) {
+            *problem = other_type ? [NSString stringWithFormat:@"It is already smaller than it would be as %@, so no copy was made. To change its type anyway, use Change picture type.", ending_of(type).uppercaseString]
+                                  : @"Already as small as this setting can make it, so no copy was made.";
+            return nil;
+        }
         NSString *made = put(data, folder_for(a, path), named(path, @"small"), ending_of(type), problem);
         if (!made) return nil;
         before += original;

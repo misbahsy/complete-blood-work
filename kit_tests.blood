@@ -81,3 +81,13 @@ test "a tool gets the same number that was checked" {
         assert bad.is_err()
     }
 }
+
+test "sample text from a form is never used for somebody who cannot see the form" {
+    let all = complete_blood_work.registry.all()
+    let invoice = all[complete_blood_work.registry.find(all, "invoice") ?? 0].clone()
+    let (settings, assumed) = complete_blood_work.cli.without_samples(invoice, [("to", "Rosa's Bakery"), ("tax", "8.25")])
+    for g in settings { assert g.0 == "to" || g.0 == "tax" || g.1.is_empty() }
+    assert (try prepare(invoice, settings)).is_err()
+    let said = std.text.join(assumed, "; ")
+    assert said.contains("currency $$") && !said.contains("tax 0") && !said.contains("Northlight")
+}

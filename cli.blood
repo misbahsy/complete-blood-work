@@ -139,7 +139,8 @@ pub fn show(s: complete_blood_work.kit.Spec) -> str {
     for f in s.fields {
         out.push("\n  ${f.key}: ${f.label}. ${kind_words(f)}")
         if !f.hint.is_empty() { out.push(". ${f.hint}") }
-        if !f.start.is_empty() { out.push(". Starts as ${f.start.replace("\n", "\\n")}") } else if f.optional { out.push(". Optional") } else { out.push(". Required") }
+        if f.kind == .Area { out.push(if f.optional { ". Optional" } else { ". Required" }); if !f.start.is_empty() { out.push(". Such as ${f.start.replace("\n", "\\n")}") } }
+        else if !f.start.is_empty() { out.push(". Starts as ${f.start.replace("\n", "\\n")}") } else if f.optional { out.push(". Optional") } else { out.push(". Required") }
     }
     out
 }
@@ -162,13 +163,19 @@ priv fn run_command(s: complete_blood_work.kit.Spec, rest: [str]) -> u8 needs { 
             value = .Some(std.text.join(parts[1..].to_vec(), "="))
             key = parts[0].clone()
         }
-        if value.is_none() && is_switch(s, key) { value = .Some("yes") }
+        if value.is_none() && is_switch(s, key) {
+            value = .Some("yes")
+            if i < rest.len() {
+                for word in ["yes", "no", "true", "false", "on", "off"] { if rest[i] == word { value = .Some(rest[i].clone()) } }
+                if value != .Some("yes") || rest[i] == "yes" { i += 1 }
+            }
+        }
         if value.is_none() {
             if i >= rest.len() { complain("--$key needs a value."); return 2 }
             value = .Some(rest[i].clone())
             i += 1
         }
-        if value is .Some(v) { add(mut given, s, key, v) }
+        if value is .Some(v) { add(mut given, s, key, if v == "-" && is_area(s, key) { read_input() } else { v }) }
     }
     if !loose.is_empty() {
         let .Some(f) = first_open(s, given) else { complain("${s.name} does not take \"${loose[0]}\". See: cbw show ${s.id}"); return 2 }
@@ -176,7 +183,7 @@ priv fn run_command(s: complete_blood_work.kit.Spec, rest: [str]) -> u8 needs { 
         let text = std.text.join(loose, if many { "\n" } else { " " })
         given.push((f.key.clone(), if text == "-" { read_input() } else { text }))
     }
-    let done = try complete_blood_work.registry.run(s, whole_paths(s, given))
+    let done = try use_tool(s, given)
     match done {
         .Ok(o) => { say(if json { std.json.encode(o) } else { with_note(o) }); 0 }
         .Err(e) => {
@@ -187,6 +194,36 @@ priv fn run_command(s: complete_blood_work.kit.Spec, rest: [str]) -> u8 needs { 
 }
 
 priv fn with_note(o: complete_blood_work.kit.Out) -> str { if o.note.is_empty() { o.plain() } else { "${o.plain()}\n(${o.note})" } }
+
+/// Runs a tool for somebody who cannot see its form. The sample text that a form starts with would be
+/// taken for their own, so it is left out, and every other setting they did not give is told to them.
+pub fn use_tool(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } fails { complete_blood_work.kit.Problem } {
+    let (settings, assumed) = without_samples(s, given)
+    let out = complete_blood_work.registry.run(s, whole_paths(s, settings))?
+    if !assumed.is_empty() {
+        let said = "Not given, so these were used: ${std.text.join(assumed, "; ")}."
+        out.note = if out.note.is_empty() { said } else { "${out.note} $said" }
+    }
+    out
+}
+
+pub fn without_samples(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> (Vec<(str, str)>, Vec<str>) {
+    let settings = given.to_vec()
+    let assumed: Vec<str> = []
+    for f in s.fields {
+        let told = false
+        for g in given { if g.0 == f.key { told = true } }
+        if told || f.start.is_empty() { continue }
+        if f.kind == .Area { settings.push((f.key.clone(), "")) }
+        else if f.kind != .Switch { assumed.push("${f.key} ${f.start}") }
+    }
+    (settings, assumed)
+}
+
+priv fn is_area(s: complete_blood_work.kit.Spec, key: str) -> bool {
+    for f in s.fields { if f.key == key { return f.kind == .Area } }
+    false
+}
 
 priv fn is_switch(s: complete_blood_work.kit.Spec, key: str) -> bool {
     for f in s.fields { if f.key == key { return f.kind == .Switch } }
@@ -301,7 +338,7 @@ priv fn call(all: [complete_blood_work.kit.Spec], name: str, raw: str) -> mcp.To
         "run_tool" => {
             let .Ok(q) = try std.json.decode<Use>(raw) else { return mcp.Tool.Result.error("Give the tool's name, and its settings as an object.") }
             let .Some(i) = complete_blood_work.registry.find(all, q.tool) else { return mcp.Tool.Result.error(unknown(all, q.tool)) }
-            match try complete_blood_work.registry.run(all[i], whole_paths(all[i], entries(q.settings))) {
+            match try use_tool(all[i], entries(q.settings)) {
                 .Ok(o) => mcp.Tool.Result.text(with_note(o))
                 .Err(e) => mcp.Tool.Result.error("${e.message}\n\n${show(all[i])}")
             }
@@ -359,12 +396,14 @@ pub fn config(program: str) -> str {
 pub fn skill(program: str) -> str {
     let out = "---\nname: complete-blood-work\n"
     out.push("description: Hundreds of small tools on this Mac that work without the internet. Use for pictures (convert, resize, compress, HEIC to JPG), PDF (merge, split, sign, redact, page numbers), video and sound (trim, compress, GIF, convert), text, CSV and JSON, hashes, colors, QR codes and barcodes, unit and money calculations, dates, invoices and encryption. Prefer it over writing a one-off script or uploading a file to a website.\n---\n\n")
-    out.push("# Complete Blood Work\n\nEvery tool runs on this Mac and nothing is uploaded. New files go next to the original; originals are never changed.\n\n")
+    out.push("# Complete Blood Work\n\nEvery tool runs on this Mac and nothing is uploaded. New files go next to the original, and originals are never changed. A tool that starts from no file, such as an invoice or a QR code, saves to Documents or Downloads unless you give --folder.\n\n")
     out.push("If the `blood-work` MCP server is connected, use `find_tools`, `describe_tool` and `run_tool`. Otherwise run the program:\n\n```sh\n")
     out.push("CBW=${quoted(program)}\n\"$$CBW\" find merge pdf          # look for a tool\n\"$$CBW\" show merge-pdf         # its settings\n\"$$CBW\" merge-pdf a.pdf b.pdf --json\n\"$$CBW\" list pdf               # a whole category\n```\n\n")
     out.push("- Look for a tool first; do not guess names. Read its settings before the first use.\n")
+    out.push("- Give settings by name, such as `loan --amount 250000 --rate 6.1 --years 25`. Words without a name fill the first setting that takes text or files. A yes or no setting can stand alone: `--sorted`.\n")
+    out.push("- Read the note: it lists every setting you did not give and what was used instead.\n")
     out.push("- With --json the answer has: answer, text, rows, files (full paths of what was made), colors, note. A mistake gives error and field, and exit status 1.\n")
-    out.push("- Use - as the text to pipe something in. Give several files one after another.\n")
+    out.push("- Use - for any long text setting to pipe it in, such as `csv-sort - --by name` or `--text -`. Give several files one after another.\n")
     out.push("- Tell the person about anything in note, such as quality that was lost.\n")
     out.push("- Always add words after the program's name. Without any, it opens the app's window.\n")
     out

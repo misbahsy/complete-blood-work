@@ -84,3 +84,10 @@ test "each of the ten documents has a sample that reads" {
     assert specs().len() == 10
     for k in kinds() { assert lines_of(k.id, k.items).len() > 0 }
 }
+
+test "a number of days becomes a date" {
+    assert later("30 days", "2026-12-28", "2026-12-28") == "2027-01-27"
+    assert later("1 day", "2028-02-28", "2026-12-28") == "2028-02-29"
+    assert later("When you can", "2026-12-28", "2026-12-28") == "When you can"
+    assert later("14 days", "3 March, or so", "2026-12-28") == "14 days after the date above"
+}
