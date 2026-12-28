@@ -127,3 +127,35 @@ test "times are read as seconds, milliseconds or dates" {
         assert said("timestamp", [("when", "2026-13-04")]) == "error: when" && said("timestamp", [("when", "9e99")]) == "error: when"
     }
 }
+
+test "regular expressions find, replace and split like the usual ones" {
+    provide { std.sys.Host } {
+        let found = said("regex-test", [])
+        assert found.starts_with("2 matches\nMatch 1, at character 6: ada@example.com\n   group 1: ada\n   group 2: example\n   group 3: com")
+        assert said("regex-test", [("pattern", "(?<key>é+)=(x)?"), ("text", "ü ééé=")]).contains("group key: ééé") && said("regex-test", [("pattern", "é"), ("text", "üé")]).contains("at character 2")
+        assert said("regex-test", [("pattern", "a|ab"), ("text", "ab")]).contains("Match 1, at character 1: a\n") || said("regex-test", [("pattern", "a|ab"), ("text", "ab")]).ends_with("at character 1: a")
+        assert said("regex-test", [("pattern", "(")]) == "error: pattern"
+        // Look-behind and back-references.
+        assert said("regex-extract", [("pattern", "(?<=\\$$)\\d+"), ("text", "$$40 and 50 and $$6")]) == "2 results\n40\n6"
+        assert said("regex-extract", [("pattern", "\\b(\\w+) \\1\\b"), ("text", "it is is so")]) == "1 result\nis is"
+        assert said("regex-extract", [("group", "1"), ("pattern", "(\\d)\\w"), ("text", "1a 2b 1c"), ("unique", "yes")]) == "2 results\n1\n2"
+        assert said("regex-extract", [("group", "7")]) == "error: group"
+        assert said("regex-replace", []) == "2 replacements\nAda: example at ada.com, Bob: test at bob.org"
+        assert said("regex-replace", [("pattern", "a*"), ("with", "-"), ("text", "bab")]) == "3 replacements\n-b-b-"
+        assert said("regex-replace", [("pattern", "(?<n>b)"), ("with", "$${n}$$$$\\n$$&"), ("text", "abc")]) == "1 replacement\nab$$\nbc"
+        assert said("regex-replace", [("with", "$$9")]) == "error: with"
+        assert said("regex-split", []) == "4 pieces\napples\npears\nplums\nfigs"
+        assert said("regex-split", [("pattern", "x*"), ("text", "héy")]) == "3 pieces\nh\né\ny"
+        assert said("regex-escape", []) == "Price: \\$$5\\.00 \\(each\\)\\?"
+    }
+}
+
+test "every ready-made pattern compiles" {
+    provide { std.sys.Host } {
+        for line in std.text.split(PATTERNS, "\n") {
+            let .Ok(bar) = try line.find("|") else { assert false; continue }
+            assert said("regex-test", [("pattern", line[bar + 1..line.len()].clone()), ("text", "a b 12")]) != "error: pattern"
+        }
+        assert said("regex-patterns", [("search", "ipv4")]).starts_with("IPv4 address: ")
+    }
+}

@@ -4,6 +4,7 @@ namespace complete_blood_work.tools.code
 pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
     let out = encode_specs()
     for s in token_specs() { out.push(s.clone()) }
+    for s in regex_specs() { out.push(s.clone()) }
     out
 }
 
@@ -29,6 +30,12 @@ priv fn work(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
         "jwt-decode" => jwt_decode(a)?
         "jwt-sign" => jwt_sign(a)?
         "timestamp" => timestamp(a)?
+        "regex-test" => regex_test(a)?
+        "regex-extract" => regex_extract(a)?
+        "regex-replace" => regex_replace(a)?
+        "regex-split" => regex_split(a)?
+        "regex-escape" => regex_escape(a)
+        "regex-patterns" => table(PATTERNS, a.get("search"))
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }
