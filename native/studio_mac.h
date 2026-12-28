@@ -36,7 +36,11 @@
 //  picture file, "" for the gradient), "pad":f64 (share of the shorter side, 0 to 0.3), "corner":f64 (share of the card's
 //  shorter side, 0 to 0.1), "shadow":f64 (0 to 1), "crop":[x,y,w,h] (0 to 1 of the screen), "click_color":rgb,
 //  "mirror_camera":bool, "mic":f64, "system":f64 (volumes, 0 to 2),
-//  "cuts":[[from,to],...] (the parts of the recording that are kept, in order, in seconds of recording)}
+//  "cuts":[[from,to],...] (the parts of the recording that are kept, in order, in seconds of recording),
+//  and optionally
+//  "captions":[{"from":f64,"to":f64,"text":str},...] (in seconds of recording, in order; the one covering a frame's source
+//  time is drawn over everything), "caption_size":f64 (letter height as a share of the shorter side of the output),
+//  "caption_top":bool (else at the bottom), "caption_back":bool (a dark box behind it, else outlined letters)}
 
 // Opens a recording folder and sends {"kind":"opened","folder":str,"info":{...},"pointer":{...}} or
 // {"kind":"failed","why":str}. Repairs info.json when a crash left "seconds" at 0.

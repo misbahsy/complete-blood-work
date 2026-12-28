@@ -5,6 +5,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreImage/CoreImage.h>
 #import <CoreImage/CIFilterBuiltins.h>
+#import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 #import <VideoToolbox/VideoToolbox.h>
@@ -309,6 +310,9 @@ static NSArray<CBWCursor *> *cursors(void) {
 @property NSArray<NSArray<NSNumber *> *> *cuts;
 @property NSData *rows;
 @property NSUInteger count;
+@property NSArray<NSDictionary *> *captions; // Checked: in order, each with from, to and text
+@property double captionSize;
+@property BOOL captionTop, captionBack;
 @end
 @implementation CBWDoc
 @end
@@ -347,6 +351,19 @@ static CBWDoc *parse_doc(NSData *json, const float *frames, uint64_t floats) {
         previous = to;
     }
     doc.cuts = cuts;
+    NSArray *captions = d[@"captions"] ?: @[];
+    if (![captions isKindOfClass:NSArray.class]) return nil;
+    previous = -1e9;
+    for (NSDictionary *c in captions) {
+        if (![c isKindOfClass:NSDictionary.class] || ![c[@"text"] isKindOfClass:NSString.class] || [c[@"text"] length] > 2000) return nil;
+        double from = num(c[@"from"], NAN), to = num(c[@"to"], NAN);
+        if (!(from >= previous && to > from)) return nil;
+        previous = from;
+    }
+    doc.captions = captions;
+    doc.captionSize = clampd(num(d[@"caption_size"], 0.046), 0.02, 0.1);
+    doc.captionTop = [d[@"caption_top"] isKindOfClass:NSNumber.class] && [d[@"caption_top"] boolValue];
+    doc.captionBack = ![d[@"caption_back"] isKindOfClass:NSNumber.class] || [d[@"caption_back"] boolValue];
     for (uint64_t i = 0; i < floats; i++) if (!isfinite(frames[i])) return nil;
     doc.rows = [NSData dataWithBytes:frames length:floats * sizeof(float)];
     doc.count = floats / CBW_STUDIO_ROW;
@@ -606,6 +623,141 @@ static CIImage *ring_image(uint32_t color) {
     return ring;
 }
 
+#pragma mark - Captions
+
+// The text of the caption that covers a moment of the recording, or nil.
+static NSString *caption_at(CBWDoc *doc, double t) {
+    NSUInteger lo = 0, hi = doc.captions.count;
+    while (lo < hi) { // The first one that starts after t
+        NSUInteger mid = (lo + hi) / 2;
+        if ([doc.captions[mid][@"from"] doubleValue] <= t + 1e-4) lo = mid + 1;
+        else hi = mid;
+    }
+    NSDictionary *c = lo ? doc.captions[lo - 1] : nil;
+    return c && t < [c[@"to"] doubleValue] ? c[@"text"] : nil;
+}
+
+// The text broken into lines no wider than `width`.
+static NSArray *caption_break(NSAttributedString *text, double width) {
+    CTTypesetterRef setter = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+    NSMutableArray *lines = [NSMutableArray array];
+    for (CFIndex at = 0; at < (CFIndex)text.length && lines.count < 40;) {
+        CFIndex n = CTTypesetterSuggestLineBreak(setter, at, width);
+        if (n < 1) break;
+        CTLineRef line = CTTypesetterCreateLine(setter, CFRangeMake(at, n));
+        [lines addObject:CFBridgingRelease(line)];
+        at += n;
+    }
+    CFRelease(setter);
+    return lines;
+}
+
+static double line_width(id line) {
+    CTLineRef l = (__bridge CTLineRef)line;
+    return CTLineGetTypographicBounds(l, NULL, NULL, NULL) - CTLineGetTrailingWhitespaceWidth(l);
+}
+
+typedef struct { double font, width, height; } CaptionBox;
+
+// Lays a caption out at the size of the film, so that its lines break the same however large it is drawn.
+static NSArray *caption_layout(NSString *words, double font, double widest, CaptionBox *box) {
+    NSArray *lines = nil;
+    NSAttributedString *text = nil;
+    for (;; font *= 0.9) {
+        text = [[NSAttributedString alloc] initWithString:words attributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:font weight:NSFontWeightSemibold],
+            (__bridge NSString *)kCTForegroundColorFromContextAttributeName: @YES}];
+        lines = caption_break(text, widest - font);
+        if (lines.count <= 3 || font < 8) break;
+    }
+    // Two or three lines of about one length read better than a full one and a stub.
+    if (lines.count > 1) {
+        double low = 0, high = widest - font;
+        for (int i = 0; i < 12; i++) {
+            double mid = (low + high) / 2;
+            if (caption_break(text, mid).count > lines.count) low = mid;
+            else high = mid;
+        }
+        lines = caption_break(text, high);
+    }
+    double wide = 0;
+    for (id line in lines) wide = MAX(wide, line_width(line));
+    *box = (CaptionBox){font, ceil(wide + font), ceil(lines.count * font * 1.28 + font * 0.4)};
+    return lines;
+}
+
+// Where the caption goes, in film pixels from the top left, keeping clear of the camera when there is room to.
+static NSArray *caption_place(CBWDoc *doc, NSString *words, CGRect camera, CaptionBox *box, CGPoint *at) {
+    double W = doc.w, H = doc.h, unit = MIN(W, H), margin = 0.045 * unit, gap = 0.02 * unit;
+    double font = doc.captionSize * unit;
+    NSArray *lines = caption_layout(words, font, W - 2 * margin, box);
+    *at = CGPointMake(round((W - box->width) / 2), round(doc.captionTop ? margin : H - margin - box->height));
+    if (CGRectIsEmpty(camera)) return lines;
+    CGRect keep = CGRectInset(camera, -gap, -gap);
+    if (!CGRectIntersectsRect(keep, CGRectMake(at->x, at->y, box->width, box->height))) return lines;
+    BOOL left = CGRectGetMidX(camera) < W / 2;
+    double from = left ? CGRectGetMaxX(keep) : margin, to = left ? W - margin : CGRectGetMinX(keep);
+    if (to - from >= 0.5 * W) { // Beside it, moved no further than needed
+        lines = caption_layout(words, font, to - from, box);
+        at->x = round(clampd((W - box->width) / 2, from, MAX(from, to - box->width)));
+        at->y = round(doc.captionTop ? margin : H - margin - box->height);
+    } else { // Above or below it
+        double y = doc.captionTop ? CGRectGetMaxY(keep) : CGRectGetMinY(keep) - box->height;
+        if (y >= 0 && y + box->height <= H) at->y = round(y);
+    }
+    return lines;
+}
+
+// The caption drawn once at the size it is shown, into memory the graphics processor reads directly.
+static CIImage *caption_image(CBWDoc *doc, NSString *words, CGRect camera, size_t w, size_t h) {
+    CaptionBox box;
+    CGPoint at;
+    NSArray *lines = caption_place(doc, words, camera, &box, &at);
+    if (!lines.count) return nil;
+    double k = (double)w / doc.w, edge = ceil(box.font * 0.3 * k); // Room for the outline
+    size_t pw = (size_t)ceil(box.width * k + 2 * edge), ph = (size_t)ceil(box.height * k + 2 * edge);
+    CVPixelBufferRef b = NULL;
+    CVPixelBufferCreate(NULL, pw, ph, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)@{
+        (id)kCVPixelBufferIOSurfacePropertiesKey: @{}, (id)kCVPixelBufferMetalCompatibilityKey: @YES}, &b);
+    if (!b) return nil;
+    CVPixelBufferLockBaseAddress(b, 0);
+    CGContextRef g = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(b), pw, ph, 8, CVPixelBufferGetBytesPerRow(b), srgb(),
+                                           (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    if (g) {
+        CGContextClearRect(g, CGRectMake(0, 0, pw, ph));
+        CGContextSetShouldSmoothFonts(g, false);
+        CGContextTranslateCTM(g, edge, ph - edge - box.height * k);
+        CGContextScaleCTM(g, k, k);
+        if (doc.captionBack) {
+            CGPathRef path = CGPathCreateWithRoundedRect(CGRectMake(0, 0, box.width, box.height),
+                MIN(box.font * 0.3, box.height / 2), MIN(box.font * 0.3, box.height / 2), NULL);
+            CGContextSetRGBFillColor(g, 0.05, 0.05, 0.06, 0.74);
+            CGContextAddPath(g, path);
+            CGContextFillPath(g);
+            CGPathRelease(path);
+        }
+        // Outline first, all lines, so that it never covers the letters of the line above.
+        for (int pass = doc.captionBack ? 1 : 0; pass < 2; pass++) {
+            CGContextSetTextDrawingMode(g, pass ? kCGTextFill : kCGTextStroke);
+            CGContextSetRGBStrokeColor(g, 0, 0, 0, 0.9);
+            CGContextSetRGBFillColor(g, 1, 1, 1, 1);
+            CGContextSetLineWidth(g, box.font * 0.16);
+            CGContextSetLineJoin(g, kCGLineJoinRound);
+            double y = box.height - box.font * 0.2 - box.font;
+            for (id line in lines) {
+                CGContextSetTextPosition(g, (box.width - line_width(line)) / 2, y);
+                CTLineDraw((__bridge CTLineRef)line, g);
+                y -= box.font * 1.28;
+            }
+        }
+        CGContextRelease(g);
+    }
+    CVPixelBufferUnlockBaseAddress(b, 0);
+    CIImage *image = [CIImage imageWithCVPixelBuffer:b options:@{kCIImageColorSpace: (__bridge id)srgb()}];
+    CVPixelBufferRelease(b);
+    return moved(image, round(at.x * k) - edge, (double)h - round(at.y * k) - (ph - edge));
+}
+
 // The one place a picture is put together, for the still preview, playback and export alike.
 // It keeps the layers that do not change from frame to frame, so each user has its own.
 @interface CBWPainter : NSObject
@@ -614,8 +766,26 @@ static CIImage *ring_image(uint32_t color) {
 @end
 
 @implementation CBWPainter {
-    NSString *_key, *_ringKey;
-    CIImage *_back, *_shadowed, *_mask, *_ring;
+    NSString *_key, *_ringKey, *_captionKey;
+    CIImage *_back, *_shadowed, *_mask, *_ring, *_caption;
+}
+
+// The caption for a row, drawn again only when something about it changes.
+- (CIImage *)caption:(CBWDoc *)doc row:(const float *)row w:(size_t)w h:(size_t)h camera:(BOOL)camera {
+    NSString *words = caption_at(doc, row[0]);
+    if (!words.length) return nil;
+    CGRect bubble = CGRectZero; // In film pixels from the top left
+    if (camera && row[17] > 0.5 && row[14] > 0.005) {
+        double ch = clampd(row[14], 0, 2) * doc.h, cw = ch * clampd(row[15], 0.1, 10);
+        bubble = CGRectMake(row[12] * doc.w - cw / 2, row[13] * doc.h - ch / 2, cw, ch);
+    }
+    NSString *key = [NSString stringWithFormat:@"%zu %zu %zu %zu %f %d %d %@ %@", w, h, doc.w, doc.h, doc.captionSize,
+                     doc.captionTop, doc.captionBack, NSStringFromRect(bubble), words];
+    if (![key isEqual:_captionKey]) {
+        _captionKey = key;
+        _caption = caption_image(doc, words, bubble, w, h);
+    }
+    return _caption;
 }
 
 - (void)prepare:(CBWDoc *)doc layout:(Layout)l {
@@ -768,6 +938,8 @@ static CIImage *ring_image(uint32_t color) {
         CIImage *layer = [self camera:doc row:row picture:camera w:w h:h];
         picture = [over(faded(layer, seen), picture) imageByCroppingToRect:all];
     }
+    CIImage *caption = [self caption:doc row:row w:w h:h camera:camera != NULL];
+    if (caption) picture = [over(caption, picture) imageByCroppingToRect:all];
     CIRenderDestination *to = [[CIRenderDestination alloc] initWithPixelBuffer:out];
     to.colorSpace = srgb();
     return [ci_context() startTaskToRender:picture toDestination:to error:nil];
