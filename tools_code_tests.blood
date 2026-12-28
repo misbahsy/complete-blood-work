@@ -1,0 +1,383 @@
+namespace complete_blood_work.tools.code
+
+priv fn ran(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host } fails { complete_blood_work.kit.Problem } {
+    for s in specs() {
+        if s.id == id {
+            let a = complete_blood_work.kit.prepare(s, given)?
+            return work(if s.of.is_empty() { s.id.clone() } else { s.of.clone() }, a)?
+        }
+    }
+    fail complete_blood_work.kit.problem("No such tool: $id")
+}
+
+/// The plain text of what a tool answers, or "error: field" when it refuses.
+priv fn said(id: str, given: [(str, str)]) -> str needs { std.sys.Host } {
+    match try ran(id, given) {
+        .Ok(o) => o.plain()
+        .Err(e) => "error: ${e.field}"
+    }
+}
+
+priv fn enc(id: str, text: str) -> str needs { std.sys.Host } { said(id, [("text", text.clone())]) }
+
+test "Base64 and Base32 match the RFC 4648 vectors, both ways" {
+    provide { std.sys.Host } {
+    assert enc("base64-encode", "foobar") == "Zm9vYmFy" && enc("base64-encode", "fooba") == "Zm9vYmE=" && enc("base64-encode", "f") == "Zg=="
+    assert enc("base64-decode", "Zm9vYmE=") == "fooba" && enc("base64-decode", "Zm9v\nYmE") == "fooba"
+    assert said("base64-encode", [("text", "é>?"), ("alphabet", "URL safe")]) == "w6k-Pw"
+    assert enc("base64-decode", "w6k-Pw") == "é>?" && enc("base64-decode", "w6k+Pw==") == "é>?"
+    assert enc("base64-decode", "Zg===") == "error: text" && enc("base64-decode", "Z") == "error: text"
+    assert enc("base64-decode", "/w==") == "ff"
+    assert enc("base32-encode", "foobar") == "MZXW6YTBOI======" && enc("base32-encode", "fo") == "MZXQ===="
+    assert enc("base32-decode", "mzxw 6ytb oi") == "foobar" && enc("base32-decode", "1") == "error: text"
+    }
+}
+
+test "web addresses and HTML are escaped and read back" {
+    provide { std.sys.Host } {
+    assert enc("url-encode", "a b&c=é/~") == "a%20b%26c%3Dé/~".replace("é", "%C3%A9").replace("/", "%2F")
+    assert said("url-encode", [("text", "https://x.test/a b?q=é&r=1"), ("style", "A whole address")]) == "https://x.test/a%20b?q=%C3%A9&r=1"
+    assert said("url-encode", [("text", "a b+c"), ("style", "Form data (space is +)")]) == "a+b%2Bc"
+    assert enc("url-decode", "%E2%82%AC+100%25 %zz %") == "€+100% %zz %"
+    assert enc("html-encode", "<a href=\"x\">'&'</a>") == "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
+    assert said("html-encode", [("text", "é👋"), ("all", "yes")]) == "&#xE9;&#x1F44B;"
+    assert enc("html-decode", "&amp;lt; &#x27;&#39; &euro;&nbsp;&#150; &bogus; & &#0;") == "&lt; '' €\u{a0}– &bogus; & \u{fffd}"
+    assert enc("html-decode", "&eacute;&Omega;&omega;&hearts;&frac12;&trade;&rarr;&yuml;&Yuml;") == "éΩω♥½™→ÿŸ"
+    }
+}
+
+test "text becomes bytes in four bases and back" {
+    provide { std.sys.Host } {
+    assert enc("hex-encode", "Hi€") == "48 69 e2 82 ac" && enc("hex-decode", "0x48 0x69") == "Hi" && enc("hex-decode", "4869e282AC") == "Hi€"
+    assert enc("text-to-binary", "Hi") == "01001000 01101001" && enc("binary-to-text", "0100100001101001") == "Hi"
+    assert enc("ascii-codes", "AB") == "65 66" && enc("text-to-octal", "A") == "101"
+    assert said("text-bytes", [("direction", "Decode"), ("as", "Decimal"), ("text", "72, 105")]) == "Hi"
+    assert enc("hex-decode", "abc") == "error: text" && enc("hex-decode", "zz") == "error: text"
+    assert said("text-bytes", [("direction", "Decode"), ("as", "Decimal"), ("text", "300")]) == "error: text"
+    }
+}
+
+test "Unicode escapes, code points, ROT13 and Morse" {
+    provide { std.sys.Host } {
+    assert enc("unicode-escape", "A é👋") == "A \\u00E9\\uD83D\\uDC4B"
+    assert said("unicode-escape", [("direction", "Decode"), ("text", "\\u00e9\\uD83D\\uDC4B\\u{1F600}\\x41\\n\\q\\u12")]) == "é👋😀A\n\\q\\u12"
+    assert enc("code-points", "aé👋") == "U+0061 U+00E9 U+1F44B"
+    assert said("code-points", [("text", "x")]) == "U+0078"
+    assert said("unicode-escape", [("direction", "Decode"), ("style", "U+ code points"), ("text", "U+0048U+0069 U+1F44B")]) == "Hi👋"
+    assert enc("unicode-inspector", "€").contains("U+20AC") && enc("unicode-inspector", "€").contains("UTF-8 E2 82 AC")
+    assert enc("rot13", "Hello, World! é") == "Uryyb, Jbeyq! é"
+    assert enc("text-to-morse", "SOS 73") == "... --- ... / --... ...--"
+    assert enc("morse-to-text", "... --- ... / --... ...--") == "SOS 73"
+    assert enc("morse-to-text", "·−/.........") == "A ?"
+    }
+}
+
+// Expected values from python3 hashlib and hmac.
+test "hashes and HMACs match published vectors" {
+    provide { std.sys.Host } {
+        assert enc("md5-hash", "abc") == "900150983cd24fb0d6963f7d28e17f72"
+        assert enc("sha1-hash", "abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+        assert enc("sha256-hash", "abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        assert enc("sha512-hash", "abc") == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        assert enc("hash-text", "abc").contains("SHA-384: cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7")
+        assert said("hmac", []).starts_with("f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\n")
+        assert said("hmac", [("algorithm", "SHA-1")]).starts_with("de7c9b85b8b78aa6bc8a7a36f70a90701c9db4d9\n")
+        assert said("hmac", [("key", "6b6579"), ("key-as", "Hex"), ("algorithm", "SHA-512")]).starts_with("b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a\n")
+    }
+}
+
+test "random IDs have the right shape and UUIDs can be read" {
+    provide { std.sys.Host } {
+        let v4 = std.text.split(said("uuid", [("count", "3")]), "\n")
+        assert v4.len() == 3 && v4[0] != v4[1] && v4[0].len() == 36 && v4[0][14..15].clone() == "4"
+        let v7 = std.text.split(said("uuid-v7", [("count", "50")]), "\n")
+        for i in 1..v7.len() { assert v7[i - 1].cmp(v7[i]) == .Less && v7[i][14..15].clone() == "7" }
+        // RFC 9562, appendix A.6: 2022-02-22 14:22:22 at UTC-5.
+        assert said("uuid-inspect", []).contains("2022-02-22T19:22:22Z")
+        assert enc("uuid-inspect", "x") == "error: text" && said("uuid-inspect", [("id-text", "nope")]) == "error: id-text"
+        let ids = std.text.split(said("nano-id", [("size", "64"), ("count", "4"), ("alphabet", "aab")]), "\n")
+        assert ids.len() == 4 && ids[0].len() == 64 && ids[0].replace("a", "").replace("b", "").is_empty()
+        assert said("nano-id", [("alphabet", "aaa")]) == "error: alphabet" && said("nano-id", [("size", "1")]) == "error: size"
+    }
+}
+
+test "tokens are read, checked and signed, and never silently trusted" {
+    provide { std.sys.Host } {
+        assert said("jwt-decode", []).contains("Signature NOT checked") && said("jwt-decode", []).contains("John Doe")
+        assert said("jwt-decode", [("secret", "your-256-bit-secret")]).starts_with("Signature is correct")
+        assert said("jwt-decode", [("secret", "wrong")]).starts_with("Signature is WRONG")
+        let hs384 = "eyJhbGciOiJIUzM4NCJ9.eyJleHAiOjEwMDB9.CWw8xqZP53eb1qgxDT7MM_QFHzxk-TCBUDhCwkLLJy11Dv2izSrKtrHufHcmR3cv"
+        let checked = said("jwt-decode", [("token", hs384), ("secret", "k")])
+        assert checked.starts_with("Signature is correct") && checked.contains("Status: Expired")
+        assert said("jwt-decode", [("token", "eyJhbGciOiJub25lIn0.e30."), ("secret", "k")]).starts_with("Unsigned token")
+        assert said("jwt-decode", [("token", "a.b")]) == "error: token"
+        let made = said("jwt-sign", [("payload", "{\"sub\": \"1234567890\", \"name\": \"John Doe\", \"iat\": 1516239022}"), ("secret", "your-256-bit-secret")])
+        assert made == "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        assert said("jwt-sign", [("payload", "[1]"), ("secret", "k")]) == "error: payload"
+    }
+}
+
+test "regular expressions find, replace and split like the usual ones" {
+    provide { std.sys.Host } {
+        let found = said("regex-test", [])
+        assert found.starts_with("2 matches\nMatch 1, at character 6: ada@example.com\n   group 1: ada\n   group 2: example\n   group 3: com")
+        assert said("regex-test", [("pattern", "(?<key>é+)=(x)?"), ("text", "ü ééé=")]).contains("group key: ééé") && said("regex-test", [("pattern", "é"), ("text", "üé")]).contains("at character 2")
+        assert said("regex-test", [("pattern", "a|ab"), ("text", "ab")]).contains("Match 1, at character 1: a\n") || said("regex-test", [("pattern", "a|ab"), ("text", "ab")]).ends_with("at character 1: a")
+        assert said("regex-test", [("pattern", "(")]) == "error: pattern"
+        // Look-behind and back-references.
+        assert said("regex-extract", [("pattern", "(?<=\\$$)\\d+"), ("text", "$$40 and 50 and $$6")]) == "2 results\n40\n6"
+        assert said("regex-extract", [("pattern", "\\b(\\w+) \\1\\b"), ("text", "it is is so")]) == "1 result\nis is"
+        assert said("regex-extract", [("group", "1"), ("pattern", "(\\d)\\w"), ("text", "1a 2b 1c"), ("unique", "yes")]) == "2 results\n1\n2"
+        assert said("regex-extract", [("group", "7")]) == "error: group"
+        assert said("regex-replace", []) == "2 replacements\nAda: example at ada.com, Bob: test at bob.org"
+        assert said("regex-replace", [("pattern", "a*"), ("with", "-"), ("text", "bab")]) == "3 replacements\n-b-b-"
+        assert said("regex-replace", [("pattern", "(?<n>b)"), ("with", "$${n}$$$$\\n$$&"), ("text", "abc")]) == "1 replacement\nab$$\nbc"
+        assert said("regex-replace", [("with", "$$9")]) == "error: with"
+        assert said("regex-split", []) == "4 pieces\napples\npears\nplums\nfigs"
+        assert said("regex-split", [("pattern", "x*"), ("text", "héy")]) == "3 pieces\nh\né\ny"
+        assert said("regex-escape", []) == "Price: \\$$5\\.00 \\(each\\)\\?"
+    }
+}
+
+test "every ready-made pattern compiles" {
+    provide { std.sys.Host } {
+        for line in std.text.split(PATTERNS, "\n") {
+            let .Ok(bar) = try line.find("|") else { assert false; continue }
+            assert said("regex-test", [("pattern", line[bar + 1..line.len()].clone()), ("text", "a b 12")]) != "error: pattern"
+        }
+        assert said("regex-patterns", [("search", "ipv4")]).starts_with("IPv4 address: ")
+    }
+}
+
+priv fn sql_of(id: str, text: str, dialect: str) -> str needs { std.sys.Host } { said(id, [("text", text.clone()), ("dialect", dialect.clone())]) }
+priv fn last_line(s: str) -> str {
+    let parts = std.text.split(s, " bytes)\n")
+    parts[parts.len() - 1].clone()
+}
+priv fn small(id: str, text: str) -> str needs { std.sys.Host } { last_line(enc(id, text)) }
+
+test "SQL is shrunk and laid out without changing strings or comments that act" {
+    provide { std.sys.Host } {
+        assert last_line(sql_of("sql-minify", "SELECT  a , 'x  --  y' FROM t -- note\n WHERE ( b = 1 ) ;", "Standard")) == "SELECT a,'x  --  y' FROM t WHERE (b = 1);"
+        // Two strings on two lines join; on one line they would be an error.
+        assert sql_of("sql-minify", "select 'a'\n'b'", "Standard") == "select 'a'\n'b'"
+        assert last_line(sql_of("sql-minify", "select - -1, a- -b", "Standard")) == "select - -1,a- -b"
+        assert last_line(sql_of("sql-minify", "select /*+ idx */ /* gone */ /*!40001 x */ 1", "MySQL")) == "select /*+ idx */ /*!40001 x */ 1"
+        assert last_line(sql_of("sql-minify", "select 'it\\'s  -- ok' # gone\nfrom t", "MySQL")) == "select 'it\\'s  -- ok' from t"
+        assert last_line(sql_of("sql-minify", "select $$q$$  keep  -- $$q$$,  /* a /* b */ c */ 2", "PostgreSQL")) == "select $$q$$  keep  -- $$q$$,2"
+        assert last_line(sql_of("sql-minify", "select a # b\nfrom  t", "Standard")) == "select a # b\nfrom t"
+        assert last_line(sql_of("sql-minify", "select  [my  col] from t", "SQL Server")) == "select [my  col] from t"
+        assert sql_of("sql-minify", "select 'oops", "Standard") == "error: text"
+        assert sql_of("sql-format", "select u.id, count(*), 'from' from users u left join orders o on o.uid=u.id where u.a between 1 and 2 and u.b in (select b from c where d) group by u.id order by 2 desc;", "Standard") == "SELECT u.id,\n  count(*),\n  'from'\nFROM users u\nLEFT JOIN orders o ON o.uid=u.id\nWHERE u.a BETWEEN 1 AND 2\n  AND u.b IN (\n  SELECT b\n  FROM c\n  WHERE d\n)\nGROUP BY u.id\nORDER BY 2 DESC;"
+        assert sql_of("sql-format", "select 1 -- one\nfrom t", "Standard") == "SELECT 1 -- one\nFROM t"
+    }
+}
+
+test "CSS keeps strings, url(), calc, escapes and custom properties" {
+    provide { std.sys.Host } {
+        assert small("css-minify", "/* c */\n.a > b ,c :hover {\n  margin : 0  auto ;\n  width: calc(100% - 2px);\n}\n") == ".a>b,c :hover{margin :0 auto;width:calc(100% - 2px)}"
+        assert small("css-minify", "a::after { content: \"  /* not ; } a comment  \" ; background: url(data:x;a{b}/*) }") == "a::after{content:\"  /* not ; } a comment  \";background:url(data:x;a{b}/*)}"
+        assert small("css-minify", "@media screen and (min-width: 10px) { .x/**/.y a/**/b { a: b } }") == "@media screen and (min-width:10px){.x.y a/**/b{a:b}}"
+        assert small("css-minify", ".\\31  x { --gap :  1px  2px ; c: d; }") == ".\\31  x{--gap :  1px  2px ;c:d}"
+        assert small("css-minify", "/*! keep */ a{}") == "/*! keep */ a{}"
+        assert enc("css-format", "a:hover{color:red;--x:  1 ;}@media print{b{c:d}}") == "a:hover {\n  color: red;\n  --x: 1;\n}\n\n@media print {\n  b {\n    c: d;\n  }\n}"
+        assert enc("css-minify", "a { b: \"c }") == "error: text" && enc("css-minify", "/* x") == "error: text"
+    }
+}
+
+test "HTML keeps what a reader sees" {
+    provide { std.sys.Host } {
+        assert small("html-minify", "<div   class=\"a   b\" >\n   <!-- x -->  <b>one</b>  <i>two</i>\n</div>") == "<div class=\"a   b\">\n<b>one</b> <i>two</i>\n</div>"
+        assert small("html-minify", "a <!--c--> b<pre>  x\n\n  y </pre><script>if (a <  b) { s = '<!-- no -->' }</script><textarea>  <b>  </textarea>") == "a b<pre>  x\n\n  y </pre><script>if (a <  b) { s = '<!-- no -->' }</script><textarea>  <b>  </textarea>"
+        assert small("html-minify", "<p title='>  <'  data-x=a>q</p>") == "<p title='>  <' data-x=a>q</p>"
+        assert small("html-minify", "<!--[if IE]>x<![endif]--><br />") == "<!--[if IE]>x<![endif]--><br />"
+        assert enc("html-minify", "<style>.a{white-space:pre}</style><p>a    b</p>").contains("a    b")
+        assert enc("html-format", "<ul><li><a href=x>Home</a></li><li>About <em>us</em>!\n  </li></ul>") == "<ul>\n  <li>\n    <a href=x>Home</a>\n  </li>\n  <li>\n    About <em>us</em>!\n  </li>\n</ul>"
+        assert enc("html-format", "<div><p>one<p>two</div><pre>\n a</pre>") == "<div>\n  <p>\n    one\n  <p>\n    two\n</div>\n<pre>\n a</pre>"
+        assert enc("html-format", "<div><h1>Hi <b>x</b></h1><p> ok </p><i></i></div>") == "<div>\n  <h1>\n    Hi <b>x</b>\n  </h1>\n  <p>ok</p>\n  <i></i>\n</div>"
+        assert enc("html-minify", "<div a=\"1") == "error: text"
+    }
+}
+
+test "XML is checked, and only space between elements is changed" {
+    provide { std.sys.Host } {
+        assert said("xml-format", []) == "<?xml version=\"1.0\"?>\n<list>\n  <item id=\"1\">\n    <name>Tea &amp; cake</name>\n  </item>\n  <item id=\"2\"/>\n</list>"
+        let mixed = "<a>\n  <p>one <b> two </b></p>\n  <s xml:space=\"preserve\"> <t/> </s>\n  <e> </e><f></f>\n</a>"
+        assert small("xml-minify", mixed) == "<a><p>one <b> two </b></p><s xml:space=\"preserve\"> <t/> </s><e> </e><f></f></a>"
+        assert enc("xml-format", mixed) == "<a>\n  <p>one <b> two </b></p>\n  <s xml:space=\"preserve\"> <t/> </s>\n  <e> </e>\n  <f></f>\n</a>"
+        assert enc("xml-validate", "<a x=\"1\"><![CDATA[<&]]><!-- c --></a>").starts_with("Well formed")
+        for wrong_one in ["<a><b></a></b>", "<a>", "</a>", "<a/><b/>", "x<a/>", "<a>&nbsp;</a>", "<a>fish & chips</a>", "<a x=1/>", "<a x=\"<\"/>", "<a x=\"1\" x=\"2\"/>", ""] {
+            assert enc("xml-validate", wrong_one) == "error: text"
+        }
+    }
+}
+
+test "YAML is laid out only when it keeps its meaning" {
+    provide { std.sys.Host } {
+        assert enc("yaml-format", "a: 1\n  b: 2") == "error: text" && enc("yaml-format", "a: 1\na: 2") == "error: text"
+        assert said("yaml-format", [("text", "a:    1 # keep")]).contains("a:    1 # keep")
+        assert said("yaml-format", []) == "Valid YAML\nname: demo\nsteps:\n  - build\n  - test\nenv:\n  DEBUG: true\n"
+    }
+}
+
+test "SQL INSERTs quote safely and keep leading zeros" {
+    provide { std.sys.Host } {
+        let csv = "id,zip,note\n1,02134,\"it's, \"\"ok\"\"\"\n2,10001,\n"
+        assert said("csv-to-sql", [("text", csv), ("create", "yes")]) == "2 rows\nCREATE TABLE \"people\" (\n  \"id\" BIGINT,\n  \"zip\" TEXT,\n  \"note\" TEXT\n);\n\nINSERT INTO \"people\" (\"id\", \"zip\", \"note\") VALUES\n  (1, '02134', 'it''s, \"ok\"'),\n  (2, '10001', NULL);"
+        let js = "[{\"a\":\"5\",\"b\":true},{\"a\":\"x\\\\y'\",\"c\":1.50}]"
+        assert said("json-to-sql", [("text", js), ("dialect", "MySQL"), ("batch", "1")]) == "2 rows\nINSERT INTO `people` (`a`, `b`, `c`) VALUES\n  ('5', TRUE, NULL);\n\nINSERT INTO `people` (`a`, `b`, `c`) VALUES\n  ('x\\\\y''', NULL, 1.50);"
+        assert said("sql-insert", [("text", "n\né"), ("dialect", "SQL Server")]).contains("(N'é')")
+        assert said("sql-insert", [("text", "a\n\"x")]) == "error: text" && said("sql-insert", [("text", "a\n1,2")]) == "error: text"
+        assert said("sql-in", []) == "3 values\nIN ('apple', 'pear', 'O''Brien')"
+        assert said("sql-in", [("text", "1\n2\n2\n\n-3.5")]) == "3 values\nIN (1, 2, -3.5)"
+    }
+}
+
+test "made-up data follows the columns and repeats with a seed" {
+    provide { std.sys.Host } {
+        let given: [(str, str); 4] = [("seed", "7"), ("rows", "3"), ("kind", "My own columns"), ("columns", "id:id, when:date, n:int(5-5), who:email")]
+        let first = said("mock-json", given)
+        assert first == said("mock-json", given) && first.contains("\"id\": 3") && first.contains("\"n\": 5") && first.contains("@example.com")
+        assert std.text.split(said("mock-csv", [("rows", "4")]), "\n").len() == 6
+        assert said("mock-data", [("kind", "Orders"), ("format", "TypeScript"), ("rows", "1")]).contains("  \"quantity\": number;")
+        assert said("mock-data", [("kind", "My own columns"), ("columns", "a:nope")]) == "error: columns"
+        assert said("mock-data", [("rows", "0")]) == "error: rows"
+    }
+}
+
+// Network answers checked against python3's ipaddress module.
+test "network sums match known answers" {
+    provide { std.sys.Host } {
+        let s = said("subnet", [])
+        assert s.starts_with("192.168.1.128/24") || s.starts_with("192.168.1.0/24")
+        assert said("subnet", [("network", "10.1.2.3/22")]).contains("Broadcast: 10.1.3.255") && said("subnet", [("network", "10.1.2.3 255.255.252.0")]).contains("Usable hosts: 1,022")
+        assert said("subnet", [("network", "8.8.8.8/32")]).contains("Usable hosts: 1\n") && said("subnet", [("network", "0.0.0.0/0")]).contains("Total addresses: 4,294,967,296")
+        assert said("subnet", [("network", "10.0.0.010/8")]) == "error: network" && said("subnet", [("network", "10.0.0.1/33")]) == "error: network" && said("subnet", [("network", "10.0.0.1/255.0.255.0")]) == "error: network"
+        assert said("subnet-split", []).contains("10.0.0.192/26   10.0.0.192 – 10.0.0.255")
+        assert said("subnet-split", [("network", "2001:db8::/32"), ("parts", "3")]).contains("2001:db8:c000::/34")
+        assert said("subnet-split", [("network", "10.0.0.0/31"), ("parts", "4")]) == "error: parts"
+        assert said("ip-range-cidr", []) == "8 blocks\n192.168.1.5/32\n192.168.1.6/31\n192.168.1.8/29\n192.168.1.16/28\n192.168.1.32/27\n192.168.1.64/26\n192.168.1.128/31\n192.168.1.130/32"
+        assert said("ip-range-cidr", [("first", "0.0.0.0"), ("last", "255.255.255.255")]) == "1 block\n0.0.0.0/0"
+        assert said("ip-range-cidr", [("first", "2001:db8::"), ("last", "2001:db8::ffff")]) == "1 block\n2001:db8::/112"
+        let six = said("ipv6", [])
+        assert six.starts_with("2001:db8::ff00:42:8329\n") && six.contains("Network: 2001:db8::/64") && six.contains("2^64 = 18,446,744,073,709,551,616")
+        assert said("ipv6", [("address", "1:0:0:2:0:0:0:3")]).starts_with("1:0:0:2::3\n") && said("ipv6", [("address", "1:0:2:3:4:5:6:7")]).starts_with("1:0:2:3:4:5:6:7\n")
+        assert said("ipv6", [("address", "::ffff:192.168.1.1")]).starts_with("::ffff:192.168.1.1\n") && said("ipv6", [("address", "::")]).starts_with("::\n")
+        assert said("ipv6", [("address", "1::2::3")]) == "error: address" && said("ipv6", [("address", "1:2:3:4:5:6:7:8:9")]) == "error: address"
+        assert said("ip-convert", []).contains("Number: 3232235777\nHex: 0xc0a80101") && said("ip-convert", [("address", "3232235777")]).starts_with("192.168.1.1\n")
+    }
+}
+
+test "links are read, cleaned and built without spoiling the rest" {
+    provide { std.sys.Host } {
+        assert said("url-clean", []) == "Removed 2 trackers\nhttps://example.com/post?id=7#top"
+        assert said("url-clean", [("url", "https://x.test/?q=a%20b+c&flag&utm_x=1\nhttps://youtu.be/abc?si=zz&t=4\nhttps://x.test/?si=keep")]).ends_with("https://x.test/?q=a%20b+c&flag\nhttps://youtu.be/abc?t=4\nhttps://x.test/?si=keep")
+        assert said("utm-clean", [("url", "https://x.test/?fbclid=1&utm_source=a")]).ends_with("https://x.test/?fbclid=1")
+        let parsed = said("url-parse", [])
+        assert parsed.contains("Protocol: https") && parsed.contains("Port: 8080") && parsed.contains("   q: café") && parsed.contains("Fragment: part") && parsed.contains("User name: user")
+        assert said("url-parse", [("url", "nope")]) == "error: url"
+        assert said("query-parse", []).contains("q: red shoes\nsize: 42\ntag: a\ntag: b")
+        assert said("query-build", [("values", "q=a&b=é\nx")]) == "https://example.com/search?q=a%26b%3D%C3%A9&x="
+        assert said("utm-build", [("url", "https://x.test/p?utm_source=old&a=1#h"), ("campaign", "big sale")]) == "https://x.test/p?a=1&utm_source=newsletter&utm_medium=email&utm_campaign=big%20sale#h"
+        let g = said("github-url", [])
+        assert g.contains("Raw file: https://raw.githubusercontent.com/owner/project/main/src/app.js") && g.contains("Clone (SSH): git@github.com:owner/project.git")
+        assert said("github-url", [("url", "git@github.com:a/b.git")]).contains("Clone (HTTPS): https://github.com/a/b.git")
+        assert said("github-url", [("url", "https://example.com/a/b")]) == "error: url"
+    }
+}
+
+test "curl commands turn into code that sends the same request" {
+    provide { std.sys.Host } {
+        let py = said("curl-to-python", [])
+        assert py.contains("\"POST\"") && py.contains("\"Content-Type\": \"application/json\"") && py.contains("data=\"{\\\"name\\\": \\\"Ada\\\"}\".encode()") && py.contains("allow_redirects=False")
+        let js = said("curl-to-fetch", [("command", "curl -sSL -u 'me:p w' -d a=1 -d b=2 https://x.test/f")])
+        assert js.contains("method: \"POST\"") && js.contains("btoa(\"me:p w\")") && js.contains("body: \"a=1&b=2\"") && js.contains("application/x-www-form-urlencoded")
+        assert said("curl-to-fetch", [("command", "curl -G --data-urlencode 'q=a b&c' x.test/s")]).contains("fetch(\"http://x.test/s?q=a%20b%26c\")")
+        let go = said("curl-to-go", [("command", "curl -XDELETE --url=https://x.test/1 -H \"X-A: \\\"q\\\"\" -k")])
+        assert go.contains("http.NewRequest(\"DELETE\", \"https://x.test/1\", nil)") && go.contains("req.Header.Add(\"X-A\", \"\\\"q\\\"\")") && go.contains("InsecureSkipVerify")
+        assert said("curl-to-go", [("command", "curl -d $$'a\\nb' x.test")]).contains("strings.NewReader(\"a\\nb\")")
+        assert said("curl-convert", [("command", "curl -F f=@x y.test")]) == "error: command" && said("curl-convert", [("command", "curl -d @f y.test")]) == "error: command"
+        assert said("curl-convert", [("command", "curl --unknown y.test")]) == "error: command" && said("curl-convert", [("command", "curl 'x")]) == "error: command" && said("curl-convert", [("command", "wget x")]) == "error: command"
+        assert said("curl-generator", [("method", "POST"), ("body", "{\"a\":\"it's\"}")]).contains("--data-raw '{\"a\":\"it'\\''s\"}'")
+        assert said("httpie-command", []).starts_with("http \\\n  --follow \\\n  GET https://api.example.com/users \\\n  Accept:application/json")
+        assert said("axios-code", []).contains("method: \"get\"") && said("fetch-code", []).contains("\"Accept\": \"application/json\"")
+    }
+}
+
+test "permissions, versions, branch names and commit messages" {
+    provide { std.sys.Host } {
+        assert said("chmod", []).starts_with("755\nLetters: rwxr-xr-x\n") && said("chmod", [("mode", "rwxr-xr-x")]).starts_with("755\n")
+        assert said("chmod", [("mode", "-rw-r-----")]).starts_with("640\n") && said("chmod", [("mode", "u=rwx,g=rx,o=")]).starts_with("750\n")
+        assert said("chmod", [("mode", "4755")]).contains("rwsr-xr-x") && said("chmod", [("mode", "rwSr--r-T")]).starts_with("5644\n")
+        assert said("chmod", [("mode", "888")]) == "error: mode" && said("chmod", [("mode", "hello")]) == "error: mode"
+        assert said("semver", []).contains("Pre-release: beta.2\nBuild: build.7\nNext major: 3.0.0\nNext minor: 2.5.0\nNext patch: 2.4.1")
+        assert said("semver", [("version", "v1.2")]) == "error: version"
+        assert said("semver-compare", []) == "Newest: 2.0.0\n1.9.3\n1.10.0\n2.0.0-rc.1\n2.0.0"
+        assert said("semver-range", []).starts_with("2 of 4 allowed\n1.2.0: ✗ outside\n1.4.9: ✓") && said("semver-range", []).contains("3.1.0: ✓")
+        assert said("semver-range", [("range", "1.2.3 - 2.0.0"), ("versions", "2.0.0\n2.0.1")]).starts_with("1 of 2")
+        assert said("semver-range", [("range", "1.x"), ("versions", "1.9.0\n2.0.0")]).starts_with("1 of 2")
+        assert said("semver-range", [("range", ">= 1.2.3 < 2"), ("versions", "1.2.3\n2.0.0")]).starts_with("1 of 2")
+        assert said("semver-range", [("range", "1.2.3"), ("versions", "1.3.0")]).starts_with("0 of 1")
+        assert said("git-branch", []).starts_with("feature/ABC-123-add-a-dark-mode-for-settings")
+        assert said("git-branch", [("title", "Don't crash: café!"), ("ticket", "#42"), ("type", "fix")]).starts_with("fix/42-dont-crash-cafe\n")
+        assert said("commit-message", []) == "feat: add dark mode"
+        assert said("commit-message", [("scope", "ui"), ("summary", "Drop it."), ("breaking", "old files"), ("issue", "7")]) == "feat(ui)!: Drop it\n\nBREAKING CHANGE: old files\nCloses #7"
+        assert said("gitignore-python", []).contains("__pycache__/") && !said("gitignore-python", []).contains("node_modules")
+        assert said("gitignore", [("macos", "no"), ("secrets", "no")]) == "error: "
+    }
+}
+
+test "cron lines are said in words and run on the right days" {
+    provide { std.sys.Host } {
+        assert said("cron", []).starts_with("Every 15 minutes, from 09:00 to 17:59, on Monday to Friday\n")
+        assert said("cron", [("cron", "@daily"), ("zone", "UTC")]).starts_with("At 00:00, every day\n")
+        assert said("cron", [("cron", "30 6,18 1 jan,jul *")]).starts_with("At 06:30 and 18:30, on day 1 of the month, in January and July\n")
+        assert said("cron", [("cron", "0 0 13 * 5"), ("zone", "UTC")]).starts_with("At 00:00, on day 13 of the month, and also on Friday\n")
+        let leap = said("cron", [("cron", "0 0 29 2 *"), ("zone", "UTC")])
+        assert leap.contains("-02-29 00:00") && !leap.contains("-03-") && leap.contains("Run 5: ")
+        assert !said("cron", [("cron", "0 0 30 2 *")]).contains("Run 1")
+        let sundays = said("cron", [("cron", "0 12 * * 7"), ("zone", "UTC")])
+        assert sundays.contains("Run 5: Sun ") && !sundays.contains("Mon ")
+        for wrong_one in ["* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "*/0 * * * *", "5-1 * * * *", "a * * * *"] {
+            assert said("cron", [("cron", wrong_one.clone())]) == "error: cron"
+        }
+    }
+}
+
+test "the reference lists can be searched" {
+    provide { std.sys.Host } {
+        assert said("http-status", [("search", "404")]) == "404 Not Found: There is nothing at this address."
+        assert said("http-headers", [("search", "etag")]).contains("ETag: ")
+        assert said("mime-types", [("search", ".jpeg")]) == ".jpg .jpeg: image/jpeg" && said("mime-types", [("search", "video/quick")]) == ".mov: video/quicktime"
+        assert said("git-commands", [("search", "undo last commit")]).contains("git reset --soft HEAD~1: ")
+        assert said("ascii-table", [("search", "A")]) == "A: decimal 65 · hex 41 · octal 101 · binary 01000001"
+        assert said("ascii-table", [("search", "10")]).starts_with("LF: ") && said("ascii-table", [("search", "esc")]).starts_with("ESC: decimal 27")
+        assert std.text.split(said("ascii-table", []), "\n").len() == 128
+        assert said("http-status", [("search", "zzz")]) == "Nothing found"
+        assert said("user-agent", []).starts_with("Safari 18.1\n") && said("user-agent", []).contains("System: macOS\nDevice: Computer")
+        let edge = said("user-agent", [("agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.86")])
+        assert edge.starts_with("Microsoft Edge 131.0.2903.86\n") && edge.contains("Engine: Blink")
+        let phone = said("user-agent", [("agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1")])
+        assert phone.contains("System: iOS 18.1\nDevice: Phone")
+    }
+}
+
+test "every tool that follows the keyboard opens with a working example" {
+    provide { std.sys.Host } {
+        let broken: Vec<str> = []
+        for s in specs() {
+            let answer = if s.go.is_empty() { said(s.id.clone(), []) } else { "runs on a button" }
+            if answer.starts_with("error:") || answer.is_empty() { broken.push(s.id.clone()) }
+        }
+        assert std.text.join(broken, " ") == ""
+    }
+}
+test "unusual characters are refused or kept, never a crash" {
+    provide { std.sys.Host } {
+        assert said("chmod", [("mode", "👋1.2.3@")]) == "error: mode"
+        assert enc("hex-decode", "a€") == "error: text" && enc("binary-to-text", "0101010👋") == "error: text"
+        assert said("text-bytes", [("direction", "Decode"), ("text", "9👋=")]) == "error: text"
+        assert enc("css-minify", "\u{feff}a{}") == "\u{feff}a{}" && enc("css-format", "\u{feff}[x\n").contains("[x")
+        assert enc("css-format", "a{b:URL(é;{)}") == "a {\n  b: URL(é;{);\n}" && enc("css-format", "uré").contains("uré")
+    }
+}

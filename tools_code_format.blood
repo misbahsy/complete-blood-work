@@ -1,0 +1,862 @@
+/// Tidying and shrinking SQL, CSS, HTML and XML. The rule for all of them: only space and comments
+/// may change, never what the text means.
+namespace complete_blood_work.tools.code
+
+priv fn format_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let dialect = complete_blood_work.kit.choice("dialect", "Database", ["Standard", "PostgreSQL", "MySQL", "SQLite", "SQL Server"])
+    let sql = complete_blood_work.kit.area("text", "SQL", "select id, name from users where active = 1 and age > 30 order by name;")
+    let css = complete_blood_work.kit.area("text", "CSS", "/* card */\n.card > a:hover {\n  color: #ff8800;\n  margin: 0 auto;\n}")
+    let html = complete_blood_work.kit.area("text", "HTML", "<ul>\n  <!-- menu -->\n  <li><a href=\"/\">Home</a></li>\n  <li>About   us</li>\n</ul>")
+    let xml = tool("xml-format", "XML formatter", "chevron.left.forwardslash.chevron.right", "Tidy, shrink or check an XML document", "pretty print minify validate well formed", [
+        complete_blood_work.kit.choice("to", "What to do", ["Tidy", "Shrink", "Check only"])
+        complete_blood_work.kit.area("text", "XML", "<?xml version=\"1.0\"?><list><item id=\"1\"><name>Tea &amp; cake</name></item><item id=\"2\"/></list>")
+    ])
+    [
+        tool("sql-format", "SQL formatter", "text.alignleft", "Lay a SQL query out over several lines so it is easy to read", "beautify pretty print query", [
+            sql.clone(), dialect.clone(), complete_blood_work.kit.switch("upper", "Capital keywords", true)
+        ])
+        tool("sql-minify", "SQL minifier", "arrow.down.right.and.arrow.up.left", "Put a SQL query on as few lines as possible", "compress one line query", [sql, dialect])
+        xml.clone()
+        xml.variant("xml-minify", "XML minifier", "Remove the spacing between XML elements", [("to", "Shrink")])
+        xml.variant("xml-validate", "XML checker", "Check that an XML document is well formed", [("to", "Check only")])
+        tool("html-format", "HTML formatter", "increase.indent", "Indent HTML so its structure is easy to see", "beautify pretty print tidy", [html.clone()])
+        tool("html-minify", "HTML minifier", "decrease.indent", "Make HTML smaller without changing what it shows", "compress shrink web page", [html])
+        tool("css-format", "CSS formatter", "paintbrush", "Lay CSS rules out neatly, one setting per line", "beautify pretty print stylesheet", [css.clone()])
+        tool("css-minify", "CSS minifier", "arrow.down.to.line.compact", "Make a stylesheet smaller", "compress shrink stylesheet", [css])
+    ]
+}
+
+/// How much smaller the answer is.
+priv fn saved(before: u64, move text: str) -> complete_blood_work.kit.Out {
+    let after = text.len()
+    let out = complete_blood_work.kit.Out { text }
+    if after < before { out.answer = "${(before - after) * 100 / before}% smaller ($before → $after bytes)" }
+    out
+}
+
+priv fn space_byte(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 12 }
+
+/// Where `mark` next starts, from `at`.
+priv fn seek(t: str, at: u64, mark: str) -> Option<u64> {
+    if at > t.len() { return .None }
+    (try t.find_from(mark, at)).ok()
+}
+
+priv fn here(t: str, at: u64, mark: str) -> bool {
+    if at + mark.len() > t.len() { return false }
+    for i in 0..mark.len() { if t.byte(at + i) != mark.byte(i) { return false } }
+    true
+}
+
+priv fn indent(n: u64) -> str {
+    let s = ""
+    for _i in 0..std.num.min(n, 40) { s.push("  ") }
+    s
+}
+
+// ---- SQL
+
+@derive(Copy, Eq)
+priv enum SqlKind { Word, Quoted, Number, Symbol, Comment, LineComment }
+
+priv struct SqlToken {
+    kind: SqlKind
+    text: str
+    /// Space or a comment came before it.
+    spaced: bool
+    /// A new line came before it.
+    broke: bool
+}
+
+/// The end of a quoted run that starts at `at`; a doubled closing mark stands for itself.
+priv fn quoted_end(t: str, at: u64, close: u8, backslashes: bool) -> u64 fails { complete_blood_work.kit.Problem } {
+    let i = at + 1
+    while i < t.len() {
+        let b = t.byte(i)
+        if backslashes && b == '\\' { i += 2; continue }
+        if b == close {
+            if i + 1 < t.len() && t.byte(i + 1) == close { i += 2; continue }
+            return i + 1
+        }
+        i += 1
+    }
+    fail bad("text", "A quote is opened and never closed: ${t[at..std.num.min(t.floor_char_boundary(at + 30), t.len())]}")
+}
+
+priv fn word_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '$' || b >= 128 }
+
+priv fn sql_tokens(t: str, dialect: str) -> Vec<SqlToken> fails { complete_blood_work.kit.Problem } {
+    let mysql = dialect == "MySQL"
+    let postgres = dialect == "PostgreSQL"
+    let brackets = dialect == "SQL Server" || dialect == "SQLite"
+    let out: Vec<SqlToken> = []
+    let spaced = false
+    let broke = false
+    loop (i: u64 = 0) {
+        if i >= t.len() { break }
+        let b = t.byte(i)
+        if space_byte(b) {
+            spaced = true
+            if b == '\n' || b == '\r' { broke = true }
+            continue(i + 1)
+        }
+        let n: u8 = if i + 1 < t.len() { t.byte(i + 1) } else { 0 }
+        let kind: SqlKind = .Symbol
+        let end = i + 1
+        if (b == '-' && n == '-' && (!mysql || i + 2 >= t.len() || space_byte(t.byte(i + 2)))) || (b == '#' && mysql) {
+            kind = .LineComment
+            while end < t.len() && t.byte(end) != '\n' && t.byte(end) != '\r' { end += 1 }
+        } else if b == '/' && n == '*' {
+            kind = .Comment
+            let depth: u64 = 1
+            end = i + 2
+            while end < t.len() && depth > 0 {
+                if here(t, end, "*/") { depth -= 1; end += 2 }
+                else if postgres && here(t, end, "/*") { depth += 1; end += 2 }
+                else { end += 1 }
+            }
+            if depth > 0 { fail bad("text", "A /* comment is never closed.") }
+        } else if b == '\'' {
+            kind = .Quoted
+            // E'...' and N'...' are taken with their letter below.
+            end = quoted_end(t, i, '\'', mysql)?
+        } else if (b == 'E' || b == 'e') && n == '\'' && postgres {
+            kind = .Quoted
+            end = quoted_end(t, i + 1, '\'', true)?
+        } else if (b == 'N' || b == 'n' || b == 'X' || b == 'x' || b == 'B' || b == 'b') && n == '\'' {
+            kind = .Quoted
+            end = quoted_end(t, i + 1, '\'', mysql)?
+        } else if b == '"' {
+            kind = .Quoted
+            end = quoted_end(t, i, '"', mysql)?
+        } else if b == '`' {
+            kind = .Quoted
+            end = quoted_end(t, i, '`', false)?
+        } else if b == '[' && brackets {
+            kind = .Quoted
+            end = quoted_end(t, i, ']', false)?
+        } else if b == '$' && postgres && !std.text.is_ascii_digit(n) {
+            // $tag$ text $tag$
+            let tag_end = i + 1
+            while tag_end < t.len() && (std.text.is_ascii_alnum(t.byte(tag_end)) || t.byte(tag_end) == '_') { tag_end += 1 }
+            if tag_end < t.len() && t.byte(tag_end) == '$' {
+                let tag = t[i..tag_end + 1].clone()
+                let .Some(close) = seek(t, tag_end + 1, tag) else { fail bad("text", "A $tag quote is never closed.") }
+                kind = .Quoted
+                end = close + tag.len()
+            }
+        } else if std.text.is_ascii_digit(b) {
+            kind = .Number
+            while end < t.len() && (word_byte(t.byte(end)) || t.byte(end) == '.' || ((t.byte(end) == '+' || t.byte(end) == '-') && (t.byte(end - 1) == 'e' || t.byte(end - 1) == 'E') && !here(t, i, "0x"))) { end += 1 }
+        } else if word_byte(b) || ((b == '@' || b == ':' || b == '#') && word_byte(n)) {
+            kind = .Word
+            while end < t.len() && word_byte(t.byte(end)) { end += 1 }
+        } else if b != '(' && b != ')' && b != ',' && b != ';' && b != '.' {
+            // A run of operator characters such as >= or ->>.
+            while end < t.len() && is_operator(t.byte(end)) && is_operator(b) && !here(t, end, "--") && !here(t, end, "/*") { end += 1 }
+        }
+        out.push(SqlToken { kind, text: t[i..end].clone(), spaced, broke })
+        spaced = false
+        broke = false
+        continue(end)
+    }
+    out
+}
+
+priv fn is_operator(b: u8) -> bool { has_byte("+-*/<>=!|&^~%:?", b) }
+
+priv fn has_byte(s: str, b: u8) -> bool {
+    for i in 0..s.len() { if s.byte(i) == b { return true } }
+    false
+}
+
+/// Comments that change what the database does, so they are never removed.
+priv fn hint(token: str) -> bool { token.starts_with("/*!") || token.starts_with("/*+") }
+
+priv fn sql_minified(tokens: [SqlToken], dialect: str) -> str {
+    let out = ""
+    let last = ""
+    let last_kind: SqlKind = .Symbol
+    let pending = false
+    let broke = false
+    let hash_on_line = false
+    for tk in tokens {
+        broke = broke || tk.broke
+        if (tk.kind == .Comment && !hint(tk.text)) || tk.kind == .LineComment {
+            pending = true
+            continue
+        }
+        let gap = pending || tk.spaced
+        if !out.is_empty() {
+            // Two strings in a row are only joined across a new line, and outside MySQL a # may start a comment.
+            if broke && ((tk.kind == .Quoted && tk.text.starts_with("'") && last_kind == .Quoted) || (hash_on_line && dialect != "MySQL")) {
+                out.push("\n")
+                hash_on_line = false
+            } else if gap && !(tk.text == "," || tk.text == ")" || tk.text == ";" || last == "," || last == "(") {
+                out.push(" ")
+            }
+        }
+        if tk.kind != .Quoted && tk.text.contains("#") { hash_on_line = true }
+        out.push(tk.text)
+        last = tk.text.clone()
+        last_kind = tk.kind
+        pending = false
+        broke = false
+    }
+    out
+}
+
+priv const SQL_WORDS: str = " select from where group by order having limit offset union intersect except all distinct join inner left right full outer cross on using and or not in is null like between exists case when then else end as asc desc insert into values update set delete create table alter drop index view with primary key foreign references unique check default constraint returning top fetch over partition recursive true false begin commit rollback if "
+priv const SQL_BREAKS: str = " select from where having limit offset union intersect except insert update delete values set returning with join "
+
+priv fn listed(list: str, word: str) -> bool { list.contains(" ${std.text.lower(word)} ") }
+
+priv fn sql_formatted(tokens: [SqlToken], upper: bool) -> str {
+    let out = ""
+    let depth: u64 = 0
+    // For each open bracket, whether it holds a query of its own.
+    let brackets: Vec<bool> = []
+    let fresh = true
+    let between = false
+    let last = ""
+    let last_kind: SqlKind = .Symbol
+    for i in 0..tokens.len() {
+        let tk: view SqlToken = tokens[i]
+        let low = std.text.lower(tk.text)
+        let keyword = tk.kind == .Word && last != "." && listed(SQL_WORDS, low) && !(i + 1 < tokens.len() && tokens[i + 1].text == ".")
+        let shown = if keyword && upper { std.text.upper(tk.text) } else { tk.text.clone() }
+        let in_query = brackets.is_empty() || brackets[brackets.len() - 1]
+        let next = if i + 1 < tokens.len() { std.text.lower(tokens[i + 1].text) } else { "" }
+        let new_line = false
+        let extra: u64 = 0
+        if keyword && in_query {
+            let prior = std.text.lower(last)
+            if listed(SQL_BREAKS, low) && !(low == "from" && prior == "delete") && !(low == "update" && (prior == "for" || prior == "on" || prior == "do")) && !(low == "set" && prior == "character") {
+                new_line = !(low == "join" && " inner left right full outer cross natural ".contains(" $prior "))
+            } else if (low == "group" || low == "order") && next == "by" {
+                new_line = true
+            } else if " inner left right full cross ".contains(" $low ") && (next == "join" || next == "outer") {
+                new_line = true
+            } else if low == "or" || (low == "and" && !between) {
+                new_line = true
+                extra = 1
+            }
+        }
+        if keyword && low == "between" { between = true }
+        else if keyword && low == "and" { between = false }
+        if tk.text == ")" && !brackets.is_empty() {
+            let query = pop_flag(mut brackets)
+            if query {
+                depth -= 1
+                new_line = true
+            }
+        }
+        let after_line_comment = last_kind == .LineComment
+        let strings = tk.broke && tk.kind == .Quoted && last_kind == .Quoted
+        if !fresh && (new_line || after_line_comment || strings) {
+            out.push("\n")
+            out.push(indent(depth + extra))
+        } else if !fresh && (tk.spaced || (last == "," && in_query)) && tk.text != "," && tk.text != ";" && !(tk.text == ")" && !tk.spaced) {
+            if last == "," && in_query {
+                out.push("\n")
+                out.push(indent(depth + 1))
+            } else {
+                out.push(" ")
+            }
+        } else if !fresh && last == ";" {
+            out.push("\n")
+        }
+        out.push(shown)
+        fresh = false
+        if tk.text == "(" {
+            let query = next == "select" || next == "with"
+            brackets.push(query)
+            if query { depth += 1 }
+        }
+        if tk.text == ";" {
+            out.push("\n")
+            fresh = true
+            depth = 0
+            brackets = []
+            between = false
+        }
+        last = tk.text.clone()
+        last_kind = tk.kind
+    }
+    out.trim().clone()
+}
+
+priv fn pop_flag(mut v: Vec<bool>) -> bool {
+    let .Ok(x) = try v.pop() else { return false }
+    x
+}
+
+priv fn sql(a: complete_blood_work.kit.Args, shrink: bool) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = a.get("text")
+    let tokens = sql_tokens(t, a.get("dialect"))?
+    if shrink { return saved(t.len(), sql_minified(tokens, a.get("dialect"))) }
+    complete_blood_work.kit.text(sql_formatted(tokens, a.on("upper")))
+}
+
+// ---- CSS
+
+@derive(Copy, Eq)
+priv enum CssKind { Space, Comment, Text, Open, Close, Semi }
+
+priv struct CssToken {
+    kind: CssKind
+    text: str
+}
+
+/// The end of the CSS string that starts at `at`.
+priv fn css_string_end(t: str, at: u64) -> u64 fails { complete_blood_work.kit.Problem } {
+    let q = t.byte(at)
+    let i = at + 1
+    while i < t.len() {
+        let b = t.byte(i)
+        if b == '\\' { i += 2; continue }
+        if b == q { return i + 1 }
+        if b == '\n' { break }
+        i += 1
+    }
+    fail bad("text", "A quote is opened and never closed: ${t[at..std.num.min(t.floor_char_boundary(at + 30), t.len())]}")
+}
+
+/// Splits CSS into runs. Strings, url(...) and escapes stay whole inside Text.
+priv fn css_tokens(t: str) -> Vec<CssToken> fails { complete_blood_work.kit.Problem } {
+    let out: Vec<CssToken> = []
+    let run = std.bytes.Bytes.new()
+    loop (i: u64 = 0) {
+        if i >= t.len() { break }
+        let b = t.byte(i)
+        let kind: CssKind = .Text
+        let end = i + 1
+        if space_byte(b) {
+            kind = .Space
+            while end < t.len() && space_byte(t.byte(end)) { end += 1 }
+        } else if here(t, i, "/*") {
+            kind = .Comment
+            let .Some(close) = seek(t, i + 2, "*/") else { fail bad("text", "A /* comment is never closed.") }
+            end = close + 2
+        } else if b == '{' { kind = .Open }
+        else if b == '}' { kind = .Close }
+        else if b == ';' { kind = .Semi }
+        if kind != .Text {
+            if !run.is_empty() {
+                out.push(CssToken { kind: .Text, text: utf8(std.mem.replace(mut run, std.bytes.Bytes.new())) })
+            }
+            out.push(CssToken { kind, text: t[i..end].clone() })
+            continue(end)
+        }
+        if b == '"' || b == '\'' {
+            end = css_string_end(t, i)?
+        } else if b == '\\' && i + 1 < t.len() {
+            // An escape: hex digits take one space after them with them.
+            end = i + 1
+            while end < t.len() && end < i + 7 && hex_digit(t.byte(end)).is_some() { end += 1 }
+            if end == i + 1 { end = t.floor_char_boundary(i + 2); while end < i + 2 || (end < t.len() && (t.byte(end) & 0xc0) == 0x80) { end += 1 } }
+            else if end < t.len() && space_byte(t.byte(end)) { end += 1 }
+        } else if (b == 'u' || b == 'U') && i + 3 < t.len() && std.text.ascii_lower(t.byte(i + 1)) == 'r' && std.text.ascii_lower(t.byte(i + 2)) == 'l' && t.byte(i + 3) == '(' {
+            let at = i + 4
+            while at < t.len() && space_byte(t.byte(at)) { at += 1 }
+            if at < t.len() && t.byte(at) != '"' && t.byte(at) != '\'' {
+                // An unquoted address may hold anything, such as ; { or /*.
+                while at < t.len() && t.byte(at) != ')' { at += if t.byte(at) == '\\' { 2 } else { 1 } }
+                if at >= t.len() { fail bad("text", "A url( is never closed.") }
+                end = at + 1
+            } else { end = i + 4 }
+        }
+        end = std.num.min(end, t.len())
+        for k in i..end { run.push_byte(t.byte(k)) }
+        continue(end)
+    }
+    if !run.is_empty() { out.push(CssToken { kind: .Text, text: utf8(run.clone()) }) }
+    out
+}
+
+priv fn name_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '\\' || b >= 128 }
+
+priv fn css_minified(tokens: [CssToken]) -> str {
+    let out = std.bytes.Bytes.new()
+    let space = false
+    // Inside a custom property (--name: ...) every space is part of the value.
+    let custom = false
+    let parens: i64 = 0
+    let last: u8 = 0
+    for i in 0..tokens.len() {
+        let tk: view CssToken = tokens[i]
+        if tk.kind == .Space {
+            if custom { out.push_str(tk.text); last = ' ' } else { space = true }
+            continue
+        }
+        if tk.kind == .Comment {
+            if custom || tk.text.starts_with("/*!") { out.push_str(tk.text); last = '/'; continue }
+            // Without a space either side, removing it would glue two names together.
+            if !space && name_byte(last) && i + 1 < tokens.len() && tokens[i + 1].kind == .Text && name_byte(tokens[i + 1].text.byte(0)) { out.push_str("/**/"); last = '/' }
+            continue
+        }
+        let first = tk.text.byte(0)
+        if custom && parens == 0 && (tk.kind == .Semi || tk.kind == .Close) { custom = false }
+        if space && !custom {
+            let glue = last == 0 || last == '{' || last == '}' || last == ';' || last == ',' || last == ':' || last == '>' || last == '~'
+                || first == '{' || first == '}' || first == ';' || first == ',' || first == '>' || first == '~' || first == '!'
+            // A space before the colon of "a :hover" matters, one after a colon never does.
+            if !glue { out.push_byte(' ') }
+        }
+        space = false
+        if tk.kind == .Close && !out.is_empty() && out.view_of()[out.len() - 1] == ';' {
+            out.truncate(out.len() - 1)
+        }
+        if tk.kind == .Text {
+            if !custom && (last == '{' || last == ';' || last == 0) && tk.text.starts_with("--") { custom = true; parens = 0 }
+            for k in 0..tk.text.len() {
+                if tk.text.byte(k) == '(' { parens += 1 }
+                if tk.text.byte(k) == ')' { parens -= 1 }
+            }
+        }
+        out.push_str(tk.text)
+        last = tk.text.byte(tk.text.len() - 1)
+    }
+    utf8(move out)
+}
+
+priv fn css_formatted(tokens: [CssToken]) -> str {
+    let lines: Vec<str> = []
+    let depth: u64 = 0
+    let current = std.bytes.Bytes.new()
+    let space = false
+    for tk in tokens {
+        if tk.kind == .Space {
+            space = !current.is_empty()
+            continue
+        }
+        if tk.kind == .Comment && current.is_empty() {
+            lines.push("${indent(depth)}${tk.text}")
+            space = false
+            continue
+        }
+        if space && tk.kind != .Semi { current.push_byte(' ') }
+        space = false
+        if tk.kind == .Text || tk.kind == .Comment {
+            current.push_str(tk.text)
+            continue
+        }
+        let chunk = utf8(std.mem.replace(mut current, std.bytes.Bytes.new())).trim().clone()
+        if tk.kind == .Open {
+            lines.push("${indent(depth)}${chunk}${if chunk.is_empty() { "{" } else { " {" }}")
+            depth += 1
+            continue
+        }
+        if !chunk.is_empty() { lines.push("${indent(depth)}${declaration(chunk)};") }
+        if tk.kind == .Close {
+            depth = if depth > 0 { depth - 1 } else { 0 }
+            lines.push("${indent(depth)}}")
+            if depth == 0 { lines.push("") }
+        }
+    }
+    let rest = utf8(move current)
+    if !rest.is_empty() { lines.push(rest) }
+    std.text.join(lines, "\n").trim().clone()
+}
+
+/// "color:red" becomes "color: red". Anything that is not a plain setting stays as it is.
+priv fn declaration(chunk: str) -> str {
+    if chunk.starts_with("--") || chunk.starts_with("@") { return chunk.clone() }
+    let .Ok(colon) = try chunk.find(":") else { return chunk.clone() }
+    for i in 0..colon { if !name_byte(chunk.byte(i)) && chunk.byte(i) != ' ' && chunk.byte(i) != '*' { return chunk.clone() } }
+    "${chunk[0..colon].trim()}: ${chunk[colon + 1..chunk.len()].trim()}"
+}
+
+priv fn css(a: complete_blood_work.kit.Args, shrink: bool) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = a.get("text")
+    let tokens = css_tokens(t)?
+    if shrink { saved(t.len(), css_minified(tokens)) } else { complete_blood_work.kit.text(css_formatted(tokens)) }
+}
+
+// ---- HTML
+
+@derive(Copy, Eq)
+priv enum TagKind { Text, Open, Close, Comment, Other, Raw }
+
+priv struct Node {
+    kind: TagKind
+    text: str
+    name: str
+}
+
+/// Where the tag starting at `at` ends; quotes may hold a ">".
+priv fn tag_end(t: str, at: u64) -> u64 fails { complete_blood_work.kit.Problem } {
+    let i = at + 1
+    let after_equals = false
+    while i < t.len() {
+        let b = t.byte(i)
+        if b == '>' { return i + 1 }
+        if (b == '"' || b == '\'') && after_equals {
+            let .Some(close) = seek(t, i + 1, if b == '"' { "\"" } else { "'" }) else { break }
+            i = close + 1
+            after_equals = false
+            continue
+        }
+        if b == '=' { after_equals = true }
+        else if !space_byte(b) { after_equals = false }
+        i += 1
+    }
+    fail bad("text", "A tag is opened and never closed: ${t[at..std.num.min(t.floor_char_boundary(at + 30), t.len())]}")
+}
+
+priv fn name_at(t: str, at: u64) -> str {
+    let end = at
+    while end < t.len() && !space_byte(t.byte(end)) && t.byte(end) != '/' && t.byte(end) != '>' { end += 1 }
+    std.text.lower(t[at..end])
+}
+
+/// Elements whose insides are kept exactly as written.
+priv const VERBATIM: str = " script style pre textarea xmp listing iframe noembed noframes noscript plaintext template "
+
+priv fn html_nodes(t: str) -> Vec<Node> fails { complete_blood_work.kit.Problem } {
+    let out: Vec<Node> = []
+    let lower = std.text.ascii_lower_str(t)
+    let text_from: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= t.len() { break }
+        let n: u8 = if i + 1 < t.len() { t.byte(i + 1) } else { 0 }
+        if t.byte(i) != '<' || !(std.text.is_ascii_alpha(n) || n == '/' || n == '!' || n == '?') { continue(i + 1) }
+        if i > text_from { out.push(Node { kind: .Text, text: t[text_from..i].clone(), name: "" }) }
+        let end = i
+        if here(t, i, "<!--") {
+            let .Some(close) = seek(t, i + 2, "-->") else { fail bad("text", "A <!-- comment is never closed.") }
+            end = close + 3
+            out.push(Node { kind: .Comment, text: t[i..end].clone(), name: "" })
+        } else if here(t, i, "<![CDATA[") {
+            let .Some(close) = seek(t, i, "]]>") else { fail bad("text", "A CDATA section is never closed.") }
+            end = close + 3
+            out.push(Node { kind: .Raw, text: t[i..end].clone(), name: "" })
+        } else if n == '!' || n == '?' {
+            end = tag_end(t, i)?
+            out.push(Node { kind: .Other, text: t[i..end].clone(), name: "" })
+        } else {
+            end = tag_end(t, i)?
+            let closing = n == '/'
+            let name = name_at(t, if closing { i + 2 } else { i + 1 })
+            out.push(Node { kind: if closing { .Close } else { .Open }, text: t[i..end].clone(), name: name.clone() })
+            if !closing && VERBATIM.contains(" $name ") {
+                let close: Option<u64> = if name == "plaintext" { .None } else { seek(lower, end, "</$name") }
+                let stop = close ?? t.len()
+                let inside = lower[end..stop].clone()
+                if name == "script" && inside.contains("<!--") && inside.contains("<script") { fail bad("text", "A <script> here writes another script tag inside a comment, which this tool cannot read safely.") }
+                if (name == "template" || name == "noscript") && inside.contains("<$name") { fail bad("text", "A <$name> inside another <$name> cannot be read safely by this tool.") }
+                if stop > end { out.push(Node { kind: .Raw, text: t[end..stop].clone(), name: "" }) }
+                end = stop
+            }
+        }
+        text_from = end
+        continue(end)
+    }
+    if text_from < t.len() { out.push(Node { kind: .Text, text: t[text_from..t.len()].clone(), name: "" }) }
+    out
+}
+
+/// Runs of space become one, as a browser shows them; a run with a new line stays a new line.
+priv fn collapsed(t: str) -> str {
+    let out = std.bytes.Bytes.new()
+    loop (i: u64 = 0) {
+        if i >= t.len() { break }
+        if !space_byte(t.byte(i)) {
+            out.push_byte(t.byte(i))
+            continue(i + 1)
+        }
+        let end = i
+        let line = false
+        while end < t.len() && space_byte(t.byte(end)) {
+            if t.byte(end) == '\n' { line = true }
+            end += 1
+        }
+        out.push_byte(if line { '\n' } else { ' ' })
+        continue(end)
+    }
+    utf8(move out)
+}
+
+/// A tag with one space between its attributes; quoted values are untouched.
+priv fn tidy_tag(t: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let quote: u8 = 0
+    let after_equals = false
+    let space = false
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if quote != 0 {
+            out.push_byte(b)
+            if b == quote { quote = 0 }
+            continue
+        }
+        if space_byte(b) { space = true; continue }
+        // Keep the space in <a href=x />, where the slash would join the value.
+        if space && !(b == '>' || (b == '/' && i + 1 < t.len() && t.byte(i + 1) == '>' && out.len() > 0 && out.view_of()[out.len() - 1] == '"')) { out.push_byte(' ') }
+        space = false
+        if (b == '"' || b == '\'') && after_equals { quote = b }
+        if b == '=' { after_equals = true } else { after_equals = false }
+        out.push_byte(b)
+    }
+    utf8(move out)
+}
+
+/// Whether the page's own styling can make space matter anywhere.
+priv fn keeps_space(t: str) -> bool {
+    let low = std.text.lower(t)
+    low.contains("white-space") || low.contains("whitespace-pre") || low.contains("whitespace-break") || low.contains("xml:space")
+}
+
+priv fn html_minified(nodes: [Node], keep: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let text = std.bytes.Bytes.new()
+    for n in nodes {
+        // Conditional comments and ones marked <!--! are meant to stay.
+        if n.kind == .Comment && !(n.text.starts_with("<!--[") || n.text.starts_with("<!--!") || n.text.starts_with("<!--<![")) { continue }
+        if n.kind == .Text { text.push_str(n.text); continue }
+        let waiting = utf8(std.mem.replace(mut text, std.bytes.Bytes.new()))
+        out.push_str(if keep { waiting } else { collapsed(waiting) })
+        out.push_str(if n.kind == .Open || n.kind == .Close { tidy_tag(n.text) } else { n.text.clone() })
+    }
+    let waiting = utf8(move text)
+    out.push_str(if keep { waiting } else { collapsed(waiting) })
+    utf8(move out).trim().clone()
+}
+
+/// Elements that sit on lines of their own, where space around them shows nothing.
+priv const BLOCKS: str = " address article aside base blockquote body caption col colgroup dd details dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hr html li link main menu meta nav ol p pre script section style summary table tbody td tfoot th thead title tr ul "
+priv const VOID: str = " area base br col embed hr img input link meta source track wbr param keygen "
+
+priv fn block(n: Node) -> bool { n.kind == .Other || ((n.kind == .Open || n.kind == .Close) && BLOCKS.contains(" ${n.name} ")) }
+
+priv fn html_formatted(nodes: [Node]) -> str {
+    let out = std.bytes.Bytes.new()
+    let open: Vec<str> = []
+    // Space in the source since the last thing written.
+    let gap = false
+    let last_block = false
+    let inside_raw = false
+    for i in 0..nodes.len() {
+        let n: view Node = nodes[i]
+        if n.kind == .Raw {
+            out.push_str(n.text)
+            inside_raw = true
+            continue
+        }
+        if n.kind == .Text {
+            let body = collapsed(n.text).replace("\n", " ")
+            let words = body.trim().clone()
+            if words.is_empty() { gap = true; continue }
+            let before = gap || body.starts_with(" ")
+            // An element holding only words stays on one line.
+            let alone = i > 0 && i + 1 < nodes.len() && nodes[i - 1].kind == .Open && nodes[i + 1].kind == .Close && nodes[i - 1].name == nodes[i + 1].name
+            if !out.is_empty() && !alone {
+                if last_block { out.push_byte('\n'); out.push_str(indent(open.len())) }
+                else if before { out.push_byte(' ') }
+            }
+            out.push_str(words)
+            gap = body.ends_with(" ")
+            last_block = false
+            continue
+        }
+        if n.kind == .Close {
+            // Drop back to the element this closes, ending any that were left open.
+            let found: Option<u64> = .None
+            for k in 0..open.len() { if open[k] == n.name { found = .Some(k) } }
+            if found is .Some(k) { while open.len() > k { let gone: Option<str> = try open.pop()
+                    if gone.is_none() { break } } }
+        } else if n.kind == .Open && !open.is_empty() {
+            let top = open[open.len() - 1].clone()
+            if (top == "p" && block(n)) || (top == "li" && n.name == "li") || ((top == "td" || top == "th") && (n.name == "td" || n.name == "th" || n.name == "tr")) || (top == "option" && n.name == "option") {
+                let gone: Option<str> = try open.pop()
+                if gone.is_none() { continue }
+            }
+        }
+        let is_block = block(n)
+        let raw_close = inside_raw && n.kind == .Close
+        if !out.is_empty() && !raw_close {
+            if is_block || last_block || gap {
+                // A closing tag right after its own words stays on their line.
+                let hug = n.kind == .Close && i > 0 && ((nodes[i - 1].kind == .Open && nodes[i - 1].name == n.name)
+                    || (i > 1 && nodes[i - 1].kind == .Text && nodes[i - 2].kind == .Open && nodes[i - 2].name == n.name))
+                if hug { if gap && !is_block { out.push_byte(' ') } }
+                else if is_block || last_block { out.push_byte('\n'); out.push_str(indent(open.len())) }
+                else { out.push_byte(' ') }
+            }
+        }
+        out.push_str(if n.kind == .Open || n.kind == .Close { tidy_tag(n.text) } else { n.text.clone() })
+        inside_raw = false
+        gap = false
+        last_block = is_block
+        if n.kind == .Open && !VOID.contains(" ${n.name} ") && !n.text.ends_with("/>") { open.push(n.name.clone()) }
+    }
+    utf8(move out)
+}
+
+priv fn html(a: complete_blood_work.kit.Args, shrink: bool) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = a.get("text")
+    let nodes = html_nodes(t)?
+    let keep = keeps_space(t)
+    if shrink {
+        let out = saved(t.len(), html_minified(nodes, keep))
+        if keep { out.note = "This page styles space as something to show, so only comments were removed." }
+        return out
+    }
+    if keep { fail bad("text", "This page styles space as something to show (white-space), so new indentation could change it. Nothing was changed.") }
+    complete_blood_work.kit.text(html_formatted(nodes)).noted("Scripts, styles and <pre> are kept exactly. New lines are only added around block elements.")
+}
+
+// ---- XML
+
+priv fn malformed(t: str, at: u64, why: str) -> complete_blood_work.kit.Problem {
+    let line: u64 = 1
+    let column: u64 = 1
+    for i in 0..std.num.min(at, t.len()) {
+        if t.byte(i) == '\n' { line += 1; column = 1 }
+        else if (t.byte(i) & 0xc0) != 0x80 { column += 1 }
+    }
+    bad("text", "Line $line, column $column: $why")
+}
+
+/// & must start a character or entity name that XML knows.
+priv fn loose_ampersand(s: str, dtd: bool) -> bool {
+    loop (i: u64 = 0) {
+        if i >= s.len() { break false }
+        if s.byte(i) != '&' { continue(i + 1) }
+        let end = i + 1
+        while end < s.len() && s.byte(end) != ';' && s.byte(end) != '&' { end += 1 }
+        if end >= s.len() || s.byte(end) != ';' { break true }
+        let name = s[i + 1..end].clone()
+        let good = name == "amp" || name == "lt" || name == "gt" || name == "quot" || name == "apos"
+        if name.starts_with("#x") { good = number_in(name[2..name.len()].clone(), 16).is_some() }
+        else if name.starts_with("#") { good = number_in(name[1..name.len()].clone(), 10).is_some() }
+        if !good && !(dtd && !name.is_empty() && !name.starts_with("#")) { break true }
+        continue(end + 1)
+    }
+}
+
+priv struct Piece {
+    kind: xml.TokenKind
+    text: str
+    name: str
+}
+
+/// Reads the whole document and checks that it is well formed.
+priv fn xml_pieces(t: str) -> Vec<Piece> fails { complete_blood_work.kit.Problem } {
+    let scanner = xml.Scanner.new()
+    let source = if t.starts_with("\u{feff}") { t[3..t.len()].clone() } else { t.clone() }
+    scanner.push(source)
+    scanner.finish()
+    let out: Vec<Piece> = []
+    let open: Vec<str> = []
+    let roots: u64 = 0
+    let dtd = false
+    loop {
+        let .Ok(step) = try scanner.next() else {
+            fail malformed(source, scanner.offset(), "this is not well-formed XML. Look for a missing quote, > or closing tag.")
+        }
+        if step is .Eof { break }
+        let token = match step {
+            .Token { token } => token
+            _ => break
+        }
+        let at = token.start
+        let buf = scanner.buffer()
+        let whole = std.text.from_utf8_lossy(buf[token.start..token.end])
+        let name = std.text.from_utf8_lossy(token.qualified(buf))
+        if token.kind is .StartTag || token.kind is .EmptyTag {
+            if open.is_empty() { roots += 1 }
+            if roots > 1 { fail malformed(source, at, "there can be only one top element, and <$name> is a second one.") }
+            let attrs = token.attrs(buf)
+            while attrs.next(buf) is .Some(attr) {
+                let value = std.text.from_utf8_lossy(attr.raw_value(buf))
+                if value.contains("<") || loose_ampersand(value, dtd) { fail malformed(source, at, "in <$name>, write < as &lt; and & as &amp;.") }
+            }
+            if token.kind is .StartTag { open.push(name.clone()) }
+        } else if token.kind is .EndTag {
+            let .Ok(last) = try open.pop() else { fail malformed(source, at, "</$name> closes an element that was never opened.") }
+            if last != name { fail malformed(source, at, "<$last> is closed by </$name>.") }
+        } else if token.kind is .Text {
+            if open.is_empty() && !whole.trim().is_empty() { fail malformed(source, at, "there is text outside the top element.") }
+            if loose_ampersand(whole, dtd) { fail malformed(source, at, "write & as &amp;.") }
+        } else if token.kind is .Declaration {
+            dtd = true
+        } else if token.kind is .Cdata && open.is_empty() {
+            fail malformed(source, at, "there is data outside the top element.")
+        }
+        out.push(Piece { kind: token.kind, text: whole, name })
+    }
+    if !open.is_empty() { fail bad("text", "<${open[open.len() - 1]}> is never closed.") }
+    if roots == 0 { fail bad("text", "There is no element in this document.") }
+    out
+}
+
+/// For each element that holds text of its own (or says xml:space="preserve"), the space inside
+/// counts, so it is left exactly as written.
+priv fn untouchable(pieces: [Piece]) -> Vec<bool> {
+    let keep: Vec<bool> = [false for _p in pieces]
+    let open: Vec<u64> = []
+    for i in 0..pieces.len() {
+        let p: view Piece = pieces[i]
+        if p.kind is .StartTag {
+            open.push(i)
+            if p.text.contains("xml:space=\"preserve\"") || p.text.contains("xml:space='preserve'") { keep[i] = true }
+        } else if p.kind is .EndTag {
+            let gone: Option<u64> = try open.pop()
+            if gone.is_none() { break }
+        } else if (p.kind is .Cdata || (p.kind is .Text && !p.text.trim().is_empty())) && !open.is_empty() {
+            keep[open[open.len() - 1]] = true
+        }
+    }
+    // An element with only space in it keeps it: <a> </a>.
+    for i in 1..pieces.len() {
+        if i + 1 < pieces.len() && pieces[i].kind is .Text && pieces[i - 1].kind is .StartTag && pieces[i + 1].kind is .EndTag { keep[i - 1] = true }
+    }
+    keep
+}
+
+priv fn xml_laid_out(pieces: [Piece], pretty: bool) -> str {
+    let keep = untouchable(pieces)
+    let out = std.bytes.Bytes.new()
+    let depth: u64 = 0
+    // How deep we are inside an element whose space counts.
+    let exact: u64 = 0
+    for i in 0..pieces.len() {
+        let p: view Piece = pieces[i]
+        if exact > 0 {
+            out.push_str(p.text)
+            if p.kind is .StartTag { exact += 1 }
+            if p.kind is .EndTag {
+                exact -= 1
+                if exact == 0 { depth -= 1 }
+            }
+            continue
+        }
+        if p.kind is .Text && p.text.trim().is_empty() { continue }
+        if p.kind is .EndTag { depth -= 1 }
+        let empty_pair = p.kind is .EndTag && i > 0 && pieces[i - 1].kind is .StartTag
+        if pretty && !out.is_empty() && !empty_pair {
+            out.push_byte('\n')
+            out.push_str(indent(depth))
+        }
+        out.push_str(p.text)
+        if p.kind is .StartTag {
+            depth += 1
+            if keep[i] { exact = 1 }
+        }
+    }
+    utf8(move out)
+}
+
+priv fn xml_tool(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = a.get("text")
+    let pieces = xml_pieces(t)?
+    let what = a.get("to")
+    if what == "Check only" {
+        let elements: u64 = 0
+        for p in pieces { if p.kind is .StartTag || p.kind is .EmptyTag { elements += 1 } }
+        return complete_blood_work.kit.answer("Well formed").noted("$elements ${if elements == 1 { "element" } else { "elements" }}. This does not check it against a schema.")
+    }
+    if what == "Shrink" { return saved(t.len(), xml_laid_out(pieces, false)) }
+    complete_blood_work.kit.text(xml_laid_out(pieces, true))
+}
