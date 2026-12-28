@@ -1,21 +1,2421 @@
 namespace complete_blood_work.tools.text
 
+priv fn tool(id: str, name: str, icon: str, summary: str, keywords: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    complete_blood_work.kit.Spec { id: id.clone(), name: name.clone(), group: .Text, icon: icon.clone(), summary: summary.clone(), keywords: keywords.clone(), fields }
+}
+
+priv fn pasted(start: str) -> complete_blood_work.kit.Field { complete_blood_work.kit.area("text", "Text", start) }
+
 pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
-    let cases = complete_blood_work.kit.Spec {
-        id: "change-case", name: "Change case", group: .Text, icon: "textformat"
-        summary: "Switch text between capitals, small letters and titles", keywords: "uppercase lowercase capitalize"
-        fields: [complete_blood_work.kit.area("text", "Text"), complete_blood_work.kit.choice("to", "Change to", ["UPPERCASE", "lowercase"])]
-    }
-    [
-        cases.clone()
-        cases.variant("uppercase", "UPPERCASE", "Turn every letter into a capital", [("to", "UPPERCASE")])
-        cases.variant("lowercase", "lowercase", "Turn every letter into a small one", [("to", "lowercase")])
-    ]
+    let out: Vec<complete_blood_work.kit.Spec> = []
+    case_specs(mut out)
+    count_specs(mut out)
+    line_specs(mut out)
+    search_specs(mut out)
+    markdown_specs(mut out)
+    fancy_specs(mut out)
+    social_specs(mut out)
+    out
+}
+
+priv fn case_specs(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let cases = tool("change-case", "Change case", "textformat", "Switch text between capitals, titles and the styles programmers use", "uppercase lowercase capitalize converter", [
+        pasted("The quick brown fox jumps over the lazy dog"),
+        complete_blood_work.kit.choice("to", "Change to", ["UPPERCASE", "lowercase", "Title Case", "Sentence case", "camelCase", "PascalCase", "snake_case", "kebab-case", "CONSTANT_CASE", "dot.case", "path/case"]),
+    ])
+    out.push(cases.clone())
+    let u = cases.variant("uppercase", "UPPERCASE", "Turn every letter into a capital", [("to", "UPPERCASE")])
+    u.icon = "arrow.up.square"
+    out.push(u)
+    let l = cases.variant("lowercase", "lowercase", "Turn every letter into a small one", [("to", "lowercase")])
+    l.icon = "arrow.down.square"
+    out.push(l)
+    let v = cases.variant("title-case", "Title Case", "Start the important words with a capital, like a headline", [("to", "Title Case")])
+    v.icon = "textformat.size.larger"
+    out.push(v)
+    v = cases.variant("sentence-case", "Sentence case", "Capitals only where each sentence starts", [("to", "Sentence case")])
+    v.icon = "text.quote"
+    out.push(v)
+    v = cases.variant("camel-case", "camelCase", "Join words like myFirstName", [("to", "camelCase")])
+    v.icon = "textformat.abc"
+    out.push(v)
+    v = cases.variant("pascal-case", "PascalCase", "Join words like MyFirstName", [("to", "PascalCase")])
+    v.icon = "textformat.alt"
+    out.push(v)
+    v = cases.variant("snake-case", "snake_case", "Join words with underscores, like my_first_name", [("to", "snake_case")])
+    v.icon = "underline"
+    out.push(v)
+    v = cases.variant("kebab-case", "kebab-case", "Join words with dashes, like my-first-name", [("to", "kebab-case")])
+    v.icon = "minus"
+    out.push(v)
+    v = cases.variant("constant-case", "CONSTANT_CASE", "Capitals joined with underscores, like MY_FIRST_NAME", [("to", "CONSTANT_CASE")])
+    v.icon = "textformat.size"
+    out.push(v)
+    v = cases.variant("dot-case", "dot.case", "Join words with dots, like my.first.name", [("to", "dot.case")])
+    v.icon = "ellipsis"
+    out.push(v)
+    v = cases.variant("path-case", "path/case", "Join words with slashes, like my/first/name", [("to", "path/case")])
+    v.icon = "line.diagonal"
+    out.push(v)
+}
+
+priv fn count_specs(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let count = tool("count-text", "Count text", "sum", "Count words, characters, sentences, lines and reading time", "analyzer statistics length", [
+        pasted("Type or paste your text here. It is counted as you go."),
+        complete_blood_work.kit.choice("show", "Show", ["Everything", "Words", "Characters", "Sentences", "Paragraphs", "Lines", "Reading time"]),
+    ])
+    out.push(count.clone())
+    let v = count.variant("word-count", "Word counter", "See how many words are in your text", [("show", "Words")])
+    v.icon = "text.word.spacing"
+    out.push(v)
+    v = count.variant("character-count", "Character counter", "Characters with and without spaces, and size in bytes", [("show", "Characters")])
+    v.icon = "character.cursor.ibeam"
+    out.push(v)
+    v = count.variant("sentence-count", "Sentence counter", "Sentences, how long they are and how easy they are to read", [("show", "Sentences")])
+    v.icon = "text.bubble"
+    out.push(v)
+    v = count.variant("paragraph-count", "Paragraph counter", "How many paragraphs and how long they are", [("show", "Paragraphs")])
+    v.icon = "paragraphsign"
+    out.push(v)
+    v = count.variant("line-count", "Line counter", "Lines, empty lines and the longest line", [("show", "Lines")])
+    v.icon = "text.alignleft"
+    out.push(v)
+    v = count.variant("reading-time", "Reading time", "How long your text takes to read or to say out loud", [("show", "Reading time")])
+    v.icon = "clock"
+    out.push(v)
+    out.push(tool("repeated-words", "Find repeated words", "repeat", "Spot words you use too often and doubles like \"the the\"", "duplicate overused frequency", [pasted("Paris in the the spring. Spring is lovely in Paris.")]))
+    out.push(tool("repeated-phrases", "Find repeated phrases", "repeat.circle", "Spot groups of words you used more than once", "duplicate frequency ngram", [pasted("At the end of the day, we did it. At the end of the day, it worked.")]))
+}
+
+priv fn line_specs(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let fruit = "banana\nApple\ncherry\n\napple\nbanana"
+    let sort = tool("sort-lines", "Sort lines", "arrow.up.arrow.down", "Put lines in order, with 2 before 10", "alphabetize order list", [
+        pasted(fruit), complete_blood_work.kit.choice("order", "Order", ["A to Z", "Z to A", "Shortest first", "Longest first"]),
+    ])
+    out.push(sort.clone())
+    let v = sort.variant("sort-by-length", "Sort lines by length", "Put the shortest lines first", [("order", "Shortest first")])
+    v.icon = "chart.bar.xaxis"
+    out.push(v)
+    out.push(tool("reverse-lines", "Reverse lines", "arrow.uturn.down", "Put the last line first", "flip order", [pasted("first\nsecond\nthird")]))
+    let shuffle = tool("shuffle-lines", "Shuffle lines", "shuffle", "Mix lines into a random order", "randomize random draw names", [pasted("Ana\nBen\nChloe\nDev")])
+    shuffle.go = "Shuffle"
+    out.push(shuffle)
+    out.push(tool("remove-duplicate-lines", "Remove duplicate lines", "minus.circle", "Keep only the first copy of every line", "unique dedupe distinct", [pasted(fruit), complete_blood_work.kit.switch("nocase", "Treat Apple and apple as the same")]))
+    let clean = tool("clean-text", "Clean up text", "wand.and.stars", "Tidy messy pasted text: spaces, empty lines and curly quotes", "cleaner tidy whitespace", [
+        pasted("  Too    many   spaces  \n\n\n and “curly” quotes  "),
+        complete_blood_work.kit.choice("fix", "Fix", ["Everything", "Spaces at line ends", "Extra spaces", "Empty lines", "Curly quotes"]),
+    ])
+    out.push(clean.clone())
+    v = clean.variant("trim-lines", "Trim line ends", "Remove spaces at the start and end of every line", [("fix", "Spaces at line ends")])
+    v.icon = "scissors"
+    out.push(v)
+    v = clean.variant("remove-extra-spaces", "Remove extra spaces", "Turn runs of spaces into a single space", [("fix", "Extra spaces")])
+    v.icon = "arrow.right.and.line.vertical.and.arrow.left"
+    out.push(v)
+    v = clean.variant("remove-empty-lines", "Remove empty lines", "Delete every blank line", [("fix", "Empty lines")])
+    v.icon = "delete.left"
+    out.push(v)
+    v = clean.variant("straight-quotes", "Straighten quotes", "Swap curly quotes and apostrophes for plain ones", [("fix", "Curly quotes")])
+    v.icon = "quote.opening"
+    out.push(v)
+    let numbers = tool("number-lines", "Number the lines", "list.number", "Add 1, 2, 3 in front of every line, or take numbers off", "line numbers", [
+        pasted("Wake up\nMake coffee\nStart work"), complete_blood_work.kit.choice("action", "Numbers", ["Add", "Remove"]), complete_blood_work.kit.number("first", "Start at", "1"),
+    ])
+    out.push(numbers.clone())
+    v = numbers.variant("remove-line-numbers", "Remove line numbers", "Take the numbers off the front of every line", [("action", "Remove"), ("first", "1")])
+    v.icon = "list.bullet"
+    out.push(v)
+    out.push(tool("add-to-lines", "Add text to every line", "text.insert", "Put something before or after each line", "prefix suffix wrap bullets", [
+        pasted("red\ngreen\nblue"), complete_blood_work.kit.line("before", "Before each line", "- ").maybe(), complete_blood_work.kit.line("after", "After each line").maybe(),
+    ]))
+    out.push(tool("join-lines", "Join lines", "arrow.right.to.line", "Turn a list into one line, with commas or anything else", "merge combine comma separated", [
+        pasted("red\ngreen\nblue"), complete_blood_work.kit.line("with", "Put between", ", ").maybe(),
+    ]))
+    out.push(tool("split-text", "Split into lines", "arrow.turn.down.left", "Break text into a list at every comma or other mark", "separate explode", [
+        pasted("red, green, blue"), complete_blood_work.kit.line("at", "Split at", ","),
+    ]))
+    out.push(tool("wrap-text", "Wrap long lines", "arrow.turn.right.down", "Break long lines so none is wider than you choose", "hard wrap column email", [
+        pasted("A long line of text that would be easier to read if it were broken into several shorter lines."),
+        complete_blood_work.kit.number("width", "Characters per line", "40"),
+    ]))
+    out.push(tool("reverse-text", "Reverse text", "arrow.left.arrow.right", "Write your text backwards", "mirror backwards", [pasted("Hello, world")]))
+}
+
+priv fn search_specs(mut out: Vec<complete_blood_work.kit.Spec>) {
+    out.push(tool("find-replace", "Find and replace", "magnifyingglass", "Swap one word or pattern for another everywhere", "search regex regular expression", [
+        pasted("The cat sat with another cat."),
+        complete_blood_work.kit.line("find", "Find", "cat").maybe(),
+        complete_blood_work.kit.line("replace", "Replace with", "dog").maybe(),
+        complete_blood_work.kit.switch("regex", "Find is a pattern (regular expression)"),
+        complete_blood_work.kit.switch("nocase", "Ignore capitals", true),
+        complete_blood_work.kit.switch("words", "Whole words only"),
+    ]))
+    let extract = tool("extract-from-text", "Pull details out of text", "tray.and.arrow.up", "Collect every email, link, phone number or hashtag", "extract find scrape", [
+        pasted("Write to jo@example.com or call +1 (555) 010-9999. See https://example.com/help #support @jo"),
+        complete_blood_work.kit.choice("what", "Collect", ["Email addresses", "Web links", "Phone numbers", "Numbers", "Hashtags", "Mentions"]),
+        complete_blood_work.kit.switch("unique", "List each one once", true),
+    ])
+    out.push(extract.clone())
+    let v = extract.variant("extract-emails", "Extract email addresses", "Collect every email address in your text", [("what", "Email addresses")])
+    v.icon = "envelope"
+    out.push(v)
+    v = extract.variant("extract-links", "Extract web links", "Collect every web address in your text", [("what", "Web links")])
+    v.icon = "link"
+    out.push(v)
+    v = extract.variant("extract-phones", "Extract phone numbers", "Collect the phone numbers in your text", [("what", "Phone numbers")])
+    v.icon = "phone"
+    out.push(v)
+    v = extract.variant("extract-numbers", "Extract numbers", "Collect every number in your text", [("what", "Numbers")])
+    v.icon = "textformat.123"
+    out.push(v)
+    v = extract.variant("extract-hashtags", "Extract hashtags", "Collect the #hashtags from a post", [("what", "Hashtags")])
+    v.icon = "number"
+    out.push(v)
+    v = extract.variant("extract-mentions", "Extract mentions", "Collect the @names from a post", [("what", "Mentions")])
+    v.icon = "at"
+    out.push(v)
+    let compare = tool("compare-texts", "Compare two texts", "doc.on.doc", "See which lines were added, removed or changed", "diff difference versions", [
+        complete_blood_work.kit.area("before", "First version", "Milk\nEggs\nBread"),
+        complete_blood_work.kit.area("after", "Second version", "Milk\nButter\nBread"),
+        complete_blood_work.kit.switch("nocase", "Ignore capitals"),
+        complete_blood_work.kit.switch("nospace", "Ignore extra spaces"),
+    ])
+    out.push(compare.clone())
+    v = compare.variant("compare-markdown", "Compare two Markdown files", "See what changed between two Markdown documents", [("nocase", "no"), ("nospace", "yes")])
+    v.icon = "doc.text.magnifyingglass"
+    out.push(v)
+    out.push(tool("show-invisible", "Show invisible characters", "eye", "Reveal tabs, odd spaces and other hidden characters", "whitespace nbsp zero width hidden", [pasted("Price:\u{a0}10\u{200b}\tEUR ")]))
+    out.push(tool("make-slug", "Make a web address name", "link.badge.plus", "Turn a title into a clean name for a web page address", "slug url permalink", [
+        pasted("10 Crème Brûlée Tips You’ll Love!"), complete_blood_work.kit.choice("join", "Join words with", ["-", "_"]),
+    ]))
+    out.push(tool("lorem-ipsum", "Placeholder text", "text.justify", "Make filler text for a design that has no words yet", "lorem ipsum dummy", [
+        complete_blood_work.kit.number("count", "How many", "3"), complete_blood_work.kit.choice("unit", "Of", ["paragraphs", "sentences", "words"]),
+    ]))
+}
+
+priv fn markdown_specs(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let doc = "# My page\n\nSome **bold** words and a [link](https://example.com).\n\n## Next steps\n\n* one\n* two"
+    out.push(tool("markdown-to-html", "Markdown to HTML", "chevron.left.slash.chevron.right", "Turn Markdown into web page code that is safe to use", "convert md preview", [pasted(doc)]))
+    out.push(tool("html-to-markdown", "HTML to Markdown", "arrow.down.doc", "Turn web page code into simple Markdown", "convert md", [pasted("<h1>Title</h1><p>Some <b>bold</b> text and a <a href=\"https://example.com\">link</a>.</p>")]))
+    out.push(tool("strip-html", "Remove HTML tags", "eraser", "Get the plain words out of web page code", "strip tags plain text", [pasted("<p>Fish &amp; chips<br>are <em>great</em></p>")]))
+    out.push(tool("markdown-contents", "Markdown table of contents", "list.bullet.indent", "List a document's headings with links that jump to them", "toc anchors", [pasted(doc)]))
+    out.push(tool("markdown-links", "List Markdown links", "link.circle", "Find every link and picture in a Markdown document", "extract images references", [pasted(doc)]))
+    out.push(tool("format-markdown", "Tidy up Markdown", "text.badge.checkmark", "Make headings, bullets and spacing consistent", "formatter prettify lint", [pasted("#  My page\nIntro   \n* one\n+ two\n\n\n\n##   Next\n3. a\n3. b")]))
+}
+
+priv const STYLES: [str; 30] = ["Bold", "Italic", "Bold italic", "Script", "Bold script", "Gothic", "Bold gothic", "Double line", "Sans", "Sans bold", "Sans italic", "Sans bold italic", "Typewriter", "Wide", "Circled", "Filled circles", "Squared", "Filled squares", "In brackets", "Small caps", "Raised", "Lowered", "Upside down", "Strikethrough", "Slashed", "Underline", "Double underline", "Wavy underline", "Short strikethrough", "Spaced out"]
+
+priv fn fancy_specs(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let choices: Vec<str> = ["All styles"]
+    for s in STYLES { choices.push(s.clone()) }
+    let style = complete_blood_work.kit.choice("style", "Style", ["All styles", "Bold"])
+    style.choices = choices
+    let fancy = tool("fancy-text", "Fancy text", "sparkles", "Write in 30 playful letter styles you can paste anywhere", "unicode font generator bio instagram", [pasted("Hello World"), style])
+    out.push(fancy.clone())
+    let v = fancy.variant("bold-text", "Bold text", "Bold letters that stay bold wherever you paste them", [("style", "Bold")])
+    v.icon = "bold"
+    out.push(v)
+    v = fancy.variant("italic-text", "Italic text", "Slanted letters you can paste anywhere", [("style", "Italic")])
+    v.icon = "italic"
+    out.push(v)
+    v = fancy.variant("cursive-text", "Cursive text", "Handwriting-like letters you can paste anywhere", [("style", "Script")])
+    v.icon = "signature"
+    out.push(v)
+    v = fancy.variant("gothic-text", "Gothic text", "Old newspaper style letters", [("style", "Gothic")])
+    v.icon = "newspaper"
+    out.push(v)
+    v = fancy.variant("typewriter-text", "Typewriter text", "Evenly spaced letters like an old typewriter", [("style", "Typewriter")])
+    v.icon = "keyboard"
+    out.push(v)
+    v = fancy.variant("strikethrough-text", "Strikethrough text", "Draw a line through your words", [("style", "Strikethrough")])
+    v.icon = "strikethrough"
+    out.push(v)
+    v = fancy.variant("upside-down-text", "Upside down text", "Flip your words upside down", [("style", "Upside down")])
+    v.icon = "arrow.triangle.2.circlepath"
+    out.push(v)
+    v = fancy.variant("small-caps-text", "Small caps text", "Capital letters the size of small ones", [("style", "Small caps")])
+    v.icon = "textformat.size.smaller"
+    out.push(v)
+    v = fancy.variant("bubble-text", "Bubble text", "Every letter inside a circle", [("style", "Circled")])
+    v.icon = "a.circle"
+    out.push(v)
+    out.push(tool("plain-from-fancy", "Fancy text to normal", "arrow.uturn.backward", "Turn styled letters back into ordinary ones", "remove unicode formatting reverse", [pasted("𝐇𝐞𝐥𝐥𝐨 𝒲𝑜𝓇𝓁𝒹")]))
+}
+
+priv fn social_specs(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let limits = tool("social-counter", "Post length checker", "gauge.medium", "See if a post fits X, Instagram, LinkedIn, SMS and more", "character limit counter tweet", [
+        pasted("Big news: we are open on Sundays now! https://example.com"),
+        complete_blood_work.kit.choice("where", "Check for", ["Everywhere", "X", "Instagram", "Threads", "Bluesky", "Mastodon", "LinkedIn", "TikTok", "YouTube", "Search results", "SMS"]),
+    ]).shown_in(.Social)
+    out.push(limits.clone())
+    let v = limits.variant("x-counter", "X post counter", "Count a post the way X does", [("where", "X")])
+    v.icon = "bird"
+    out.push(v)
+    v = limits.variant("sms-counter", "Text message counter", "See how many text messages your words will take", [("where", "SMS")])
+    v.icon = "message"
+    out.push(v)
+    let caption = tool("format-caption", "Format a caption", "text.below.photo", "Keep your blank lines and move hashtags to the end", "instagram caption line breaks", [
+        pasted("Sunset at the lake #summer\n\nBest day in ages.\n#lake #Summer"),
+        complete_blood_work.kit.switch("tags", "Gather hashtag lines at the end", true),
+    ]).shown_in(.Social)
+    out.push(caption.clone())
+    v = caption.variant("keep-line-breaks", "Keep line breaks", "Stop Instagram and LinkedIn from eating blank lines", [("tags", "no")])
+    v.icon = "return"
+    out.push(v)
+    out.push(tool("make-hashtags", "Make hashtags", "tag", "Turn words into tidy #CamelCase hashtags", "hashtag generator formatter", [
+        pasted("summer sale, new york, small business"), complete_blood_work.kit.choice("per", "One hashtag for each", ["line or comma", "word"]),
+    ]).shown_in(.Social))
+    out.push(tool("split-thread", "Split into a thread", "square.stack", "Cut long text into numbered posts that fit", "thread splitter tweet x bluesky mastodon", [
+        pasted("Here is a long story. It has many sentences and will not fit into one post."),
+        complete_blood_work.kit.choice("where", "For", ["X", "Threads", "Bluesky", "Mastodon"]),
+        complete_blood_work.kit.switch("number", "Number the posts", true),
+    ]).shown_in(.Social))
 }
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let words = a.get("text").replace("\r\n", "\n")
     match id {
-        "change-case" => complete_blood_work.kit.text(if a.get("to") == "UPPERCASE" { std.text.upper(a.get("text")) } else { std.text.lower(a.get("text")) })
+        "change-case" => complete_blood_work.kit.text(change_case(words, a.get("to")))
+        "count-text" => count_text(words, a.get("show"))
+        "repeated-words" => repeated_words(words)
+        "repeated-phrases" => repeated_phrases(words)?
+        "sort-lines" => lines_out(sorted(lines_of(words), a.get("order")))
+        "reverse-lines" => lines_out(reversed(lines_of(words)))
+        "shuffle-lines" => lines_out(shuffled(lines_of(words))?)
+        "remove-duplicate-lines" => unique_lines(lines_of(words), a.on("nocase"))
+        "clean-text" => complete_blood_work.kit.text(clean(words, a.get("fix")))
+        "number-lines" => number_lines(words, a)?
+        "add-to-lines" => lines_out(["${a.get("before")}$l${a.get("after")}" for l in lines_of(words)])
+        "join-lines" => {
+            let kept = [l.trim().clone() for l in lines_of(words) if !l.trim().is_empty()]
+            complete_blood_work.kit.text(std.text.join(kept, a.get("with").replace("\\n", "\n").replace("\\t", "\t")))
+        }
+        "split-text" => {
+            let at = a.get("at").replace("\\n", "\n").replace("\\t", "\t")
+            lines_out([p.trim().clone() for p in std.text.split(words, at) if !p.trim().is_empty()])
+        }
+        "wrap-text" => complete_blood_work.kit.text(wrap(words, a.whole("width", 10, 1000)?.to_u64()))
+        "reverse-text" => complete_blood_work.kit.text(std.text.join(reversed(graphemes(words)), ""))
+        "find-replace" => find_replace(words, a)?
+        "extract-from-text" => extract(words, a.get("what"), a.on("unique"))?
+        "compare-texts" => compare(a)?
+        "show-invisible" => show_invisible(a.get("text"))
+        "make-slug" => complete_blood_work.kit.answer(slug(words, a.get("join")))
+        "lorem-ipsum" => lorem(a)?
+        "markdown-to-html" => complete_blood_work.kit.text(md.to_html_with(words, md.Options.gfm()))
+        "html-to-markdown" => complete_blood_work.kit.text(from_html(words, true))
+        "strip-html" => complete_blood_work.kit.text(from_html(words, false))
+        "markdown-contents" => contents(words)
+        "markdown-links" => markdown_links(words)?
+        "format-markdown" => complete_blood_work.kit.text(format_markdown(words))
+        "fancy-text" => fancy(words, a.get("style"))
+        "plain-from-fancy" => complete_blood_work.kit.text(plain(words))
+        "social-counter" => social_counter(words, a.get("where"))
+        "format-caption" => caption(words, a.on("tags"))
+        "make-hashtags" => hashtags(words, a.get("per") == "word")
+        "split-thread" => thread(words, a.get("where"), a.on("number"))
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
+}
+
+// ---- pieces of text ----
+
+priv fn graphemes(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < s.len() {
+        let end = std.text.next_grapheme(s, at)
+        out.push(s[at..end].clone())
+        at = end
+    }
+    out
+}
+
+priv fn scalars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c: u32 in s.chars() { out.push(c) }
+    out
+}
+
+priv fn first(s: str) -> u32 {
+    for c: u32 in s.chars() { return c }
+    0
+}
+
+priv fn char_at(s: str, at: u64) -> u32 {
+    let c: u32 = std.text.decode_char_bounded(s, at, s.len()).c
+    c
+}
+
+priv fn put(mut s: str, c: u32) { std.text.push_scalar(mut s, c) }
+
+priv fn one(c: u32) -> str { std.text.from_scalar(c) }
+
+priv fn is_alnum(c: u32) -> bool { std.text.is_alphanumeric(std.text.Char(c)) }
+priv fn is_letter(c: u32) -> bool { std.text.is_alphabetic(std.text.Char(c)) }
+priv fn is_space(c: u32) -> bool { c == 32 || (c >= 9 && c <= 13) || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 }
+priv fn is_upper(c: u32) -> bool { let u: u32 = std.text.lower_char(std.text.Char(c)); u != c }
+priv fn is_lower(c: u32) -> bool { let u: u32 = std.text.upper_char(std.text.Char(c)); u != c || c == 0xdf }
+
+priv fn any_of(s: str, set: str) -> bool {
+    let c = first(s)
+    for d: u32 in set.chars() { if c == d { return true } }
+    false
+}
+
+/// Lines without the empty one after a final line break.
+priv fn lines_of(s: str) -> Vec<str> {
+    let all = std.text.split(s, "\n")
+    if all.len() > 0 && all[all.len() - 1].is_empty() { all.slice(0, all.len() - 1) } else { all }
+}
+
+priv fn reversed(v: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..v.len() { out.push(v[v.len() - 1 - i].clone()) }
+    out
+}
+
+priv fn lines_out(v: Vec<str>) -> complete_blood_work.kit.Out { complete_blood_work.kit.text(std.text.join(v, "\n")) }
+
+priv fn whole(n: u64) -> str { complete_blood_work.kit.pretty(n.to_f64(), 0) }
+
+priv fn plural(n: u64, word: str) -> str {
+    let shown = whole(n)
+    if n == 1 { "$shown $word" } else { "$shown ${word}s" }
+}
+
+priv fn is_cjk(c: u32) -> bool { (c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0x20000 && c <= 0x3ffff) }
+
+/// The words as a reader sees them: "don't" and "3.14" are one word each, and every Chinese
+/// or Japanese character counts on its own, as word processors do.
+priv fn words_of(s: str) -> Vec<str> {
+    let g = graphemes(s)
+    let out: Vec<str> = []
+    let word = ""
+    for i in 0..g.len() {
+        let c = first(g[i])
+        if is_cjk(c) {
+            if !word.is_empty() { out.push(word.clone()); word = "" }
+            out.push(g[i].clone())
+        } else if is_alnum(c) || c == '_' {
+            word.push(g[i])
+        } else if !word.is_empty() && any_of(g[i], "'’.-,‐‑") && i + 1 < g.len() && is_alnum(first(g[i + 1])) && !is_cjk(first(g[i + 1])) && (c != ',' || (is_digit(first(g[i - 1])) && is_digit(first(g[i + 1])))) {
+            word.push(g[i])
+        } else if !word.is_empty() {
+            out.push(word.clone())
+            word = ""
+        }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+priv fn is_digit(c: u32) -> bool { c >= '0' && c <= '9' }
+
+priv const ABBREVIATIONS: [str; 14] = ["mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "e.g", "i.e", "etc", "mt", "no"]
+
+/// Whether the dot at `i` belongs to an abbreviation or an initial instead of ending a sentence.
+priv fn abbreviated(g: Vec<str>, i: u64) -> bool {
+    if g[i] != "." { return false }
+    let before = ""
+    let j = i
+    while j > 0 && (is_letter(first(g[j - 1])) || g[j - 1] == ".") { j -= 1 }
+    for k in j..i { before.push(g[k]) }
+    let low = std.text.lower(before)
+    if low == "etc" || low == "no" { return i + 2 < g.len() && is_lower(first(g[i + 2])) }
+    for x in ABBREVIATIONS { if low == x { return true } }
+    before.len() == 1 && is_upper(first(before)) && before != "I"
+}
+
+/// Whether a sentence stops right after grapheme `i`.
+priv fn ends_sentence(g: Vec<str>, i: u64) -> bool {
+    if any_of(g[i], "。！？") { return true }
+    if !any_of(g[i], ".!?…؟।") { return false }
+    let j = i + 1
+    while j < g.len() && any_of(g[j], "\"'”’)]»") { j += 1 }
+    (j >= g.len() || is_space(first(g[j]))) && !abbreviated(g, i)
+}
+
+priv fn sentences_of(s: str) -> u64 {
+    let g = graphemes(s)
+    let n: u64 = 0
+    let words = false
+    for i in 0..g.len() {
+        if is_alnum(first(g[i])) { words = true }
+        let blank = first(g[i]) == 10 && i + 1 < g.len() && first(g[i + 1]) == 10
+        if words && (ends_sentence(g, i) || blank) { n += 1; words = false }
+    }
+    if words { n + 1 } else { n }
+}
+
+/// Blank lines separate paragraphs. Without any, every line is one.
+priv fn paragraphs_of(s: str) -> u64 {
+    let lines = std.text.split(s.trim(), "\n")
+    let blank = false
+    for l in lines { if l.trim().is_empty() { blank = true } }
+    let n: u64 = 0
+    let inside = false
+    for l in lines {
+        if l.trim().is_empty() { inside = false; continue }
+        if !inside || !blank { n += 1 }
+        inside = true
+    }
+    n
+}
+
+priv fn spoken(seconds: u64) -> str {
+    if seconds < 60 { "$seconds sec" }
+    else if seconds % 60 == 0 { "${seconds / 60} min" }
+    else { "${seconds / 60} min ${seconds % 60} sec" }
+}
+
+priv fn count_text(s: str, show: str) -> complete_blood_work.kit.Out {
+    let g = graphemes(s)
+    let words = words_of(s).len()
+    let visible: u64 = 0
+    for x in g { if !is_space(first(x)) { visible += 1 } }
+    let chars = g.len()
+    let sentences = sentences_of(s)
+    let paragraphs = paragraphs_of(s)
+    let lines = lines_of(s)
+    let empty: u64 = 0
+    let longest: u64 = 0
+    for l in lines {
+        if l.trim().is_empty() { empty += 1 }
+        longest = std.num.max(longest, std.text.grapheme_count(l))
+    }
+    let reading = (words * 60 + 237) / 238
+    let speaking = (words * 60 + 129) / 130
+    let per = if sentences == 0 { "0" } else { complete_blood_work.kit.pretty(words.to_f64() / sentences.to_f64(), 1) }
+    let head = match show {
+        "Characters" => plural(chars, "character")
+        "Sentences" => plural(sentences, "sentence")
+        "Paragraphs" => plural(paragraphs, "paragraph")
+        "Lines" => plural(lines.len(), "line")
+        "Reading time" => spoken(reading)
+        _ => plural(words, "word")
+    }
+    let out = complete_blood_work.kit.answer(head)
+    let all = show == "Everything"
+    if all || show == "Words" { out.row("Words", whole(words)) }
+    if all || show == "Characters" {
+        out.row("Characters", whole(chars))
+        out.row("Without spaces", whole(visible))
+        out.row("Size in bytes (UTF-8)", whole(s.len()))
+    }
+    if show == "Characters" { out.row("Unicode code points", whole(scalars(s).len())) }
+    if all || show == "Sentences" { out.row("Sentences", whole(sentences)) }
+    if show == "Sentences" {
+        out.row("Words per sentence", per)
+        if words > 0 && sentences > 0 { out.row("Reading ease (English, 0 to 100)", complete_blood_work.kit.pretty(reading_ease(words_of(s), sentences), 0)) }
+    }
+    if all || show == "Paragraphs" { out.row("Paragraphs", whole(paragraphs)) }
+    if show == "Paragraphs" && paragraphs > 0 { out.row("Words per paragraph", complete_blood_work.kit.pretty(words.to_f64() / paragraphs.to_f64(), 1)) }
+    if all || show == "Lines" { out.row("Lines", whole(lines.len())) }
+    if show == "Lines" {
+        out.row("Empty lines", whole(empty))
+        out.row("Longest line", plural(longest, "character"))
+    }
+    if all || show == "Reading time" {
+        out.row("Reading time", spoken(reading))
+        out.row("Saying it out loud", spoken(speaking))
+    }
+    out
+}
+
+/// Flesch reading ease, with syllables guessed from the vowels.
+priv fn reading_ease(words: Vec<str>, sentences: u64) -> f64 {
+    let syllables: u64 = 0
+    for w in words {
+        let n: u64 = 0
+        let vowel = false
+        let low = std.text.lower(w)
+        for c: u32 in low.chars() {
+            let now = any_of(one(c), "aeiouyàâäéèêëîïôöùûü")
+            if now && !vowel { n += 1 }
+            vowel = now
+        }
+        if n > 1 && low.ends_with("e") && !low.ends_with("le") { n -= 1 }
+        syllables += std.num.max(n, 1)
+    }
+    let score = 206.835 - 1.015 * words.len().to_f64() / sentences.to_f64() - 84.6 * syllables.to_f64() / words.len().to_f64()
+    std.num.clamp(score, 0.0, 100.0)
+}
+
+priv const COMMON_WORDS: str = " the a an and or but of to in on at for with from by as is are was were be been it its this that these those i you he she we they them his her our your my me not no so if then than there here have has had do does did will would can could "
+
+priv fn repeated_words(s: str) -> complete_blood_work.kit.Out {
+    let words = [std.text.lower(w) for w in words_of(s)]
+    // Doubles only count when nothing but space sits between the two.
+    let doubles: Vec<str> = []
+    let g = graphemes(s)
+    let last = ""
+    let word = ""
+    let clean = true
+    for i in 0..g.len() + 1 {
+        let inside = i < g.len() && (is_alnum(first(g[i])) || (!word.is_empty() && any_of(g[i], "'’-") && i + 1 < g.len() && is_alnum(first(g[i + 1]))))
+        if inside { word.push(g[i]); continue }
+        if !word.is_empty() {
+            let low = std.text.lower(word)
+            if clean && low == last && is_letter(first(low)) { doubles.push("$low $low") }
+            last = low
+            word = ""
+            clean = true
+        }
+        if i < g.len() && !is_space(first(g[i])) { clean = false }
+    }
+    let counts: Map<str, u64> = Map.new()
+    for w in words {
+        if COMMON_WORDS.contains(" $w ") { continue }
+        counts.insert(w.clone(), (counts.lookup(w) ?? 0) + 1)
+    }
+    let top: Vec<(str, u64)> = []
+    for w in words {
+        if counts.remove(w) is .Some(n) { if n > 1 { top.push((w.clone(), n)) } }
+    }
+    top.sort_by { x, y => if x.1 == y.1 { std.text.cmp(x.0, y.0) } else { y.1.cmp(x.1) } }
+    let out = complete_blood_work.kit.answer(if doubles.is_empty() { "No accidental doubles" } else { plural(doubles.len(), "accidental double") })
+    if !doubles.is_empty() { out.text = std.text.join(doubles, "\n") }
+    for i in 0..std.num.min(top.len(), 15) { out.row(top[i].0, plural(top[i].1, "time")) }
+    out.noted("Very common words like \"the\" are left out of the list.")
+}
+
+priv fn repeated_phrases(s: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let parts: Vec<Vec<str>> = []
+    let piece = ""
+    for x in graphemes(s) {
+        if any_of(x, ".!?;:,…。！？()\"“”") || first(x) == 10 { parts.push(words_of(piece)); piece = "" } else { piece.push(x) }
+    }
+    parts.push(words_of(piece))
+    let total: u64 = 0
+    for p in parts { total += p.len() }
+    if total > 20000 { fail complete_blood_work.kit.wrong("text", "That is a lot of text. Please paste 20,000 words or fewer.") }
+    let found: Vec<(str, u64)> = []
+    for back in 0..7 {
+        let size = 8 - back
+        let order: Vec<str> = []
+        let counts: Map<str, u64> = Map.new()
+        for p in parts {
+            if p.len() < size { continue }
+            for i in 0..p.len() - size + 1 {
+                let key = std.text.lower(std.text.join(p.slice(i, i + size), " "))
+                let n = counts.lookup(key) ?? 0
+                if n == 0 { order.push(key.clone()) }
+                counts.insert(key, n + 1)
+            }
+        }
+        for key in order {
+            let n = counts.lookup(key) ?? 0
+            if n < 2 { continue }
+            // A shorter phrase that only ever appears inside a longer one adds nothing.
+            let covered = false
+            for f in found { if f.1 >= n && " ${f.0} ".contains(" $key ") { covered = true } }
+            if !covered { found.push((key.clone(), n)) }
+        }
+    }
+    found.sort_by { x, y => y.1.cmp(x.1) }
+    let out = complete_blood_work.kit.answer(if found.is_empty() { "No repeated phrases" } else { plural(found.len(), "repeated phrase") })
+    for i in 0..std.num.min(found.len(), 30) { out.row(found[i].0, plural(found[i].1, "time")) }
+    out
+}
+
+// ---- capitals ----
+
+priv fn upper(s: str) -> str { std.text.upper(s.replace("ß", "ss")) }
+
+/// Lowercase, with the Greek sigma that ends a word written the way it should be.
+priv fn lower(s: str) -> str {
+    let low = std.text.lower(s)
+    if !low.contains("σ") { return low }
+    let c = scalars(low)
+    let out = ""
+    for i in 0..c.len() {
+        let last = c[i] == 0x3c3 && i > 0 && is_letter(c[i - 1]) && (i + 1 >= c.len() || !is_letter(c[i + 1]))
+        put(mut out, if last { 0x3c2 } else { c[i] })
+    }
+    out
+}
+
+priv fn capitalized(word: str) -> str {
+    if word.is_empty() { return "" }
+    let end = std.text.next_grapheme(word, 0)
+    "${std.text.upper(word[0..end].clone())}${word[end..word.len()]}"
+}
+
+priv fn has_lower(s: str) -> bool {
+    for c: u32 in s.chars() { if is_lower(c) { return true } }
+    false
+}
+
+/// NASA, iPhone and McDonald keep the capitals they came with.
+priv fn has_inner_capital(word: str) -> bool {
+    let c = scalars(word)
+    for i in 1..c.len() { if is_upper(c[i]) { return true } }
+    false
+}
+
+/// The text cut into words (letters, digits and inner apostrophes) and whatever lies between.
+priv fn word_runs(s: str) -> Vec<(str, bool)> {
+    let g = graphemes(s)
+    let out: Vec<(str, bool)> = []
+    let run = ""
+    let word = false
+    for i in 0..g.len() {
+        let now = is_alnum(first(g[i])) || (word && !run.is_empty() && any_of(g[i], "'’.") && i + 1 < g.len() && is_alnum(first(g[i + 1])))
+        if now != word && !run.is_empty() { out.push((run.clone(), word)); run = "" }
+        word = now
+        run.push(g[i])
+    }
+    if !run.is_empty() { out.push((run, word)) }
+    out
+}
+
+priv const SMALL_WORDS: str = " a an and as at but by for from if in into nor of on or per the to up via vs with "
+
+priv fn headline(s: str, sentence: bool) -> str {
+    let shouting = !has_lower(s)
+    let runs = word_runs(s)
+    let last: u64 = 0
+    for i in 0..runs.len() { if runs[i].1 { last = i } }
+    let out = ""
+    let start = true
+    for i in 0..runs.len() {
+        let piece = runs[i].0.clone()
+        if !runs[i].1 {
+            let g = graphemes(piece)
+            for k in 0..g.len() {
+                if first(g[k]) == 10 { start = true }
+                let stop = any_of(g[k], if sentence { ".!?…" } else { ".!?…:" })
+                if stop && (k + 1 >= g.len() || is_space(first(g[k + 1])) || any_of(g[k + 1], "\"'”’)]")) {
+                    let short = k == 0 && g[k] == "." && i > 0 && is_abbreviation(runs[i - 1].0)
+                    if !short { start = true }
+                }
+            }
+            out.push(piece)
+            continue
+        }
+        let word = if !shouting && has_inner_capital(piece) { piece.clone() } else {
+            let low = lower(piece)
+            if sentence {
+                if low == "i" || low.starts_with("i'") || low.starts_with("i’") { capitalized(low) }
+                else if start { capitalized(low) }
+                else { low }
+            } else if !start && i != last && SMALL_WORDS.contains(" $low ") { low }
+            else { capitalized(low) }
+        }
+        out.push(word)
+        start = false
+    }
+    out
+}
+
+priv fn is_abbreviation(word: str) -> bool {
+    let low = std.text.lower(word)
+    for x in ["mr", "mrs", "ms", "dr", "prof", "e.g", "i.e", "vs", "st"] { if low == x { return true } }
+    word.len() == 1 && is_upper(first(word)) && word != "I"
+}
+
+/// The words of a name such as "parseHTTPResponse v2" for the programmers' styles.
+priv fn name_words(line: str) -> Vec<str> {
+    let g = graphemes(line)
+    let out: Vec<str> = []
+    let word = ""
+    for i in 0..g.len() {
+        let c = first(g[i])
+        if any_of(g[i], "'’") && !word.is_empty() && i + 1 < g.len() && is_letter(first(g[i + 1])) { continue }
+        let apart = is_space(c) || c == 0x200b || (c < 128 && !is_alnum(c)) || any_of(g[i], "‘’“”«»‐‑‒–—―…·•¿¡、。，！？：；（）")
+        if apart {
+            if !word.is_empty() { out.push(word.clone()); word = "" }
+            continue
+        }
+        if !word.is_empty() && is_upper(c) {
+            let p = first(g[i - 1])
+            let next_small = i + 1 < g.len() && is_lower(first(g[i + 1]))
+            if is_lower(p) || (next_small && (is_upper(p) || is_digit(p))) { out.push(word.clone()); word = "" }
+        }
+        word.push(g[i])
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+priv fn code_case(line: str, to: str) -> str {
+    let w = name_words(line)
+    match to {
+        "camelCase" | "PascalCase" => {
+            let out = ""
+            for i in 0..w.len() { out.push(if i == 0 && to == "camelCase" { lower(w[i]) } else { capitalized(lower(w[i])) }) }
+            out
+        }
+        "CONSTANT_CASE" => std.text.join([upper(x) for x in w], "_")
+        _ => std.text.join([lower(x) for x in w], match to { "snake_case" => "_", "kebab-case" => "-", "dot.case" => ".", _ => "/" })
+    }
+}
+
+priv fn change_case(s: str, to: str) -> str {
+    match to {
+        "UPPERCASE" => upper(s)
+        "lowercase" => lower(s)
+        "Title Case" => headline(s, false)
+        "Sentence case" => headline(s, true)
+        _ => std.text.join([code_case(l, to) for l in std.text.split(s, "\n")], "\n")
+    }
+}
+
+// ---- accents ----
+
+/// For each combining mark, the letters it goes on and the single characters that result.
+priv fn accents() -> Vec<(u32, str, str)> {
+    [
+        (0x300, "AEIOUaeiouÜüNnĒēŌōWwÂâĂăÊêÔôƠơƯưYy", "ÀÈÌÒÙàèìòùǛǜǸǹḔḕṐṑẀẁẦầẰằỀềỒồỜờỪừỲỳ"),
+        (0x301, "AEIOUYaeiouyCcLlNnRrSsZzÜüGgÅåÆæØøÇçĒēÏïKkMmÕõŌōPpŨũWwÂâĂăÊêÔôƠơƯư", "ÁÉÍÓÚÝáéíóúýĆćĹĺŃńŔŕŚśŹźǗǘǴǵǺǻǼǽǾǿḈḉḖḗḮḯḰḱḾḿṌṍṒṓṔṕṸṹẂẃẤấẮắẾếỐốỚớỨứ"),
+        (0x302, "AEIOUaeiouCcGgHhJjSsWwYyZzẠạẸẹỌọ", "ÂÊÎÔÛâêîôûĈĉĜĝĤĥĴĵŜŝŴŵŶŷẐẑẬậỆệỘộ"),
+        (0x303, "ANOanoIiUuVvÂâĂăEeÊêÔôƠơƯưYy", "ÃÑÕãñõĨĩŨũṼṽẪẫẴẵẼẽỄễỖỗỠỡỮữỸỹ"),
+        (0x304, "AaEeIiOoUuÜüÄäȦȧÆæǪǫÖöÕõȮȯYyGgḶḷṚṛ", "ĀāĒēĪīŌōŪūǕǖǞǟǠǡǢǣǬǭȪȫȬȭȰȱȲȳḠḡḸḹṜṝ"),
+        (0x306, "AaEeGgIiOoUuȨȩẠạ", "ĂăĔĕĞğĬĭŎŏŬŭḜḝẶặ"),
+        (0x307, "CcEeGgIZzAaOoBbDdFfHhMmNnPpRrSsŚśŠšṢṣTtWwXxYyſ", "ĊċĖėĠġİŻżȦȧȮȯḂḃḊḋḞḟḢḣṀṁṄṅṖṗṘṙṠṡṤṥṦṧṨṩṪṫẆẇẊẋẎẏẛ"),
+        (0x308, "AEIOUaeiouyYHhÕõŪūWwXxt", "ÄËÏÖÜäëïöüÿŸḦḧṎṏṺṻẄẅẌẍẗ"),
+        (0x309, "AaÂâĂăEeÊêIiOoÔôƠơUuƯưYy", "ẢảẨẩẲẳẺẻỂểỈỉỎỏỔổỞởỦủỬửỶỷ"),
+        (0x30a, "AaUuwy", "ÅåŮůẘẙ"),
+        (0x30b, "OoUu", "ŐőŰű"),
+        (0x30c, "CcDdEeLlNnRrSsTtZzAaIiOoUuÜüGgKkƷʒjHh", "ČčĎďĚěĽľŇňŘřŠšŤťŽžǍǎǏǐǑǒǓǔǙǚǦǧǨǩǮǯǰȞȟ"),
+        (0x30f, "AaEeIiOoRrUu", "ȀȁȄȅȈȉȌȍȐȑȔȕ"),
+        (0x311, "AaEeIiOoRrUu", "ȂȃȆȇȊȋȎȏȒȓȖȗ"),
+        (0x31b, "OoUu", "ƠơƯư"),
+        (0x323, "BbDdHhKkLlMmNnRrSsTtVvWwZzAaEeIiOoƠơUuƯưYy", "ḄḅḌḍḤḥḲḳḶḷṂṃṆṇṚṛṢṣṬṭṾṿẈẉẒẓẠạẸẹỊịỌọỢợỤụỰựỴỵ"),
+        (0x324, "Uu", "Ṳṳ"),
+        (0x325, "Aa", "Ḁḁ"),
+        (0x326, "SsTt", "ȘșȚț"),
+        (0x327, "CcGgKkLlNnRrSsTtEeDdHh", "ÇçĢģĶķĻļŅņŖŗŞşŢţȨȩḐḑḨḩ"),
+        (0x328, "AaEeIiUuOo", "ĄąĘęĮįŲųǪǫ"),
+        (0x32d, "DdEeLlNnTtUu", "ḒḓḘḙḼḽṊṋṰṱṶṷ"),
+        (0x32e, "Hh", "Ḫḫ"),
+        (0x330, "EeIiUu", "ḚḛḬḭṴṵ"),
+        (0x331, "BbDdKkLlNnRrTtZzh", "ḆḇḎḏḴḵḺḻṈṉṞṟṮṯẔẕẖ"),
+    ]
+}
+
+/// Each accented letter with the letter and the mark it is made of.
+priv fn accent_map() -> Map<u32, (u32, u32)> {
+    let out: Map<u32, (u32, u32)> = Map.new()
+    for t in accents() {
+        let bases = scalars(t.1)
+        let made = scalars(t.2)
+        for i in 0..bases.len() { out.insert(made[i], (bases[i], t.0)) }
+    }
+    out
+}
+
+/// Splits an accented letter into a plain letter followed by its marks.
+priv fn apart(map: Map<u32, (u32, u32)>, c: u32) -> Vec<u32> {
+    let base = c
+    let marks: Vec<u32> = []
+    while map.lookup(base) is .Some(p) { base = p.0; marks.push(p.1) }
+    let out: Vec<u32> = [base]
+    for i in 0..marks.len() { out.push(marks[marks.len() - 1 - i]) }
+    out
+}
+
+priv fn together(map: Map<u32, (u32, u32)>) -> Map<(u32, u32), u32> {
+    let out: Map<(u32, u32), u32> = Map.new()
+    for t in accents() {
+        let bases = scalars(t.1)
+        let made = scalars(t.2)
+        for i in 0..bases.len() { out.insert((bases[i], t.0), made[i]) }
+    }
+    out
+}
+
+priv fn slug(s: str, join: str) -> str {
+    let map = accent_map()
+    let low = std.text.lower(s).replace("ß", "ss").replace("æ", "ae").replace("œ", "oe").replace("ø", "o").replace("đ", "d").replace("ł", "l").replace("þ", "th").replace("ð", "d").replace("&", " and ")
+    let out = ""
+    let gap = false
+    let g = graphemes(low)
+    for i in 0..g.len() {
+        if any_of(g[i], "'’") && i > 0 && i + 1 < g.len() && is_letter(first(g[i + 1])) { continue }
+        if !is_alnum(first(g[i])) { gap = true; continue }
+        if gap && !out.is_empty() { out.push(join) }
+        gap = false
+        for c: u32 in g[i].chars() {
+            let parts = apart(map, c)
+            if parts[0] >= 0x250 { put(mut out, c) } else if !(parts[0] >= 0x300 && parts[0] <= 0x36f) { put(mut out, parts[0]) }
+        }
+    }
+    out
+}
+
+// ---- lines ----
+
+/// Compares runs of digits by size and everything else by letter, ignoring capitals and accents.
+priv fn natural(a: Vec<u32>, b: Vec<u32>) -> Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        if is_digit(a[i]) && is_digit(b[j]) {
+            let x = i
+            let y = j
+            while x < a.len() && is_digit(a[x]) { x += 1 }
+            while y < b.len() && is_digit(b[y]) { y += 1 }
+            while i + 1 < x && a[i] == '0' { i += 1 }
+            while j + 1 < y && b[j] == '0' { j += 1 }
+            if x - i != y - j { return (x - i).cmp(y - j) }
+            while i < x {
+                if a[i] != b[j] { return a[i].cmp(b[j]) }
+                i += 1
+                j += 1
+            }
+            continue
+        }
+        if a[i] != b[j] { return a[i].cmp(b[j]) }
+        i += 1
+        j += 1
+    }
+    (a.len() - i).cmp(b.len() - j)
+}
+
+priv fn sorted(v: Vec<str>, order: str) -> Vec<str> {
+    let map = accent_map()
+    let keyed: Vec<(Vec<u32>, str, u64)> = []
+    for line in v {
+        let key: Vec<u32> = []
+        for c: u32 in std.text.lower(line).chars() {
+            let base = apart(map, c)[0]
+            if !(base >= 0x300 && base <= 0x36f) { key.push(base) }
+        }
+        keyed.push((key, line.clone(), std.text.grapheme_count(line)))
+    }
+    let by_length = order == "Shortest first" || order == "Longest first"
+    keyed.sort_by { x, y =>
+        let byte = natural(x.0, y.0)
+        let tie = if byte == .Equal { std.text.cmp(x.1, y.1) } else { byte }
+        if by_length && x.2 != y.2 { x.2.cmp(y.2) } else { tie }
+    }
+    let out = [k.1.clone() for k in keyed]
+    if order == "Z to A" || order == "Longest first" { reversed(out) } else { out }
+}
+
+priv fn shuffled(v: Vec<str>) -> Vec<str> needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let order: Vec<u64> = []
+    for i in 0..v.len() { order.push(i) }
+    let left = v.len()
+    while left > 1 {
+        let .Ok(n) = try std.rand.below(std.rand.Bound(left)) else { fail complete_blood_work.kit.problem("macOS could not make a random number. Please try again.") }
+        left -= 1
+        let held = order[left]
+        order[left] = order[n]
+        order[n] = held
+    }
+    [v[i].clone() for i in order]
+}
+
+priv fn unique_lines(v: Vec<str>, nocase: bool) -> complete_blood_work.kit.Out {
+    let seen: Set<str> = Set.new()
+    let kept: Vec<str> = []
+    for l in v {
+        if seen.insert(if nocase { std.text.lower(l) } else { l.clone() }) { kept.push(l.clone()) }
+    }
+    let gone = v.len() - kept.len()
+    let out = lines_out(kept)
+    out.answer = "${plural(gone, "repeat")} removed"
+    out
+}
+
+priv fn squeeze(line: str) -> str {
+    let out = ""
+    let gap = false
+    for c: u32 in line.chars() {
+        if c == 32 || c == 9 || c == 0xa0 || c == 0x202f { gap = true; continue }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        put(mut out, c)
+    }
+    out
+}
+
+priv fn straight(s: str) -> str {
+    let out = ""
+    for c: u32 in s.chars() {
+        put(mut out, match c {
+            0x2018 | 0x2019 | 0x201a | 0x201b | 0x2032 => 39
+            0x201c | 0x201d | 0x201e | 0x201f | 0x2033 => 34
+            _ => c
+        })
+    }
+    out
+}
+
+priv fn clean(s: str, fix: str) -> str {
+    let all = fix == "Everything"
+    let out: Vec<str> = []
+    for l in std.text.split(s, "\n") {
+        let line = l.clone()
+        if all || fix == "Curly quotes" { line = straight(line) }
+        if all || fix == "Extra spaces" {
+            // Indentation is kept unless everything is being cleaned.
+            let lead: u64 = 0
+            while !all && lead < line.len() && (line.byte(lead) == 32 || line.byte(lead) == 9) { lead += 1 }
+            line = "${line[0..lead]}${squeeze(line[lead..line.len()].clone())}"
+        }
+        if all || fix == "Spaces at line ends" { line = line.trim().clone() }
+        if (all || fix == "Empty lines") && line.trim().is_empty() { continue }
+        out.push(line)
+    }
+    std.text.join(out, "\n")
+}
+
+/// The line without a number such as "3. ", "3) " or "3<tab>" at its start.
+priv fn unnumbered(line: str) -> str {
+    let i: u64 = 0
+    while i < line.len() && (line.byte(i) == 32 || line.byte(i) == 9) { i += 1 }
+    let digits = i
+    while i < line.len() && line.byte(i) >= '0' && line.byte(i) <= '9' { i += 1 }
+    if i == digits || i >= line.len() { return line.clone() }
+    let mark = line.byte(i)
+    if mark == 9 { return line[i + 1..line.len()].clone() }
+    if mark != '.' && mark != ')' && mark != ':' && mark != '|' { return line.clone() }
+    i += 1
+    if i >= line.len() { return "" }
+    if line.byte(i) == 32 || line.byte(i) == 9 { line[i + 1..line.len()].clone() } else { line.clone() }
+}
+
+priv fn number_lines(s: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let lines = lines_of(s)
+    if a.get("action") == "Remove" { return lines_out([unnumbered(l) for l in lines]) }
+    let n = a.whole("first", 0, 1000000000)?
+    let out: Vec<str> = []
+    for l in lines { out.push("$n. $l"); n += 1 }
+    lines_out(out)
+}
+
+priv fn wrap(s: str, width: u64) -> str {
+    let out: Vec<str> = []
+    for para in std.text.split(s, "\n") {
+        let line = ""
+        let used: u64 = 0
+        for word in std.text.split(para, " ") {
+            if word.is_empty() { continue }
+            let g = graphemes(word)
+            if used > 0 && used + 1 + g.len() > width { out.push(line.clone()); line = ""; used = 0 }
+            if used > 0 { line.push(" "); used += 1 }
+            for x in g {
+                if used >= width { out.push(line.clone()); line = ""; used = 0 }
+                line.push(x)
+                used += 1
+            }
+        }
+        out.push(line)
+    }
+    std.text.join(out, "\n")
+}
+
+// ---- patterns ----
+
+priv fn pattern(source: str) -> regex.Pike fails { complete_blood_work.kit.Problem } {
+    let built = try regex.pike_unicode(source)
+    match built {
+        .Ok(p) => p
+        .Err(e) => fail complete_blood_work.kit.wrong("find", "That pattern cannot be used: ${e.why}.")
+    }
+}
+
+priv fn literally(s: str) -> str {
+    let out = ""
+    for c: u32 in s.chars() {
+        if any_of(one(c), "\\.+*?()|[]{}^$") { out.push("\\") }
+        put(mut out, c)
+    }
+    out
+}
+
+priv fn glued(s: str, lo: u64, hi: u64) -> bool { (word_before(s, lo) && word_after(s, lo)) || (word_after(s, hi) && word_before(s, hi)) }
+
+priv fn find_replace(s: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let find = a.get("find")
+    if find.is_empty() { return complete_blood_work.kit.text(s).noted("Type what to find.") }
+    let is_pattern = a.on("regex")
+    let source = if is_pattern { find.clone() } else { literally(find) }
+    let flags = if a.on("nocase") { "(?im)" } else { "(?m)" }
+    let p = pattern("$flags$source")?
+    let w = p.work()
+    let hits = regex.captures_all_bytes(p, mut w, s)
+    let replacement = a.get("replace")
+    let template = if is_pattern { replacement.replace("\\n", "\n").replace("\\t", "\t") } else { replacement.clone() }
+    let out = ""
+    let done: u64 = 0
+    let n: u64 = 0
+    for i in 0..hits.len() {
+        let hit = hits.get(i)
+        let .Some(span) = hit.get(0) else { continue }
+        if a.on("words") && glued(s, span.lo, span.hi) { continue }
+        out.push(s[done..span.lo].clone())
+        if is_pattern {
+            let made = regex.expand_template(template, s, hit)
+            out.push(std.text.from_utf8_lossy(made.view_of()))
+        } else {
+            out.push(template)
+        }
+        done = span.hi
+        n += 1
+        if out.len() > 5000000 { fail complete_blood_work.kit.wrong("replace", "The result would be too large. Try a shorter replacement.") }
+    }
+    out.push(s[done..s.len()].clone())
+    let result = complete_blood_work.kit.text(out)
+    result.answer = "${plural(n, "match").replace("matchs", "matches")} replaced"
+    result
+}
+
+priv fn matches(source: str, s: str) -> Vec<(u64, u64)> fails { complete_blood_work.kit.Problem } {
+    let p = pattern(source)?
+    let w = p.work()
+    let hits = regex.captures_all_bytes(p, mut w, s)
+    let out: Vec<(u64, u64)> = []
+    for i in 0..hits.len() {
+        if hits.get(i).get(0) is .Some(span) { out.push((span.lo, span.hi)) }
+    }
+    out
+}
+
+priv fn before_is(s: str, at: u64, set: str) -> bool { at > 0 && any_of(s[std.text.prev_grapheme(s, at)..at].clone(), set) }
+priv fn word_before(s: str, at: u64) -> bool { at > 0 && is_alnum(first(s[std.text.prev_grapheme(s, at)..at].clone())) }
+priv fn word_after(s: str, at: u64) -> bool { at < s.len() && is_alnum(char_at(s, at)) }
+priv fn digit_at(s: str, at: u64) -> bool { at < s.len() && s.byte(at) >= '0' && s.byte(at) <= '9' }
+
+priv fn emails(s: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let found: Vec<str> = []
+    let part = "[\\p{L}\\p{M}\\p{N}]"
+    for m in matches("[\\p{L}\\p{M}\\p{N}._%+'-]+@(?:$part(?:[\\p{L}\\p{M}\\p{N}-]*$part)?\\.)+(?:xn--[a-zA-Z0-9-]+|\\p{L}[\\p{L}\\p{M}]+)", s)? {
+        let x = s[m.0..m.1].clone()
+        while x.starts_with(".") || x.starts_with("'") || x.starts_with("-") { x = x[1..x.len()].clone() }
+        let low = std.text.lower(x)
+        // Picture names such as icon@2x.png look like addresses.
+        if x.starts_with("@") || low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".gif") || low.ends_with(".svg") || low.ends_with(".webp") { continue }
+        found.push(x)
+    }
+    found
+}
+
+priv fn trim_link(link: str) -> str {
+    let c = scalars(link)
+    let end = c.len()
+    while end > 0 {
+        let last = c[end - 1]
+        let open: u32 = match last { 41 => 40, 93 => 91, 125 => 123, _ => 0 }
+        if open != 0 {
+            let balance: i64 = 0
+            for i in 0..end {
+                if c[i] == open { balance += 1 }
+                if c[i] == last { balance -= 1 }
+            }
+            if balance >= 0 { break }
+        } else if !any_of(one(last), ".,;:!?'…*_~") { break }
+        end -= 1
+    }
+    let out = ""
+    for i in 0..end { put(mut out, c[i]) }
+    out
+}
+
+priv fn links(s: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let found: Vec<str> = []
+    for m in matches("(?i)(?:https?://|ftp://|www\\.)[^\\s<>\"`|“”「」『』（）。，、]+", s)? {
+        if word_before(s, m.0) || before_is(s, m.0, "@") { continue }
+        let x = trim_link(s[m.0..m.1].clone())
+        let low = std.text.lower(x)
+        if low.ends_with("://") || low == "www" { continue }
+        found.push(x)
+    }
+    found
+}
+
+priv fn digits_in(s: str) -> u64 {
+    let n: u64 = 0
+    for c: u32 in s.chars() { if is_digit(c) { n += 1 } }
+    n
+}
+
+priv fn whole_match(source: str, s: str) -> bool fails { complete_blood_work.kit.Problem } {
+    let m = matches("^(?:$source)$", s)?
+    m.len() == 1
+}
+
+priv fn phones(s: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let found: Vec<str> = []
+    for m in matches("(?:\\+ ?)?(?:\\([0-9]+\\)|[0-9]+)(?:(?:[ \\x{a0}./-]| - )?(?:\\([0-9]+\\)|[0-9]+))*", s)? {
+        let x = s[m.0..m.1].clone()
+        let n = digits_in(x)
+        if n < 7 || n > 15 { continue }
+        if word_before(s, m.0) || before_is(s, m.0, "#$€£¥_/.,:-=") || word_after(s, m.1) { continue }
+        if m.1 + 1 < s.len() && (s.byte(m.1) == '.' || s.byte(m.1) == ',' || s.byte(m.1) == ':') && digit_at(s, m.1 + 1) { continue }
+        let marked = x.starts_with("+") || x.contains("(")
+        if !marked {
+            // Dates, year ranges, internet addresses and grouped amounts are not phone numbers.
+            if whole_match("[0-9]{4}[-/. ][0-9]{1,2}[-/. ][0-9]{1,2}(?: [0-9]+)?", x)? || whole_match("[0-9]{1,2}[-/. ][0-9]{1,2}[-/. ][0-9]{4}(?: [0-9]+)?", x)? { continue }
+            if whole_match("(?:19|20)[0-9]{2} ?[-/] ?(?:19|20)[0-9]{2}", x)? || whole_match("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?:/[0-9]+)?", x)? { continue }
+            if whole_match("[1-9][0-9]{0,2}(?:[ .][0-9]{3})+", x)? { continue }
+            if digits_in(x) == x.len() && !(x.starts_with("0") && n >= 9 && n <= 11) { continue }
+        }
+        found.push(x)
+    }
+    found
+}
+
+priv fn numbers(s: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let found: Vec<str> = []
+    for m in matches("[-+−]?(?:[0-9]+(?:\\.[0-9]+){2,}|(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|\\.[0-9]+)", s)? {
+        let x = s[m.0..m.1].clone()
+        let start = m.0
+        let signed = x.starts_with("-") || x.starts_with("+") || x.starts_with("−")
+        // In "10-20" the dash is not a minus sign.
+        if signed && word_before(s, start) {
+            start += if x.starts_with("−") { 3 } else { 1 }
+            x = s[start..m.1].clone()
+        }
+        if word_before(s, start) || before_is(s, start, "_") { continue }
+        if std.text.split(x, ".").len() > 2 { continue }
+        found.push(x)
+    }
+    found
+}
+
+priv fn tags(s: str, mention: bool) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let found: Vec<str> = []
+    let source = if mention {
+        "@[\\p{L}\\p{M}\\p{N}_]+(?:[.-][\\p{L}\\p{M}\\p{N}_]+)*(?:@[\\p{L}\\p{N}-]+(?:\\.[\\p{L}\\p{N}-]+)+)?"
+    } else {
+        "[#＃][\\p{L}\\p{M}\\p{N}_\\x{200c}]+"
+    }
+    for m in matches(source, s)? {
+        let x = s[m.0..m.1].clone()
+        if word_before(s, m.0) || before_is(s, m.0, if mention { "_.@/+-" } else { "_&/#＃" }) { continue }
+        let letter = false
+        for c: u32 in x.chars() { if is_letter(c) { letter = true } }
+        if !mention && !letter { continue }
+        found.push(x)
+    }
+    found
+}
+
+priv fn once(v: Vec<str>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for x in v { if seen.insert(std.text.lower(x)) { out.push(x.clone()) } }
+    out
+}
+
+priv fn extract(s: str, what: str, unique: bool) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let found = match what {
+        "Email addresses" => emails(s)?
+        "Web links" => links(s)?
+        "Phone numbers" => phones(s)?
+        "Numbers" => numbers(s)?
+        "Hashtags" => tags(s, false)?
+        _ => tags(s, true)?
+    }
+    let kept = if unique && what != "Numbers" { once(found) } else { found }
+    let count = kept.len()
+    let out = lines_out(kept)
+    out.answer = if count == 0 { "Nothing found" } else { "$count found" }
+    out
+}
+
+// ---- comparing ----
+
+priv const MOST_CELLS: u64 = 4000000
+
+priv fn line_key(line: str, nocase: bool, nospace: bool) -> str {
+    let x = if nospace { squeeze(line) } else { line.clone() }
+    if nocase { std.text.lower(x) } else { x }
+}
+
+priv fn compare(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let left = lines_of(a.get("before").replace("\r\n", "\n"))
+    let right = lines_of(a.get("after").replace("\r\n", "\n"))
+    let x = [line_key(l, a.on("nocase"), a.on("nospace")) for l in left]
+    let y = [line_key(l, a.on("nocase"), a.on("nospace")) for l in right]
+    let head: u64 = 0
+    while head < x.len() && head < y.len() && x[head] == y[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < x.len() - head && tail < y.len() - head && x[x.len() - 1 - tail] == y[y.len() - 1 - tail] { tail += 1 }
+    let n = x.len() - head - tail
+    let m = y.len() - head - tail
+    if n > 0 && m > 0 && n > MOST_CELLS / m {
+        fail complete_blood_work.kit.problem("These texts are too long and too different to compare here. Compare a smaller part.")
+    }
+    // table[i][j] is how many lines the two middles still share from i and j on.
+    let w = m + 1
+    let table: Vec<u32> = Vec.filled((n + 1) * w, 0)
+    for bi in 0..n {
+        let i = n - 1 - bi
+        for bj in 0..m {
+            let j = m - 1 - bj
+            table[i * w + j] = if x[head + i] == y[head + j] { table[(i + 1) * w + j + 1] + 1 } else { std.num.max(table[(i + 1) * w + j], table[i * w + j + 1]) }
+        }
+    }
+    let marks: Vec<u8> = []
+    let shown: Vec<str> = []
+    for i in 0..head { marks.push(' '); shown.push(left[i].clone()) }
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < n || j < m {
+        if i < n && j < m && x[head + i] == y[head + j] {
+            marks.push(' ')
+            shown.push(left[head + i].clone())
+            i += 1
+            j += 1
+        } else if i < n && (j >= m || table[(i + 1) * w + j] >= table[i * w + j + 1]) {
+            marks.push('-')
+            shown.push(left[head + i].clone())
+            i += 1
+        } else {
+            marks.push('+')
+            shown.push(right[head + j].clone())
+            j += 1
+        }
+    }
+    for k in 0..tail { marks.push(' '); shown.push(left[left.len() - tail + k].clone()) }
+    let added: u64 = 0
+    let removed: u64 = 0
+    for c in marks {
+        if c == '+' { added += 1 }
+        if c == '-' { removed += 1 }
+    }
+    let out = complete_blood_work.kit.answer(if added + removed == 0 { "No differences" } else { "$added added, $removed removed" })
+    if added + removed > 0 { out.text = unified(marks, shown) }
+    out.row("Lines added", "$added")
+    out.row("Lines removed", "$removed")
+    out.row("Lines the same", "${marks.len() - added - removed}")
+    out
+}
+
+/// The changes with three unchanged lines around each, in the form programmers know.
+priv fn unified(marks: Vec<u8>, lines: Vec<str>) -> str {
+    let near: Vec<bool> = Vec.filled(marks.len(), false)
+    for i in 0..marks.len() {
+        if marks[i] == ' ' { continue }
+        let from = if i > 3 { i - 3 } else { 0 }
+        for k in from..std.num.min(i + 4, marks.len()) { near[k] = true }
+    }
+    let out: Vec<str> = []
+    let old: u64 = 0
+    let new: u64 = 0
+    let i: u64 = 0
+    while i < marks.len() {
+        if !near[i] { old += 1; new += 1; i += 1; continue }
+        let end = i
+        let olds: u64 = 0
+        let news: u64 = 0
+        while end < marks.len() && near[end] {
+            if marks[end] != '+' { olds += 1 }
+            if marks[end] != '-' { news += 1 }
+            end += 1
+        }
+        let first_old = if olds == 0 { old } else { old + 1 }
+        let first_new = if news == 0 { new } else { new + 1 }
+        out.push("@@ -$first_old,$olds +$first_new,$news @@")
+        for k in i..end {
+            out.push("${if marks[k] == '+' { "+" } else if marks[k] == '-' { "-" } else { " " }}${lines[k]}")
+        }
+        old += olds
+        new += news
+        i = end
+    }
+    std.text.join(out, "\n")
+}
+
+// ---- hidden characters ----
+
+priv fn invisible_name(c: u32) -> (str, str) {
+    match c {
+        9 => ("→", "Tabs")
+        13 => ("␍", "Windows line endings")
+        32 => ("·", "Spaces")
+        0xa0 => ("⟨NBSP⟩", "No-break spaces")
+        0xad => ("⟨SHY⟩", "Soft hyphens")
+        0x200b => ("⟨ZWSP⟩", "Zero-width spaces")
+        0x200c => ("⟨ZWNJ⟩", "Zero-width non-joiners")
+        0x200d => ("⟨ZWJ⟩", "Zero-width joiners")
+        0x2060 => ("⟨WJ⟩", "Word joiners")
+        0xfeff => ("⟨BOM⟩", "Byte order marks")
+        0x200e => ("⟨LRM⟩", "Left-to-right marks")
+        0x200f => ("⟨RLM⟩", "Right-to-left marks")
+        0x2028 => ("⟨LS⟩", "Line separators")
+        0x2029 => ("⟨PS⟩", "Paragraph separators")
+        _ => {
+            if (c >= 0x2000 && c <= 0x200a) || c == 0x202f || c == 0x205f || c == 0x3000 { ("⟨SP⟩", "Unusual spaces") }
+            else if (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { ("⟨BIDI⟩", "Text direction controls") }
+            else if c < 32 && c != 10 || (c >= 0x7f && c < 0xa0) { ("⟨CTRL⟩", "Control characters") }
+            else { ("", "") }
+        }
+    }
+}
+
+priv fn show_invisible(s: str) -> complete_blood_work.kit.Out {
+    let shown = ""
+    let names: Vec<str> = []
+    let counts: Map<str, u64> = Map.new()
+    let odd: u64 = 0
+    for g in graphemes(s) {
+        // The joiner inside an emoji such as a family is meant to be there.
+        let emoji = first(g) >= 0x2600 && g.len() > 4
+        for c: u32 in g.chars() {
+            if c == 10 { shown.push("¶\n"); continue }
+            let mark = invisible_name(c)
+            if mark.0.is_empty() || (c == 0x200d && emoji) { put(mut shown, c); continue }
+            shown.push(mark.0)
+            let n = counts.lookup(mark.1) ?? 0
+            if n == 0 { names.push(mark.1.clone()) }
+            counts.insert(mark.1.clone(), n + 1)
+            if c != 32 { odd += 1 }
+        }
+    }
+    let out = complete_blood_work.kit.answer(if odd == 0 { "Nothing unusual" } else { "${plural(odd, "hidden character")}" })
+    out.text = shown
+    for name in names { out.row(name, "${counts.lookup(name) ?? 0}") }
+    out
+}
+
+// ---- filler text ----
+
+priv const LATIN: str = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua enim ad minim veniam quis nostrud exercitation ullamco laboris nisi aliquip ex ea commodo consequat duis aute irure in reprehenderit voluptate velit esse cillum eu fugiat nulla pariatur excepteur sint occaecat cupidatat non proident sunt culpa qui officia deserunt mollit anim id est laborum"
+
+priv fn draw(mut seed: u64, below: u64) -> u64 {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    (seed / 65536) % below
+}
+
+priv fn sentence(words: Vec<str>, mut seed: u64) -> str {
+    let n = 6 + draw(mut seed, 9)
+    let out: Vec<str> = []
+    for _i in 0..n { out.push(words[draw(mut seed, words.len())].clone()) }
+    if n > 9 { let at = 3 + draw(mut seed, 4); out[at] = "${out[at]}," }
+    "${capitalized(std.text.join(out, " "))}."
+}
+
+priv fn lorem(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let unit = a.get("unit")
+    let count = a.whole("count", 1, if unit == "words" { 10000 } else if unit == "sentences" { 1000 } else { 100 })?.to_u64()
+    let words = std.text.split(LATIN, " ")
+    let seed: u64 = 7
+    let opening = "Lorem ipsum dolor sit amet, consectetur adipiscing elit."
+    if unit == "words" {
+        let out: Vec<str> = []
+        for i in 0..count { out.push(words[if i < 8 { i } else { draw(mut seed, words.len()) }].clone()) }
+        return complete_blood_work.kit.text(std.text.join(out, " "))
+    }
+    if unit == "sentences" {
+        let out: Vec<str> = [opening.clone()]
+        for _i in 1..count { out.push(sentence(words, mut seed)) }
+        return complete_blood_work.kit.text(std.text.join(out, " "))
+    }
+    let paragraphs: Vec<str> = []
+    for p in 0..count {
+        let out: Vec<str> = []
+        if p == 0 { out.push(opening.clone()) }
+        let n = 4 + draw(mut seed, 3)
+        while out.len() < n { out.push(sentence(words, mut seed)) }
+        paragraphs.push(std.text.join(out, " "))
+    }
+    complete_blood_work.kit.text(std.text.join(paragraphs, "\n\n"))
+}
+
+// ---- HTML ----
+
+priv struct Node {
+    /// Empty for text.
+    tag: str = ""
+    text: str = ""
+    closing: bool = false
+    href: str = ""
+    alt: str = ""
+}
+
+priv fn named_entity(name: str) -> Option<str> {
+    let known = [("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'"), ("nbsp", "\u{a0}"), ("copy", "©"), ("reg", "®"), ("trade", "™"), ("hellip", "…"), ("mdash", "—"), ("ndash", "–"), ("lsquo", "‘"), ("rsquo", "’"), ("ldquo", "“"), ("rdquo", "”"), ("euro", "€"), ("pound", "£"), ("yen", "¥"), ("cent", "¢"), ("deg", "°"), ("times", "×"), ("divide", "÷"), ("plusmn", "±"), ("middot", "·"), ("bull", "•"), ("laquo", "«"), ("raquo", "»"), ("larr", "←"), ("rarr", "→"), ("frac12", "½"), ("frac14", "¼"), ("sect", "§"), ("para", "¶"), ("iexcl", "¡"), ("iquest", "¿"), ("szlig", "ß"), ("aelig", "æ"), ("AElig", "Æ"), ("oslash", "ø"), ("Oslash", "Ø"), ("oelig", "œ"), ("shy", "\u{ad}"), ("zwj", "\u{200d}"), ("zwnj", "\u{200c}")]
+    for k in known { if k.0 == name { return .Some(k.1.clone()) } }
+    // &eacute; and its relatives: a letter followed by the name of its mark.
+    if name.len() < 4 || name.byte(0) >= 128 { return .None }
+    let mark: u32 = match name[1..name.len()].clone() {
+        "grave" => 0x300
+        "acute" => 0x301
+        "circ" => 0x302
+        "tilde" => 0x303
+        "uml" => 0x308
+        "ring" => 0x30a
+        "caron" => 0x30c
+        "cedil" => 0x327
+        _ => 0
+    }
+    if mark == 0 { return .None }
+    together(accent_map()).lookup((name.byte(0).to_u32(), mark)).map { move c => one(c) }
+}
+
+priv fn number_of(digits: str, base: u32) -> Option<u32> {
+    let n: u32 = 0
+    if digits.is_empty() { return .None }
+    for c: u32 in digits.chars() {
+        let d: u32 = if is_digit(c) { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { 99 }
+        if d >= base || n > 0x10ffff { return .None }
+        n = n * base + d
+    }
+    if n == 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) { return .None }
+    .Some(n)
+}
+
+priv fn decoded(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let parts = std.text.split(s, "&")
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let part = parts[i].clone()
+        let end: u64 = 0
+        while end < part.len() && end < 32 && part.byte(end) != ';' { end += 1 }
+        let made: Option<str> = .None
+        if end < part.len() && part.byte(end) == ';' {
+            let name = part[0..end].clone()
+            if name.starts_with("#x") || name.starts_with("#X") { made = number_of(name[2..name.len()].clone(), 16).map { move c => one(c) } }
+            else if name.starts_with("#") { made = number_of(name[1..name.len()].clone(), 10).map { move c => one(c) } }
+            else { made = named_entity(name) }
+        }
+        match made {
+            .Some(x) => { out.push(x); out.push(part[end + 1..part.len()].clone()) }
+            .None => { out.push("&"); out.push(part) }
+        }
+    }
+    out
+}
+
+priv fn gap(c: u8) -> bool { c == 32 || c == 10 || c == 9 || c == 13 || c == '/' }
+
+/// The value of `name` inside a tag such as `a class="x" href='y'`.
+priv fn attribute(inside: str, name: str) -> str {
+    let i: u64 = 0
+    let n = inside.len()
+    while i < n && !gap(inside.byte(i)) { i += 1 }
+    while i < n {
+        while i < n && gap(inside.byte(i)) { i += 1 }
+        let start = i
+        while i < n && !gap(inside.byte(i)) && inside.byte(i) != '=' { i += 1 }
+        let key = std.text.lower(inside[start..i].clone())
+        while i < n && gap(inside.byte(i)) { i += 1 }
+        let value = ""
+        if i < n && inside.byte(i) == '=' {
+            i += 1
+            while i < n && gap(inside.byte(i)) && inside.byte(i) != '/' { i += 1 }
+            if i < n && (inside.byte(i) == '"' || inside.byte(i) == '\'') {
+                let q = inside.byte(i)
+                i += 1
+                let from = i
+                while i < n && inside.byte(i) != q { i += 1 }
+                value = inside[from..i].clone()
+                if i < n { i += 1 }
+            } else {
+                let from = i
+                while i < n && inside.byte(i) != 32 && inside.byte(i) != 10 && inside.byte(i) != 9 { i += 1 }
+                value = inside[from..i].clone()
+            }
+        }
+        if key == name { return decoded(value) }
+        if key.is_empty() { i += 1 }
+    }
+    ""
+}
+
+priv fn find_at(s: str, needle: str, from: u64) -> u64 { (try std.text.find_from(s, needle, from)).ok() ?? s.len() }
+
+/// Tags and the text between them. Scripts, styles and comments are dropped.
+priv fn parse_html(src: str) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let low = std.text.ascii_lower_str(src)
+    let n = src.len()
+    let text = ""
+    let i: u64 = 0
+    while i < n {
+        let lt = find_at(src, "<", i)
+        text.push(src[i..lt].clone())
+        if lt >= n { break }
+        let next: u8 = if lt + 1 < n { src.byte(lt + 1) } else { 0 }
+        let letter = (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z')
+        if !letter && next != '/' && next != '!' && next != '?' { text.push("<"); i = lt + 1; continue }
+        if !text.is_empty() { out.push(Node { text: decoded(text) }); text = "" }
+        if next == '!' && lt + 3 < n && src.byte(lt + 2) == '-' && src.byte(lt + 3) == '-' {
+            i = std.num.min(find_at(src, "-->", lt + 4) + 3, n)
+            continue
+        }
+        // A quoted value may itself hold ">".
+        let end = lt + 1
+        let quote: u8 = 0
+        while end < n {
+            let c = src.byte(end)
+            if quote != 0 { if c == quote { quote = 0 } }
+            else if c == '>' { break }
+            else if (c == '"' || c == '\'') && src.byte(end - 1) == '=' { quote = c }
+            end += 1
+        }
+        let inside = src[lt + 1..end].clone()
+        i = std.num.min(end + 1, n)
+        let closing = next == '/'
+        let from: u64 = if closing { 1 } else { 0 }
+        let to = from
+        while to < inside.len() && inside.byte(to) != 32 && inside.byte(to) != 10 && inside.byte(to) != 9 && inside.byte(to) != 13 && inside.byte(to) != '/' { to += 1 }
+        let tag = std.text.lower(inside[from..to].clone())
+        if tag.is_empty() || next == '!' || next == '?' { continue }
+        if !closing && (tag == "script" || tag == "style" || tag == "template" || tag == "noscript") {
+            i = find_at(low, "</$tag", i)
+            i = std.num.min(find_at(src, ">", i) + 1, n)
+            continue
+        }
+        out.push(Node { tag: tag.clone(), closing, href: attribute(inside, if tag == "img" { "src" } else { "href" }), alt: attribute(inside, "alt") })
+    }
+    if !text.is_empty() { out.push(Node { text: decoded(text) }) }
+    out
+}
+
+priv fn safe_address(url: str) -> bool {
+    let low = ""
+    for c: u32 in url.chars() { if c > 32 { put(mut low, c) } }
+    low = std.text.lower(low)
+    !(low.is_empty() || low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("vbscript:") || low.starts_with("file:"))
+}
+
+priv fn address(url: str) -> str { url.trim().replace(" ", "%20").replace("(", "%28").replace(")", "%29") }
+
+priv struct Writer {
+    out: str = ""
+    /// Line breaks owed before the next thing written.
+    breaks: u64 = 0
+    space: bool = false
+    /// Markers such as ** that are written with the first word they surround.
+    opening: str = ""
+    prefix: str = ""
+    /// The prefix a blank line gets: the shallowest one since the last word.
+    blank: str = ""
+}
+
+priv fn owe(mut w: Writer, n: u64) { w.breaks = std.num.max(w.breaks, n); w.space = false }
+
+priv fn put_piece(mut w: Writer, piece: str) {
+    if w.breaks > 0 && !w.out.is_empty() {
+        for i in 0..w.breaks {
+            w.out.push("\n")
+            if i + 1 < w.breaks { w.out.push(w.blank.trim().clone()) }
+        }
+        w.out.push(w.prefix)
+    } else if w.out.is_empty() {
+        w.out.push(w.prefix)
+    } else if w.space && !w.out.ends_with(" ") && !w.out.ends_with("\n") {
+        w.out.push(" ")
+    }
+    w.blank = w.prefix.clone()
+    w.breaks = 0
+    w.space = false
+    w.out.push(w.opening)
+    w.opening = ""
+    w.out.push(piece)
+}
+
+priv fn escape_markdown(word: str, starts_line: bool) -> str {
+    let out = ""
+    let c = scalars(word)
+    for i in 0..c.len() {
+        let edge = c[i] == '_' && (i == 0 || i + 1 == c.len())
+        if c[i] == '\\' || c[i] == '`' || c[i] == '*' || c[i] == '[' || c[i] == ']' || c[i] == '<' || edge { out.push("\\") }
+        put(mut out, c[i])
+    }
+    if starts_line {
+        if out == "-" || out == "+" || out.starts_with("#") || out.starts_with(">") { out = "\\$out" }
+        else if (out.ends_with(".") || out.ends_with(")")) && out.len() > 1 && digits_in(out) == out.len() - 1 { out = "${out[0..out.len() - 1]}\\${out[out.len() - 1..out.len()]}" }
+    }
+    out
+}
+
+/// Writes a run of text the way a browser shows it: any amount of white space is one space.
+priv fn flow(mut w: Writer, text: str, markdown: bool) {
+    let word = ""
+    let c = scalars(text)
+    for i in 0..c.len() + 1 {
+        let gap = i < c.len() && (c[i] == 32 || c[i] == 10 || c[i] == 9 || c[i] == 13 || c[i] == 12)
+        if i < c.len() && !gap { put(mut word, c[i]); continue }
+        if !word.is_empty() {
+            let starts = w.breaks > 0 || w.out.is_empty() || w.out.ends_with("\n")
+            put_piece(mut w, if markdown { escape_markdown(word, starts) } else { word.clone() })
+            word = ""
+        }
+        if gap { w.space = true }
+    }
+}
+
+priv fn close_mark(mut w: Writer, mark: str) {
+    if w.opening.ends_with(mark) { w.opening = w.opening[0..w.opening.len() - mark.len()].clone() } else { w.out.push(mark) }
+}
+
+priv fn from_html(src: str, markdown: bool) -> str {
+    let w = Writer {}
+    let lists: Vec<(bool, u64)> = []
+    let indents: Vec<str> = []
+    let links: Vec<str> = []
+    let quotes: u64 = 0
+    let pre: Option<str> = .None
+    let cells: Vec<str> = []
+    let cell: u64 = 0
+    let rows: u64 = 0
+    let owed: u64 = 0
+    for node in parse_html(src) {
+        let tag = node.tag.clone()
+        if pre is .Some(code) {
+            if tag == "pre" && node.closing {
+                let body = code.clone()
+                while body.ends_with("\n") { body = body[0..body.len() - 1].clone() }
+                if body.starts_with("\n") { body = body[1..body.len()].clone() }
+                let fence = "```"
+                while body.contains(fence) { fence.push("`") }
+                let block = if markdown { "$fence\n$body\n$fence" } else { body }
+                put_piece(mut w, block.replace("\n", "\n${w.prefix}"))
+                owe(mut w, 2)
+                pre = .None
+            } else if tag == "br" { pre = .Some("$code\n") }
+            else { pre = .Some("$code${node.text}") }
+            continue
+        }
+        if tag.is_empty() { flow(mut w, node.text, markdown); continue }
+        let heading: u64 = if tag.len() == 2 && tag.byte(0) == 'h' && tag.byte(1) >= '1' && tag.byte(1) <= '6' { (tag.byte(1) - '0').to_u64() } else { 0 }
+        if heading > 0 {
+            owe(mut w, 2)
+            if !node.closing && markdown { w.opening.push("${std.text.repeat("#", heading)} ") }
+            continue
+        }
+        match tag {
+            "br" => { if markdown && !w.out.is_empty() { w.out.push("\\") }; owe(mut w, 1) }
+            "hr" => { owe(mut w, 2); if markdown { put_piece(mut w, "---"); owe(mut w, 2) } }
+            "p" | "div" | "section" | "article" | "header" | "footer" | "nav" | "main" | "figure" | "form" | "dl" => owe(mut w, if lists.is_empty() { 2 } else { 1 })
+            "dt" | "dd" | "caption" | "figcaption" | "title" => owe(mut w, 1)
+            "strong" | "b" => if markdown { if node.closing { close_mark(mut w, "**") } else { w.opening.push("**") } }
+            "em" | "i" => if markdown { if node.closing { close_mark(mut w, "*") } else { w.opening.push("*") } }
+            "del" | "s" | "strike" => if markdown { if node.closing { close_mark(mut w, "~~") } else { w.opening.push("~~") } }
+            "code" | "kbd" | "tt" => if markdown { if node.closing { close_mark(mut w, "`") } else { w.opening.push("`") } }
+            "pre" => if !node.closing { owe(mut w, 2); pre = .Some("") }
+            "a" => if markdown {
+                if !node.closing {
+                    let url = if safe_address(node.href) { address(node.href) } else { "" }
+                    if !url.is_empty() { w.opening.push("[") }
+                    links.push(url)
+                } else if (try links.pop()).ok() is .Some(url) {
+                    if !url.is_empty() {
+                        if w.opening.ends_with("[") { put_piece(mut w, url); w.out.push("]($url)") } else { w.out.push("]($url)") }
+                    }
+                }
+            }
+            "img" => {
+                if markdown && safe_address(node.href) { put_piece(mut w, "![${node.alt.replace("]", "\\]")}](${address(node.href)})") }
+                else if !node.alt.is_empty() { flow(mut w, node.alt, markdown) }
+            }
+            "ul" | "ol" => {
+                if node.closing { let _ = try lists.pop(); } else { lists.push((tag == "ol", 0)) }
+                owe(mut w, if lists.is_empty() { 2 } else { 1 })
+                if node.closing && indents.len() > lists.len() { let _ = try indents.pop(); }
+            }
+            "li" => {
+                if node.closing { continue }
+                owe(mut w, 1)
+                let depth = lists.len()
+                while indents.len() >= std.num.max(depth, 1) { let _ = try indents.pop(); }
+                let mark = "- "
+                if depth > 0 && lists[depth - 1].0 { lists[depth - 1].1 += 1; mark = "${lists[depth - 1].1}. " }
+                let indent = std.text.join(indents.clone(), "")
+                w.opening.push("$indent$mark")
+                indents.push(std.text.repeat(" ", mark.len()))
+            }
+            "blockquote" => {
+                owe(mut w, 2)
+                if node.closing { if quotes > 0 { quotes -= 1 } } else { quotes += 1 }
+                if markdown {
+                    w.prefix = std.text.repeat("> ", quotes)
+                    if w.prefix.len() < w.blank.len() { w.blank = w.prefix.clone() }
+                }
+            }
+            "table" => { owe(mut w, 2); rows = 0 }
+            "tr" => {
+                if !node.closing { cells.clear(); owe(mut w, 1); continue }
+                if cells.is_empty() { continue }
+                if markdown {
+                    put_piece(mut w, "| ${std.text.join(cells.clone(), " | ")} |")
+                    if rows == 0 { owe(mut w, 1); put_piece(mut w, "|${std.text.repeat(" --- |", cells.len())}") }
+                } else {
+                    put_piece(mut w, std.text.join(cells.clone(), "\t"))
+                }
+                owe(mut w, 1)
+                rows += 1
+                cells.clear()
+            }
+            "td" | "th" => {
+                if !node.closing {
+                    // The cell is written normally, then lifted out into its row.
+                    cell = w.out.len()
+                    owed = w.breaks
+                    w.breaks = 0
+                    w.space = false
+                } else if w.out.len() >= cell {
+                    let value = w.out[cell..w.out.len()].trim().replace("\n", " ").replace("|", if markdown { "\\|" } else { "|" })
+                    w.out = w.out[0..cell].clone()
+                    cells.push(value)
+                    w.breaks = owed
+                    w.space = false
+                }
+            }
+            _ => {}
+        }
+    }
+    if pre is .Some(code) { put_piece(mut w, code) }
+    w.out.trim().clone()
+}
+
+// ---- Markdown ----
+
+/// The lines of a document, each marked when it belongs to a fenced block of code.
+priv fn fenced(s: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    let fence = ""
+    for l in std.text.split(s, "\n") {
+        let t = l.trim().clone()
+        if fence.is_empty() {
+            let mark = if t.starts_with("```") { "`" } else if t.starts_with("~~~") { "~" } else { "" }
+            if !mark.is_empty() {
+                let n: u64 = 0
+                while n < t.len() && t[n..n + 1] == mark { n += 1 }
+                fence = std.text.repeat(mark, n)
+            }
+            out.push((l.clone(), !mark.is_empty()))
+        } else {
+            out.push((l.clone(), true))
+            if t.starts_with(fence) && t.replace(fence[0..1].clone(), "").is_empty() { fence = "" }
+        }
+    }
+    out
+}
+
+/// A heading's level and words, for lines such as "## Words ##".
+priv fn heading_of(line: str) -> Option<(u64, str)> {
+    let indent: u64 = 0
+    while indent < line.len() && line.byte(indent) == 32 { indent += 1 }
+    let i = indent
+    while i < line.len() && line.byte(i) == '#' { i += 1 }
+    let level = i - indent
+    if indent > 3 || level == 0 || level > 6 || (i < line.len() && line.byte(i) != 32 && line.byte(i) != 9) { return .None }
+    let words = line[i..line.len()].trim().clone()
+    if words.ends_with("#") {
+        let end = words.len()
+        while end > 0 && words.byte(end - 1) == '#' { end -= 1 }
+        if end == 0 || words.byte(end - 1) == 32 { words = words[0..end].trim().clone() }
+    }
+    .Some((level, words))
+}
+
+priv fn anchor(words: str) -> str {
+    let out = ""
+    for g in graphemes(std.text.lower(words)) {
+        let c = first(g)
+        if c == 32 { out.push("-") } else if is_alnum(c) || c == '-' || c == '_' { out.push(g) }
+    }
+    out
+}
+
+/// Heading words as they read on the page: links become their text and marks disappear.
+priv fn heading_words(words: str) -> str {
+    let out = ""
+    let c = scalars(words)
+    let i: u64 = 0
+    while i < c.len() {
+        if c[i] == ']' && i + 1 < c.len() && (c[i + 1] == '(' || c[i + 1] == '[') {
+            let close: u32 = if c[i + 1] == '(' { ')' } else { ']' }
+            i += 2
+            while i < c.len() && c[i] != close { i += 1 }
+        } else if c[i] == '[' || c[i] == ']' || c[i] == '`' || c[i] == '*' || c[i] == '~' || (c[i] == '!' && i + 1 < c.len() && c[i + 1] == '[') {
+        } else if c[i] == '_' && !(i > 0 && i + 1 < c.len() && is_alnum(c[i - 1]) && is_alnum(c[i + 1])) {
+        } else {
+            put(mut out, c[i])
+        }
+        i += 1
+    }
+    out.trim().clone()
+}
+
+priv fn contents(s: str) -> complete_blood_work.kit.Out {
+    let lines = fenced(s)
+    let found: Vec<(u64, str)> = []
+    for i in 0..lines.len() {
+        if lines[i].1 { continue }
+        if heading_of(lines[i].0) is .Some(h) { found.push(h); continue }
+        // A line underlined with === or --- is a heading too.
+        if i == 0 || lines[i - 1].1 { continue }
+        let under = lines[i].0.trim().clone()
+        let above = lines[i - 1].0.clone()
+        let t = above.trim().clone()
+        if under.is_empty() || t.is_empty() || above.starts_with("    ") || heading_of(above).is_some() { continue }
+        if i >= 2 && !lines[i - 2].0.trim().is_empty() && heading_of(lines[i - 2].0).is_none() { continue }
+        if t.starts_with("-") || t.starts_with("*") || t.starts_with(">") || t.starts_with("|") { continue }
+        if under.replace("=", "").is_empty() { found.push((1, t)) } else if under.replace("-", "").is_empty() && under.len() > 1 { found.push((2, t)) }
+    }
+    let top: u64 = 6
+    for h in found { top = std.num.min(top, h.0) }
+    let seen: Map<str, u64> = Map.new()
+    let out: Vec<str> = []
+    for h in found {
+        let words = heading_words(h.1)
+        let base = anchor(words)
+        let name = base.clone()
+        while seen.contains(name) {
+            let n = (seen.lookup(base) ?? 0) + 1
+            seen.insert(base.clone(), n)
+            name = "$base-$n"
+        }
+        seen.insert(name.clone(), 0)
+        out.push("${std.text.repeat("  ", h.0 - top)}- [${words.replace("[", "\\[").replace("]", "\\]")}](#$name)")
+    }
+    let count = out.len()
+    let result = lines_out(out)
+    result.answer = if count == 0 { "No headings found" } else { plural(count, "heading") }
+    result
+}
+
+/// Captures of every match: group 1 and group 2.
+priv fn pairs(source: str, s: str) -> Vec<(u64, u64, str, str)> fails { complete_blood_work.kit.Problem } {
+    let p = pattern(source)?
+    let w = p.work()
+    let hits = regex.captures_all_bytes(p, mut w, s)
+    let out: Vec<(u64, u64, str, str)> = []
+    for i in 0..hits.len() {
+        let hit = hits.get(i)
+        if hit.get(0) is .Some(span) { out.push((span.lo, span.hi, hit.text(s, 1) ?? "", hit.text(s, 2) ?? "")) }
+    }
+    out
+}
+
+/// Returns what is left of `s` once the matches are replaced by their first group.
+priv fn take_links(s: str, source: str, kind: str, mut out: complete_blood_work.kit.Out) -> str fails { complete_blood_work.kit.Problem } {
+    let rest = ""
+    let done: u64 = 0
+    for m in pairs(source, s)? {
+        let url = m.3.clone()
+        if url.starts_with("<") && url.ends_with(">") { url = url[1..url.len() - 1].clone() }
+        let label = m.2.trim().clone()
+        out.row(if label.is_empty() { "$kind" } else { "$kind: $label" }, url)
+        rest.push(s[done..m.0].clone())
+        rest.push(label)
+        done = m.1
+    }
+    rest.push(s[done..s.len()].clone())
+    rest
+}
+
+priv const TARGET: str = "\\(\\s*(<[^>\\n]*>|(?:[^()\\s]|\\([^()\\s]*\\))*)(?:\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'))?\\s*\\)"
+
+priv fn markdown_links(s: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let prose: Vec<str> = []
+    for l in fenced(s) { if !l.1 { prose.push(l.0.clone()) } }
+    let text = std.text.join(prose, "\n")
+    let spans = matches("``[^\\n]*?``|`[^`\\n]*`", text)?
+    let bare = ""
+    let done: u64 = 0
+    for m in spans { bare.push(text[done..m.0].clone()); done = m.1 }
+    bare.push(text[done..text.len()].clone())
+    let out = complete_blood_work.kit.Out {}
+    bare = take_links(bare, "!\\[([^\\]\\n]*)\\]$TARGET", "Picture", mut out)?
+    bare = take_links(bare, "\\[((?:[^\\[\\]]|\\[[^\\]]*\\])*)\\]$TARGET", "Link", mut out)?
+    let defined = "(?m)^ {0,3}\\[([^\\]\\n^]+)\\]:[ \\t]*(<[^>\\n]*>|\\S+)[^\\n]*$"
+    bare = take_links(bare, defined, "Reference", mut out)?
+    for m in matches("<(?:https?|mailto|ftp):[^>\\s]+>", bare)? { out.row("Link", bare[m.0 + 1..m.1 - 1].clone()) }
+    let plain_text = ""
+    done = 0
+    for m in matches("<[^>\\n]*>", bare)? { plain_text.push(bare[done..m.0].clone()); plain_text.push(" "); done = m.1 }
+    plain_text.push(bare[done..bare.len()].clone())
+    for url in links(plain_text)? { out.row("Link", url) }
+    out.answer = if out.rows.is_empty() { "No links found" } else { plural(out.rows.len(), "link") }
+    out
+}
+
+/// A list line cut into indent, marker and the rest.
+priv fn list_item(line: str) -> Option<(u64, str, str)> {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == 32 { i += 1 }
+    let indent = i
+    if i >= line.len() { return .None }
+    let c = line.byte(i)
+    if c == '-' || c == '*' || c == '+' {
+        i += 1
+    } else {
+        while i < line.len() && line.byte(i) >= '0' && line.byte(i) <= '9' { i += 1 }
+        if i == indent || i - indent > 9 || i >= line.len() || (line.byte(i) != '.' && line.byte(i) != ')') { return .None }
+        i += 1
+    }
+    if i >= line.len() || (line.byte(i) != 32 && line.byte(i) != 9) { return .None }
+    let marker = line[indent..i].clone()
+    let rest = line[i..line.len()].trim().clone()
+    // "* * *" and "- - -" are dividing lines, not lists.
+    if (c == '-' || c == '*') && rest.replace(line[indent..indent + 1].clone(), "").replace(" ", "").is_empty() { return .None }
+    .Some((indent, marker, rest))
+}
+
+priv fn format_markdown(s: str) -> str {
+    let out: Vec<str> = []
+    let numbers: Map<u64, u64> = Map.new()
+    let listing = false
+    let after_heading = false
+    for entry in fenced(s) {
+        let line = entry.0.clone()
+        if entry.1 { if after_heading { out.push("") }; after_heading = false; out.push(line); continue }
+        if line.trim().is_empty() {
+            if !out.is_empty() && !out[out.len() - 1].is_empty() { out.push("") }
+            after_heading = false
+            continue
+        }
+        // Indented code is left exactly as it is.
+        if line.starts_with("    ") && !listing { out.push(line); continue }
+        let hard = line.ends_with("  ")
+        line = std.text.trim_end(line).clone()
+        let item = list_item(line)
+        let heading = heading_of(line)
+        if after_heading || (heading.is_some() && !out.is_empty() && !out[out.len() - 1].is_empty()) { out.push("") }
+        after_heading = heading.is_some()
+        if heading is .Some(h) {
+            line = "${std.text.repeat("#", h.0)} ${h.1}".trim().clone()
+        } else if item is .Some(it) {
+            let marker = it.1.clone()
+            if marker.len() == 1 && !digit_at(marker, 0) {
+                marker = "-"
+            } else {
+                let n = numbers.lookup(it.0) ?? ((try std.text.parse_u64(marker[0..marker.len() - 1].clone())).ok() ?? 1)
+                marker = "$n."
+                numbers.insert(it.0, n + 1)
+            }
+            line = "${std.text.repeat(" ", it.0)}$marker ${it.2}"
+            listing = true
+        } else if !line.starts_with(" ") {
+            listing = false
+        }
+        if heading.is_some() || item.is_none() && !line.starts_with(" ") { numbers = Map.new() }
+        out.push(if hard && heading.is_none() { "$line  " } else { line })
+    }
+    while !out.is_empty() && out[out.len() - 1].is_empty() { let _ = try out.pop(); }
+    std.text.join(out, "\n")
+}
+
+// ---- fancy letters ----
+
+/// Where each mathematical alphabet starts, for A, a and 0. Zero means it has no digits.
+priv fn alphabet(style: str) -> (u32, u32, u32) {
+    match style {
+        "Bold" => (0x1d400, 0x1d41a, 0x1d7ce)
+        "Italic" => (0x1d434, 0x1d44e, 0)
+        "Bold italic" => (0x1d468, 0x1d482, 0)
+        "Script" => (0x1d49c, 0x1d4b6, 0)
+        "Bold script" => (0x1d4d0, 0x1d4ea, 0)
+        "Gothic" => (0x1d504, 0x1d51e, 0)
+        "Double line" => (0x1d538, 0x1d552, 0x1d7d8)
+        "Bold gothic" => (0x1d56c, 0x1d586, 0)
+        "Sans" => (0x1d5a0, 0x1d5ba, 0x1d7e2)
+        "Sans bold" => (0x1d5d4, 0x1d5ee, 0x1d7ec)
+        "Sans italic" => (0x1d608, 0x1d622, 0)
+        "Sans bold italic" => (0x1d63c, 0x1d656, 0)
+        "Typewriter" => (0x1d670, 0x1d68a, 0x1d7f6)
+        "Wide" => (0xff21, 0xff41, 0xff10)
+        "Circled" => (0x24b6, 0x24d0, 0)
+        "Filled circles" => (0x1f150, 0x1f150, 0)
+        "Squared" => (0x1f130, 0x1f130, 0)
+        "Filled squares" => (0x1f170, 0x1f170, 0)
+        "In brackets" => (0x1f110, 0x249c, 0)
+        _ => (0, 0, 0)
+    }
+}
+
+/// Letters that Unicode had already placed elsewhere, leaving holes in the alphabets above.
+priv const HOLES: [(u32, u32); 24] = [(0x1d455, 0x210e), (0x1d49d, 0x212c), (0x1d4a0, 0x2130), (0x1d4a1, 0x2131), (0x1d4a3, 0x210b), (0x1d4a4, 0x2110), (0x1d4a7, 0x2112), (0x1d4a8, 0x2133), (0x1d4ad, 0x211b), (0x1d4ba, 0x212f), (0x1d4bc, 0x210a), (0x1d4c4, 0x2134), (0x1d506, 0x212d), (0x1d50b, 0x210c), (0x1d50c, 0x2111), (0x1d515, 0x211c), (0x1d51d, 0x2128), (0x1d53a, 0x2102), (0x1d53f, 0x210d), (0x1d545, 0x2115), (0x1d547, 0x2119), (0x1d548, 0x211a), (0x1d549, 0x211d), (0x1d551, 0x2124)]
+
+priv const SMALL_CAPS: str = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ"
+priv const RAISED_SMALL: str = "ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖqʳˢᵗᵘᵛʷˣʸᶻ"
+priv const RAISED_BIG: str = "ᴬᴮCᴰᴱFᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾQᴿSᵀᵁⱽᵂXYZ"
+priv const RAISED_OTHER: (str, str) = ("0123456789+-=()", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾")
+priv const LOWERED: (str, str) = ("aehijklmnoprstuvx0123456789+-=()", "ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎")
+priv const FLIPPED: (str, str) = ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890.,!?'\"()[]{}<>&_;", "ɐqɔpǝɟƃɥᴉɾʞlɯuodbɹsʇnʌʍxʎz∀ꓭƆꓷƎℲ⅁HIſꓘ˥WNOԀὉꓤS⊥∩ΛMX⅄ZƖᄅƐㄣϛ9ㄥ860˙'¡¿,„)(][}{><⅋‾؛")
+
+priv fn swapped(c: u32, from: str, to: str) -> Option<u32> {
+    let f = scalars(from)
+    for i in 0..f.len() { if f[i] == c { return .Some(scalars(to)[i]) } }
+    .None
+}
+
+priv fn combining(style: str) -> u32 {
+    match style {
+        "Strikethrough" => 0x336
+        "Short strikethrough" => 0x335
+        "Slashed" => 0x338
+        "Underline" => 0x332
+        "Double underline" => 0x333
+        "Wavy underline" => 0x330
+        _ => 0
+    }
+}
+
+priv fn styled_letter(style: str, start: (u32, u32, u32), c: u32) -> u32 {
+    match style {
+        "Small caps" => return if c >= 'a' && c <= 'z' { scalars(SMALL_CAPS)[(c - 'a').to_u64()] } else { c }
+        "Raised" => {
+            if c >= 'a' && c <= 'z' { return scalars(RAISED_SMALL)[(c - 'a').to_u64()] }
+            if c >= 'A' && c <= 'Z' { return scalars(RAISED_BIG)[(c - 'A').to_u64()] }
+            return swapped(c, RAISED_OTHER.0, RAISED_OTHER.1) ?? c
+        }
+        "Lowered" => return swapped(c, LOWERED.0, LOWERED.1) ?? c
+        _ => {}
+    }
+    if style == "Wide" && c > 32 && c < 127 { return c + 0xfee0 }
+    if style == "Circled" && is_digit(c) { return if c == '0' { 0x24ea } else { 0x2460 + c - '1' } }
+    if style == "Filled circles" && is_digit(c) { return if c == '0' { 0x24ff } else { 0x2776 + c - '1' } }
+    if start.0 == 0 { return c }
+    let made = if c >= 'A' && c <= 'Z' { start.0 + c - 'A' }
+        else if c >= 'a' && c <= 'z' { start.1 + c - 'a' }
+        else if is_digit(c) && start.2 != 0 { start.2 + c - '0' }
+        else { c }
+    for h in HOLES { if h.0 == made { return h.1 } }
+    made
+}
+
+priv fn styled(s: str, style: str) -> str {
+    if style == "Spaced out" {
+        return std.text.join([std.text.join(graphemes(l), " ") for l in std.text.split(s, "\n")], "\n")
+    }
+    let map = accent_map()
+    if style == "Upside down" {
+        let out: Vec<str> = []
+        for line in reversed(std.text.split(s, "\n")) {
+            let flipped = ""
+            for g in reversed(graphemes(line)) {
+                for c: u32 in g.chars() {
+                    for p in apart(map, c) { put(mut flipped, swapped(p, FLIPPED.0, FLIPPED.1) ?? p) }
+                }
+            }
+            out.push(flipped)
+        }
+        return std.text.join(out, "\n")
+    }
+    let mark = combining(style)
+    let start = alphabet(style)
+    let out = ""
+    for g in graphemes(s) {
+        if mark != 0 {
+            out.push(g)
+            if first(g) != 10 { put(mut out, mark) }
+            continue
+        }
+        for c: u32 in g.chars() {
+            let parts = apart(map, c)
+            let made = styled_letter(style, start, parts[0])
+            // Accented letters stay whole unless their plain letter has a styled form.
+            if made == parts[0] { put(mut out, c); continue }
+            put(mut out, made)
+            for i in 1..parts.len() { put(mut out, parts[i]) }
+        }
+    }
+    out
+}
+
+priv fn fancy(s: str, style: str) -> complete_blood_work.kit.Out {
+    if style != "All styles" { return complete_blood_work.kit.text(styled(s, style)) }
+    let out = complete_blood_work.kit.Out {}
+    for name in STYLES { out.row(name, styled(s, name)) }
+    out.noted("Screen readers read these letters badly, so use them sparingly.")
+}
+
+priv fn plain_letters() -> Map<u32, u32> {
+    let back: Map<u32, u32> = Map.new()
+    for style in STYLES {
+        if alphabet(style).0 == 0 && style != "Raised" && style != "Lowered" && style != "Small caps" { continue }
+        let start = alphabet(style)
+        for c: u32 in "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-=()".chars() {
+            let made = styled_letter(style, start, c)
+            if made != c && made >= 128 { back.insert(made, c) }
+        }
+    }
+    for c: u32 in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~".chars() { back.insert(c + 0xfee0, c) }
+    back
+}
+
+priv fn upside_up(s: str, back: Map<(u32, u32), u32>) -> str {
+    let turned = "ɐɔǝɟƃɥᴉɾʞɯɹʇʌʍʎ"
+    let flipped = false
+    for c: u32 in s.chars() { if any_of(one(c), turned) { flipped = true } }
+    if !flipped { return s.clone() }
+    let out: Vec<str> = []
+    for line in reversed(std.text.split(s, "\n")) {
+        let up = ""
+        for g in reversed(graphemes(line)) {
+            let held: u32 = 0
+            for c: u32 in g.chars() {
+                let letter = swapped(c, FLIPPED.1, FLIPPED.0) ?? c
+                if held != 0 && back.lookup((held, letter)) is .Some(made) { held = made; continue }
+                if held != 0 { put(mut up, held) }
+                held = letter
+            }
+            if held != 0 { put(mut up, held) }
+        }
+        out.push(up)
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn plain(s: str) -> str {
+    let map = accent_map()
+    let join = together(map)
+    let letters = plain_letters()
+    let out = ""
+    // The last styled letter waits here, in case marks that belong on it follow.
+    let last: u32 = 0
+    for c: u32 in s.chars() {
+        if c == 0x336 || c == 0x335 || c == 0x338 || c == 0x332 || c == 0x333 || c == 0x330 { continue }
+        if last != 0 && join.lookup((last, c)) is .Some(made) { last = made; continue }
+        if last != 0 { put(mut out, last); last = 0 }
+        match letters.lookup(c) {
+            .Some(p) => last = p
+            .None => put(mut out, c)
+        }
+    }
+    if last != 0 { put(mut out, last) }
+    upside_up(out, join)
+}
+
+// ---- social media ----
+
+priv fn utf16_units(s: str) -> u64 {
+    let n: u64 = 0
+    for c: u32 in s.chars() { n += if c > 0xffff { 2 } else { 1 } }
+    n
+}
+
+/// X counts most characters once, Chinese, Japanese, Korean and emoji twice.
+priv fn x_cost(s: str) -> u64 {
+    let n: u64 = 0
+    for g in graphemes(s) {
+        let lead = first(g)
+        let emoji = lead >= 0x1f000 && lead <= 0x1faff || (lead >= 0x2600 && lead <= 0x27bf && g.contains("\u{fe0f}")) || g.contains("\u{20e3}")
+        if emoji { n += 2; continue }
+        for c: u32 in g.chars() {
+            n += if c <= 4351 || (c >= 8192 && c <= 8205) || (c >= 8208 && c <= 8223) || (c >= 8242 && c <= 8247) { 1 } else { 2 }
+        }
+    }
+    n
+}
+
+/// How long a post is on a platform. X and Mastodon count every link as 23.
+priv fn cost(s: str, where_: str) -> u64 {
+    if where_ != "X" && where_ != "Mastodon" { return std.text.grapheme_count(s) }
+    let rest = s.clone()
+    let total: u64 = 0
+    if s.contains("://") {
+        if (try links(s)).ok() is .Some(found) {
+            for url in found {
+                if !url.contains("://") { continue }
+                let at = find_at(rest, url, 0)
+                if at >= rest.len() { continue }
+                rest = "${rest[0..at]} ${rest[at + url.len()..rest.len()]}"
+                total += 22
+            }
+        }
+    }
+    total + if where_ == "X" { x_cost(rest) } else { std.text.grapheme_count(rest) }
+}
+
+priv const GSM: str = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
+priv const GSM_DOUBLE: str = "^{}\\[~]|€\u{c}"
+
+/// The messages a text needs, its length in the phone network's units, and whether it fits the short alphabet.
+priv fn sms(s: str) -> (u64, u64, bool) {
+    let basic: Set<u32> = Set.new()
+    for c: u32 in GSM.chars() { basic.insert(c) }
+    let double: Set<u32> = Set.new()
+    for c: u32 in GSM_DOUBLE.chars() { double.insert(c) }
+    let short = true
+    for c: u32 in s.chars() { if !basic.contains(c) && !double.contains(c) { short = false } }
+    let sizes: Vec<u64> = []
+    let total: u64 = 0
+    for c: u32 in s.chars() {
+        let size: u64 = if short { if double.contains(c) { 2 } else { 1 } } else if c > 0xffff { 2 } else { 1 }
+        sizes.push(size)
+        total += size
+    }
+    if total == 0 { return (0, 0, short) }
+    if total <= (if short { 160 } else { 70 }) { return (1, total, short) }
+    let room: u64 = if short { 153 } else { 67 }
+    let parts: u64 = 1
+    let used: u64 = 0
+    for size in sizes {
+        if used + size > room { parts += 1; used = 0 }
+        used += size
+    }
+    (parts, total, short)
+}
+
+priv fn fits(used: u64, limit: u64) -> str {
+    if used <= limit { "$used of $limit, ${limit - used} left" } else { "$used of $limit, ${used - limit} too many" }
+}
+
+priv fn social_counter(s: str, where_: str) -> complete_blood_work.kit.Out {
+    let all = where_ == "Everywhere"
+    let chars = std.text.grapheme_count(s)
+    let units = utf16_units(s)
+    let limits: Vec<(str, str, u64, u64)> = [
+        ("X", "X post", cost(s, "X"), 280),
+        ("Instagram", "Instagram caption", units, 2200),
+        ("Threads", "Threads post", chars, 500),
+        ("Bluesky", "Bluesky post", chars, 300),
+        ("Mastodon", "Mastodon post", cost(s, "Mastodon"), 500),
+        ("LinkedIn", "LinkedIn post", units, 3000),
+        ("TikTok", "TikTok caption", units, 4000),
+        ("YouTube", "YouTube title", chars, 100),
+        ("YouTube", "YouTube description", chars, 5000),
+        ("Search results", "Search result title", chars, 60),
+        ("Search results", "Search result description", chars, 160),
+    ]
+    let out = complete_blood_work.kit.answer(plural(chars, "character"))
+    for l in limits { if all || l.0 == where_ { out.row(l.1, fits(l.2, l.3)) } }
+    if all || where_ == "SMS" {
+        let m = sms(s)
+        out.row("Text messages (SMS)", "${plural(m.0, "message")}, ${m.1} characters${if m.2 { "" } else { " (emoji or special letters allow only 70 per message)" }}")
+    }
+    if where_ == "X" { out.answer = fits(cost(s, "X"), 280) }
+    if where_ == "SMS" { out.answer = plural(sms(s).0, "message") }
+    if all || where_ == "Instagram" {
+        let n = (try tags(s, false)).ok().map { move t => t.len() } ?? 0
+        out.row("Instagram hashtags", "$n of 5")
+    }
+    out.noted("Limits change from time to time, and paid accounts may get more.")
+}
+
+priv fn only_tags(line: str) -> bool {
+    let words = std.text.split_whitespace(line)
+    if words.is_empty() { return false }
+    for w in words { if !(w.starts_with("#") && w.len() > 1) { return false } }
+    true
+}
+
+priv fn caption(s: str, gather: bool) -> complete_blood_work.kit.Out {
+    let lines: Vec<str> = []
+    let hashtags: Vec<str> = []
+    for l in std.text.split(s, "\n") {
+        let line = std.text.trim_end(l).clone()
+        if gather && only_tags(line) {
+            for t in std.text.split_whitespace(line) { hashtags.push(t.clone()) }
+        } else {
+            lines.push(line)
+        }
+    }
+    while !lines.is_empty() && lines[lines.len() - 1].is_empty() { let _ = try lines.pop(); }
+    if !hashtags.is_empty() {
+        if !lines.is_empty() { lines.push("") }
+        lines.push(std.text.join(once(hashtags), " "))
+    }
+    let start: u64 = 0
+    while start < lines.len() && lines[start].is_empty() { start += 1 }
+    // An invisible Braille blank holds an empty line open.
+    let out = lines_out([if l.is_empty() { "\u{2800}" } else { l.clone() } for l in lines.slice(start, lines.len())])
+    let n = (try tags(out.text, false)).ok().map { move t => t.len() } ?? 0
+    out.answer = "${plural(utf16_units(out.text), "character")}, ${plural(n, "hashtag")}"
+    if n > 5 { out.noted("Instagram now allows 5 hashtags on a post.") } else { out }
+}
+
+priv fn hashtags(s: str, per_word: bool) -> complete_blood_work.kit.Out {
+    let pieces: Vec<str> = []
+    for part in std.text.split(s.replace("\n", ",").replace("，", ",").replace("、", ",").replace(";", ","), ",") {
+        if per_word { for w in std.text.split_whitespace(part) { pieces.push(w.clone()) } } else { pieces.push(part.clone()) }
+    }
+    let made: Vec<str> = []
+    for p in pieces {
+        let tag = ""
+        for w in std.text.split_whitespace(p) {
+            let kept = ""
+            for g in graphemes(w) { if is_alnum(first(g)) || g == "_" { kept.push(g) } }
+            tag.push(capitalized(if has_lower(kept) { kept.clone() } else if std.text.grapheme_count(kept) > 4 { lower(kept) } else { kept.clone() }))
+        }
+        let letter = false
+        for c: u32 in tag.chars() { if is_letter(c) { letter = true } }
+        if letter { made.push("#$tag") }
+    }
+    let kept = once(made)
+    let out = complete_blood_work.kit.text(std.text.join(kept, " "))
+    out.answer = plural(kept.len(), "hashtag")
+    out
+}
+
+/// Sentences (or words, or letters) that each fit, with the space that follows them.
+priv fn units_of(s: str, where_: str, room: u64) -> Vec<str> {
+    let g = graphemes(s.trim())
+    let out: Vec<str> = []
+    let piece = ""
+    for i in 0..g.len() {
+        piece.push(g[i])
+        let blank = first(g[i]) == 10 && i + 1 < g.len() && first(g[i + 1]) != 10
+        let after = i + 1 >= g.len() || !is_space(first(g[i + 1]))
+        let stop = is_space(first(g[i])) && after && i > 0 && sentence_before(g, i)
+        if stop || blank { out.push(piece.clone()); piece = "" }
+    }
+    if !piece.is_empty() { out.push(piece) }
+    let fitted: Vec<str> = []
+    for u in out {
+        if cost(u.trim(), where_) <= room { fitted.push(u.clone()); continue }
+        let word = ""
+        for x in graphemes(u) {
+            word.push(x)
+            if is_space(first(x)) { push_fitted(mut fitted, word, where_, room); word = "" }
+        }
+        if !word.is_empty() { push_fitted(mut fitted, word, where_, room) }
+    }
+    fitted
+}
+
+priv fn sentence_before(g: Vec<str>, i: u64) -> bool {
+    let j = i
+    while j > 0 && is_space(first(g[j])) { j -= 1 }
+    while j > 0 && any_of(g[j], "\"'”’)]»") { j -= 1 }
+    ends_sentence(g, j)
+}
+
+priv fn push_fitted(mut out: Vec<str>, word: str, where_: str, room: u64) {
+    if cost(word.trim(), where_) <= room { out.push(word.clone()); return }
+    let part = ""
+    let used: u64 = 0
+    for x in graphemes(word) {
+        let size = if where_ == "X" { x_cost(x) } else { 1 }
+        if used + size > room { out.push(part.clone()); part = ""; used = 0 }
+        part.push(x)
+        used += size
+    }
+    out.push(part)
+}
+
+priv fn split_posts(s: str, where_: str, room: u64) -> Vec<str> {
+    let posts: Vec<str> = []
+    let post = ""
+    for u in units_of(s, where_, room) {
+        if !post.trim().is_empty() && cost("$post$u".trim(), where_) > room { posts.push(post.trim().clone()); post = "" }
+        post.push(u)
+    }
+    if !post.trim().is_empty() { posts.push(post.trim().clone()) }
+    posts
+}
+
+priv fn thread(s: str, where_: str, number: bool) -> complete_blood_work.kit.Out {
+    let limit: u64 = match where_ { "X" => 280, "Bluesky" => 300, _ => 500 }
+    let posts = split_posts(s, where_, limit)
+    if number && posts.len() > 1 {
+        // " 12/12" needs room too, which can itself add posts.
+        let digits: u64 = 1
+        loop {
+            posts = split_posts(s, where_, limit - (2 + 2 * digits))
+            let n = "${posts.len()}".len()
+            if n <= digits { break }
+            digits = n
+        }
+        let total = posts.len()
+        for i in 0..total { posts[i] = "${posts[i]} ${i + 1}/$total" }
+    }
+    let out = complete_blood_work.kit.answer(plural(posts.len(), "post"))
+    for i in 0..posts.len() { out.row("Post ${i + 1} (${cost(posts[i], where_)} of $limit)", posts[i]) }
+    out
 }

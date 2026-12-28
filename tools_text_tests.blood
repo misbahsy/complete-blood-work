@@ -1,0 +1,216 @@
+namespace complete_blood_work.tools.text
+
+priv fn found(what: str, s: str) -> str {
+    match try extract(s, what, false) { .Ok(o) => o.text.clone(), .Err(e) => e.message.clone() }
+}
+
+priv fn asked(id: str, given: [(str, str)]) -> complete_blood_work.kit.Args {
+    for s in specs() {
+        if s.id != id { continue }
+        if (try complete_blood_work.kit.prepare(s, given)).ok() is .Some(a) { return a }
+    }
+    complete_blood_work.kit.Args {}
+}
+
+priv fn replaced(given: [(str, str)]) -> str {
+    let a = asked("find-replace", given)
+    match try find_replace(a.get("text"), a) { .Ok(o) => o.text.clone(), .Err(e) => "refused: ${e.field}" }
+}
+
+priv fn differences(move before: str, move after: str) -> complete_blood_work.kit.Out {
+    match try compare(asked("compare-texts", [("before", before), ("after", after)])) {
+        .Ok(o) => o
+        .Err(e) => complete_blood_work.kit.answer(e.message)
+    }
+}
+
+priv fn row(o: complete_blood_work.kit.Out, label: str) -> str {
+    for r in o.rows { if r.label == label { return r.value.clone() } }
+    "?"
+}
+
+test "every text tool has its own icon" {
+    let icons: Set<str> = Set.new()
+    let twice: Vec<str> = []
+    for s in specs() { if !icons.insert(s.icon.clone()) { twice.push(s.id.clone()) } }
+    assert std.text.join(twice, " ") == ""
+}
+
+test "capitals and programmers' styles" {
+    assert change_case("straße ΟΔΟΣ", "UPPERCASE") == "STRASSE ΟΔΟΣ"
+    assert change_case("ΟΔΟΣ ΚΑΙ ΣΟΦΙΑ", "lowercase") == "οδος και σοφια"
+    assert change_case("the lord of the rings: a tale by an iPhone at NASA", "Title Case") == "The Lord of the Rings: A Tale by an iPhone at NASA"
+    assert change_case("THE END OF IT", "Title Case") == "The End of It"
+    assert change_case("hELLO. i'm here! is it? e.g. this. ÉTÉ", "Sentence case") == "hELLO. I'm here! Is it? E.g. this. ÉTÉ"
+    assert change_case("THIS IS LOUD. SO IS THIS.", "Sentence case") == "This is loud. So is this."
+    assert change_case("parseHTTPResponse v2 don't", "snake_case") == "parse_http_response_v2_dont"
+    assert change_case("Hello, big-world_now", "camelCase") == "helloBigWorldNow"
+    assert change_case("crème brûlée", "PascalCase") == "CrèmeBrûlée"
+    assert change_case("one two\nthree four", "kebab-case") == "one-two\nthree-four"
+    assert change_case("maxRetryCount", "CONSTANT_CASE") == "MAX_RETRY_COUNT"
+    assert change_case("a b", "dot.case") == "a.b" && change_case("a b", "path/case") == "a/b"
+    // Decomposed accents, emoji and right-to-left words stay whole.
+    assert change_case("e\u{301}te\u{301} 👨‍👩‍👧 שלום", "snake_case") == "e\u{301}te\u{301}_👨‍👩‍👧_שלום"
+    assert change_case("", "camelCase") == ""
+}
+
+test "counting the way a person counts" {
+    let o = count_text("I love 👨‍👩‍👧 cafe\u{301}. It's 3.14 dollars, e.g. cheap!\n\nSecond one?", "Everything")
+    assert row(o, "Words") == "10" && row(o, "Sentences") == "3" && row(o, "Paragraphs") == "2"
+    let c = count_text("👨‍👩‍👧 é", "Characters")
+    // 18 bytes for the family, 1 space, 2 for é; python3 len(x.encode()) says 21.
+    assert row(c, "Characters") == "3" && row(c, "Without spaces") == "2" && row(c, "Size in bytes (UTF-8)") == "21" && row(c, "Unicode code points") == "7"
+    assert words_of("日本語 text").len() == 4 && words_of("... !!").len() == 0 && words_of("1,000 a,b").len() == 3
+    assert count_text("x", "Lines").answer == "1 line" && count_text("a\n\nbb\n", "Lines").answer == "3 lines"
+}
+
+test "repeated words and phrases" {
+    let o = repeated_words("It was the\nthe best. Best best day. Day after day")
+    assert o.text == "the the\nbest best" && row(o, "best") == "3 times" && row(o, "day") == "3 times"
+    let .Ok(p) = try repeated_phrases("At the end of the day we won. At the end of the day we slept.") else { assert false; return }
+    assert p.rows.len() == 1 && row(p, "at the end of the day we") == "2 times"
+}
+
+test "sorting and cleaning lines" {
+    let v = lines_of("item10\nitem2\nÉcole\napple\nZoo")
+    assert std.text.join(sorted(v, "A to Z"), " ") == "apple École item2 item10 Zoo"
+    assert std.text.join(sorted(v, "Z to A"), " ") == "Zoo item10 item2 École apple"
+    assert unique_lines(lines_of("a\nA\na\n"), false).text == "a\nA" && unique_lines(lines_of("a\nA\na"), true).text == "a"
+    assert clean("  “Hi”   there  \n\n\tok ", "Everything") == "\"Hi\" there\nok"
+    assert clean("    a    b", "Extra spaces") == "    a b"
+    assert unnumbered("  12. Milk") == "Milk" && unnumbered("3)\tx") == "x" && unnumbered("2024 was good") == "2024 was good" && unnumbered("3.14 is pi") == "3.14 is pi"
+    assert wrap("aaa bbb cccccccccccc", 5) == "aaa\nbbb\nccccc\nccccc\ncc"
+    assert std.text.join(reversed(graphemes("ab👍🏽e\u{301}")), "") == "e\u{301}👍🏽ba"
+}
+
+test "find and replace, plain and with patterns" {
+    assert replaced([("text", "Cat cat concat"), ("find", "cat"), ("replace", "$1"), ("words", "yes")]) == "$1 $1 concat"
+    assert replaced([("text", "a.b a+b"), ("find", "."), ("replace", "!")]) == "a!b a+b"
+    assert replaced([("text", "2024-03-09"), ("find", "(\\d+)-(\\d+)-(\\d+)"), ("replace", "$3/$2/$1"), ("regex", "yes")]) == "09/03/2024"
+    assert replaced([("text", "a\nb"), ("find", "^"), ("replace", "> "), ("regex", "yes")]) == "> a\n> b"
+    assert replaced([("text", "ÉCOLE école"), ("find", "école"), ("replace", "x")]) == "x x"
+    assert replaced([("text", "abc"), ("find", "("), ("regex", "yes")]) == "refused: find"
+    assert replaced([("text", "abc"), ("find", "")]) == "abc"
+}
+
+test "pulling details out of awkward text" {
+    assert found("Email addresses", "Mail <jo.o'brien+x@mail.co.uk>, 'ann@ex.com'. not@valid, icon@2x.png, josé@exämple.de…") == "jo.o'brien+x@mail.co.uk\nann@ex.com\njosé@exämple.de"
+    assert found("Web links", "See (https://en.wikipedia.org/wiki/Blood_(film)), www.example.com/a?b=1&c=2. Or “http://x.io/é”! a@www.no.com") == "https://en.wikipedia.org/wiki/Blood_(film)\nwww.example.com/a?b=1&c=2\nhttp://x.io/é"
+    assert found("Phone numbers", "Call +1 (555) 010-9999 or 555-0199. UK +44 (0)20 7946 0958, FR 06 12 34 56 78.") == "+1 (555) 010-9999\n555-0199\n+44 (0)20 7946 0958\n06 12 34 56 78"
+    assert found("Phone numbers", "On 2024-03-09 (2019-2024) from 192.168.100.200 we paid $1,234,567.00 for 1 000 000 units, card 4111 1111 1111 1111, order 1234567890, at 12:30.") == ""
+    assert found("Numbers", "A4 paper, v2.0.1: -3.5 and 1,234.56, range 10-20, 50%, €7, 6.02e23, 12kg, .5") == "-3.5\n1,234.56\n10\n20\n50\n7\n6.02e23\n12\n.5"
+    assert found("Numbers", "1,2,3") == "1\n2\n3"
+    assert found("Hashtags", "#café #2024 #día_1 a#b https://x.io/#frag &#39; (#ok)") == "#café\n#día_1\n#ok"
+    assert found("Mentions", "@ana, hi@example.com (@bo.b.) @me@social.example") == "@ana\n@bo.b\n@me@social.example"
+}
+
+test "comparing texts gives the same hunks as python difflib" {
+    let o = differences("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl", "a\nb\nX\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm")
+    assert o.text == "@@ -1,6 +1,6 @@\n a\n b\n-c\n+X\n d\n e\n f\n@@ -10,3 +10,4 @@\n j\n k\n l\n+m"
+    assert o.answer == "2 added, 1 removed"
+    assert differences("same\ntext", "same\r\ntext").answer == "No differences"
+    assert differences("x", "x\ny").text == "@@ -1,1 +1,2 @@\n x\n+y"
+    let big = std.text.repeat("a\n", 3000)
+    let other = std.text.repeat("b\n", 3000)
+    assert differences(big.clone(), other).answer.starts_with("These texts are too long")
+    assert differences(big.clone(), "$big z").answer == "1 added, 0 removed"
+}
+
+test "hidden characters are named, joined emoji are left alone" {
+    let o = show_invisible("a\u{a0}b\u{200b}\tc 👨‍👩‍👧")
+    assert row(o, "No-break spaces") == "1" && row(o, "Zero-width spaces") == "1" && row(o, "Tabs") == "1"
+    assert row(o, "Zero-width joiners") == "?" && o.answer == "3 hidden characters"
+}
+
+test "web address names and filler text" {
+    assert slug("10 Crème Brûlée Tips You’ll Love!", "-") == "10-creme-brulee-tips-youll-love"
+    assert slug("  Straße & Œuvre — Łódź  ", "_") == "strasse_and_oeuvre_lodz"
+    assert slug("Привет мир", "-") == "привет-мир" && slug("!!!", "-") == ""
+    let .Ok(o) = try lorem(asked("lorem-ipsum", [("count", "12"), ("unit", "words")])) else { assert false; return }
+    assert o.text.starts_with("lorem ipsum dolor sit amet") && words_of(o.text).len() == 12
+    let .Ok(p) = try lorem(asked("lorem-ipsum", [])) else { assert false; return }
+    assert std.text.split(p.text, "\n\n").len() == 3
+}
+
+test "HTML to plain text and to Markdown" {
+    assert from_html("<p>Fish &amp; chips<br>are <em>great</em></p><script>alert('<p>')</script><!-- no -->", false) == "Fish & chips\nare great"
+    assert from_html("2 < 3 &eacute; &#x1F600; &#233; &bogus; &", false) == "2 < 3 é 😀 é &bogus; &"
+    assert from_html("<h2>Title</h2><p>Some <b>bold </b>and <a href='https://e.com/a b'>a link</a>.</p>", true) == "## Title\n\nSome **bold** and [a link](https://e.com/a%20b)."
+    assert from_html("<a href=\" JavaScript:alert(1)\">x</a><img src=data:x alt=\"pic\">", true) == "xpic"
+    assert from_html("<ul><li>one<ul><li>two</li></ul></li><li>three</li></ul><ol><li>a</li><li>b</li></ol>", true) == "- one\n  - two\n- three\n\n1. a\n2. b"
+    assert from_html("<blockquote><p>q1</p><p>q2</p></blockquote><pre><code>if a &lt; b:\n  go()</code></pre>", true) == "> q1\n>\n> q2\n\n```\nif a < b:\n  go()\n```"
+    assert from_html("<p>a</p><blockquote>q</blockquote><p>b</p>", true) == "a\n\n> q\n\nb"
+    assert from_html("<table><tr><th>A</th><th>B|C</th></tr><tr><td>1</td><td><b>2</b></td></tr></table>", true) == "| A | B\\|C |\n| --- | --- |\n| 1 | **2** |"
+    assert from_html("<p>1. not a list, *not bold*</p>", true) == "1\\. not a list, \\*not bold\\*"
+    assert from_html("<div", false) == "" && from_html("", true) == ""
+}
+
+test "Markdown to HTML keeps scripts out" {
+    let html = md.to_html_with("<script>x</script>\n\n[a](javascript:alert(1)) **b**", md.Options.gfm())
+    assert !html.contains("<script") && !html.contains("javascript:") && html.contains("<strong>b</strong>")
+}
+
+test "table of contents uses GitHub's anchors" {
+    let o = contents("# Hello, World!\n```\n# not this\n```\n## A & B\n## A & B\n### `code` and [link](u) Été\nUnder\n---\n#hashtag")
+    assert o.text == "- [Hello, World!](#hello-world)\n  - [A & B](#a--b)\n  - [A & B](#a--b-1)\n    - [code and link Été](#code-and-link-été)\n  - [Under](#under)"
+}
+
+test "links in a Markdown file" {
+    let .Ok(o) = try markdown_links("[![i](pic.png)](https://a.io) `[no](x)` <https://b.io> bare https://c.io/(x).\n[r]: https://d.io \"T\"") else { assert false; return }
+    let all = std.text.join(["${r.label}=${r.value}" for r in o.rows], " ")
+    assert all == "Picture: i=pic.png Link: i=https://a.io Reference: r=https://d.io Link=https://b.io Link=https://c.io/(x)"
+}
+
+test "tidying Markdown leaves code alone" {
+    assert format_markdown("#  A\ntext   \n* x\n+ y\n\n\n\n##   B ##\n3. a\n3. b\n```\n*  keep  \n```\n* * *") == "# A\n\ntext  \n- x\n- y\n\n## B\n\n3. a\n4. b\n```\n*  keep  \n```\n* * *"
+    assert format_markdown("#hashtag line") == "#hashtag line"
+}
+
+test "fancy letters match Unicode's names, holes included" {
+    // Expected strings come from python3 unicodedata.lookup.
+    assert styled("ahz", "Italic") == "𝑎ℎ𝑧"
+    assert styled("BEFHILMRego", "Script") == "ℬℰℱℋℐℒℳℛℯℊℴ"
+    assert styled("CHIRZa", "Gothic") == "ℭℌℑℜℨ𝔞"
+    assert styled("CHNPQRZa1", "Double line") == "ℂℍℕℙℚℝℤ𝕒𝟙"
+    assert styled("Az09", "Bold") == "𝐀𝐳𝟎𝟗"
+    assert styled("Qq", "Sans bold italic") == "𝙌𝙦"
+    assert styled("Mm7", "Typewriter") == "𝙼𝚖𝟽"
+    assert styled("é", "Bold") == "𝐞\u{301}"
+    assert styled("Ab 12", "Upside down") == "ᄅƖ q∀"
+    assert styled("ab\nc", "Strikethrough") == "a\u{336}b\u{336}\nc\u{336}"
+    assert styled("👨‍👩‍👧 שלום", "Bold") == "👨‍👩‍👧 שלום"
+}
+
+test "every style can be turned back into plain text" {
+    let original = "Hello World, Café 123 👍🏽"
+    for style in STYLES {
+        if style == "Spaced out" { continue }
+        let back = plain(styled(original, style))
+        // Some styles have only capitals or only small letters.
+        assert std.text.lower(back) == std.text.lower(original)
+    }
+    assert plain("cafe\u{301} and x = y") == "cafe\u{301} and x = y"
+}
+
+test "post lengths and text messages" {
+    // X: a link is 23 however long, Chinese and emoji count twice.
+    assert cost("hi https://example.com/a/very/long/path/indeed", "X") == 26
+    assert cost("日本👨‍👩‍👧é", "X") == 7
+    let a = std.text.repeat("a", 160)
+    assert sms(a).0 == 1 && sms("${a}a").0 == 2 && sms(std.text.repeat("a", 306)).0 == 2 && sms(std.text.repeat("a", 307)).0 == 3
+    assert sms(std.text.repeat("€", 80)).0 == 1 && sms(std.text.repeat("€", 81)).0 == 2
+    assert sms(std.text.repeat("ж", 70)).0 == 1 && sms(std.text.repeat("ж", 71)).0 == 2 && sms("").0 == 0
+}
+
+test "captions, hashtags and threads" {
+    assert caption("Hi #a\n\nBye\n#b #A", true).text == "Hi #a\n\u{2800}\nBye\n\u{2800}\n#b #A"
+    assert hashtags("summer sale, new york, NASA, 2024", false).text == "#SummerSale #NewYork #NASA"
+    let long = std.text.repeat("This is one sentence of the story. ", 30)
+    let t = thread(long, "X", true)
+    assert t.rows.len() == 5
+    for r in t.rows { assert cost(r.value, "X") <= 280 && r.value.contains(". ") }
+    assert t.rows[0].value.ends_with("story. 1/5")
+    let w = thread(std.text.repeat("x", 700), "Bluesky", true)
+    for r in w.rows { assert std.text.grapheme_count(r.value) <= 300 }
+    assert w.rows.len() == 3 && thread("short", "X", true).rows[0].value == "short"
+}
