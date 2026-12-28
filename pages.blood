@@ -32,9 +32,13 @@ priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme,
         screenshot_page(s, t, mut v)
         return
     }
-    // The pages need the room the heading takes.
+    // The pages and the pictures need the room that the heading takes.
     if id == .Pdf && !s.pdfs.doc.pages.is_empty() {
         pdf_page(s, t, mut v)
+        return
+    }
+    if id == .Images && !s.pictures.items.is_empty() {
+        images_page(s, t, mut v)
         return
     }
     for tool in s.tools {

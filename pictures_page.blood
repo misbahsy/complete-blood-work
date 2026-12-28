@@ -1,26 +1,796 @@
+/// Image tools: a list of pictures, what to make of them, and a before and after look at one of them.
 namespace complete_blood_work.app
 
-/// Work for `main`, in order.
+/// Work for `main`, in order. The `str`s are requests for the native code.
 @derive(Eq, Show)
 pub enum PictureJob {
     Add(Vec<str>)
+    Choose
+    ChooseFolder
+    Thumb(str)
+    TakeThumb(u64)
+    Preview(str)
+    TakePreview(u64)
+    Make(Vec<str>)
+    Cancel
+    /// Paths separated by NUL.
+    Reveal(str)
+    Release(ui.ImageId)
+}
+
+@derive(Eq, Show)
+pub enum Progress {
+    Ready
+    Waiting
+    Working
+    Done { made: u64, path: str }
+    Small
+    Failed(str)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Shown { pub image: ui.ImageId, pub w: f32, pub h: f32 }
+
+pub struct Picture {
+    pub id: u64
+    pub found: complete_blood_work.pictures.Found
+    pub turns: u64 = 0
+    pub progress: Progress = .Ready
+    /// Which press of "Make copies" `progress` belongs to.
+    pub batch: u64 = 0
+    pub thumb: Option<Shown> = .None
+    pub asked: bool = false
+}
+
+/// One picture seen before and after.
+pub struct Look {
+    pub id: u64
+    pub before: Option<ui.ImageId> = .None
+    pub after: Option<ui.ImageId> = .None
+    /// Pixel size of both images.
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub bytes: u64 = 0
+    pub made: u64 = 0
+    pub made_w: u64 = 0
+    pub made_h: u64 = 0
+    pub small: bool = false
+    pub problem: str = ""
+    pub note: str = ""
+    pub loading: bool = true
 }
 
 pub struct Pictures {
-    pub count: u64 = 0
+    pub items: Vec<Picture> = []
+    pub options: complete_blood_work.pictures.Options = complete_blood_work.pictures.Options {}
+    /// Where copies go; empty is next to each original.
+    pub folder: str = ""
+    pub next_id: u64 = 1
+    pub batch: u64 = 0
+    pub stopped: bool = false
+    /// Searches for pictures that have not answered yet.
+    pub adding: u64 = 0
+    pub message: str = ""
+    pub avif: bool = true
+    pub scroll: f32 = 0.0
+    pub look: Option<Look> = .None
+    /// Counts scrolls, so that thumbnails are asked for once it pauses.
+    pub scrolls: u64 = 0
+    /// Counts changes to what the preview shows, so that late answers are dropped.
+    pub seq: u64 = 0
+    /// Where the divider of the preview is, from 0 to 1.
+    pub split: f32 = 0.5
+    pub holding: bool = false
 }
 
 pub enum PictureMsg {
     /// What a finished piece of native work reports, as JSON.
     Result(str)
+    Add(Vec<str>)
+    Choose
+    ChooseFolder
+    Folder(str)
+    NextToOriginals
+    Remove(u64)
+    Clear
+    Format(u64)
+    Quality(u64)
+    Size(u64)
+    Custom(str)
+    Limit(u64)
+    Strip
+    Cutout
+    Make
+    Cancel
+    Reveal
+    Open(u64)
+    Close
+    Turn(u64)
+    Grab(f32)
+    Slide(f32)
+    Drop
+    Scroll(f32)
+    Scrolled(u64)
+    ThumbFailed(u64)
+    Debounced(u64)
+    Thumbed { id: u64, thumb: Shown }
+    Previewed { id: u64, before: Option<ui.ImageId>, after: Option<ui.ImageId>, w: f32, h: f32 }
+    Resized
 }
 
-pub fn update_pictures(mut s: State, move msg: PictureMsg, mut _cmds: ui.Cmds<Msg>) {
-    match move msg {
-        .Result(_) => s.pictures.count += 1
+priv const ROW: f32 = 52.0
+priv const PANEL_W: f32 = 264.0
+priv const THUMBS_KEPT: u64 = 120
+
+pub fn list_height(s: State) -> f32 { std.num.max<f32>(ROW, s.window.h - 164.0) }
+
+/// The largest the preview can be.
+pub fn look_room(s: State) -> (f32, f32) {
+    (s.window.w - SIDEBAR_W - 64.0 - 16.0 - PANEL_W, s.window.h - 214.0)
+}
+
+pub fn running(p: Pictures) -> bool {
+    for item in p.items { if item.batch == p.batch && (item.progress == .Waiting || item.progress == .Working) { return true } }
+    false
+}
+
+/// Pictures that a copy can be made of.
+pub fn usable_count(p: Pictures) -> u64 {
+    let n: u64 = 0
+    for item in p.items { if item.found.problem.is_empty() { n += 1 } }
+    n
+}
+
+pub fn tally(p: Pictures) -> complete_blood_work.pictures.Tally {
+    let t = complete_blood_work.pictures.Tally {}
+    for item in p.items {
+        if item.batch != p.batch || p.batch == 0 { continue }
+        match item.progress {
+            .Done { made, path: _ } => {
+                t.copies += 1
+                t.before += item.found.bytes
+                t.after += made
+            }
+            .Small => t.small += 1
+            .Failed(_) => t.failed += 1
+            _ => {}
+        }
+    }
+    t
+}
+
+priv fn index_of(p: Pictures, id: u64) -> Option<u64> {
+    for i in 0..p.items.len() { if p.items[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn request(s: State, i: u64) -> str {
+    let item = s.pictures.items[i].found.path
+    let job = complete_blood_work.pictures.job(s.pictures.options, s.pictures.items[i].id, item, s.pictures.items[i].turns)
+    job.dir = s.pictures.folder.clone()
+    job.batch = s.pictures.batch
+    job.seq = s.pictures.seq
+    let (w, h) = look_room(s)
+    job.view = (std.num.max<f32>(w, h) * 2.0).to_u64()
+    std.json.encode(job)
+}
+
+priv fn near_screen(s: State, i: u64) -> bool {
+    let (first, end) = complete_blood_work.pictures.rows(s.pictures.items.len(), ROW, list_height(s), s.pictures.scroll)
+    i + 20 >= first && i < end + 20
+}
+
+/// Asks for the thumbnails of the rows on screen, and lets go of ones far from it when there are many.
+priv fn want_thumbs(mut s: State) {
+    let count = s.pictures.items.len()
+    let height = list_height(s)
+    s.pictures.scroll = complete_blood_work.pictures.clamp_scroll(count, ROW, height, s.pictures.scroll)
+    let (first, end) = complete_blood_work.pictures.rows(count, ROW, height, s.pictures.scroll)
+    let held: u64 = 0
+    for item in s.pictures.items { if item.asked { held += 1 } }
+    for i in 0..count {
+        let near = i >= first && i < end
+        if near && !s.pictures.items[i].asked && s.pictures.items[i].found.w > 0 {
+            s.pictures.items[i].asked = true
+            held += 1
+            s.todo.pictures.push(.Thumb(request(s, i)))
+        }
+    }
+    for i in 0..count {
+        if held <= THUMBS_KEPT { break }
+        if (i >= first && i < end) || s.pictures.items[i].thumb.is_none() { continue }
+        if std.mem.replace(mut s.pictures.items[i].thumb, .None) is .Some(t) { s.todo.pictures.push(.Release(t.image)) }
+        s.pictures.items[i].asked = false
+        held -= 1
     }
 }
 
-priv fn images_page(_s: State, _t: ui.Theme, mut v: ui.View<Msg>) {
-    v.spacer("rest", .Fill, .Fill)
+priv fn release_look(mut s: State) {
+    if std.mem.replace(mut s.pictures.look, .None) is .Some(look) {
+        if look.before is .Some(i) { s.todo.pictures.push(.Release(i)) }
+        if look.after is .Some(i) { s.todo.pictures.push(.Release(i)) }
+    }
+    s.pictures.holding = false
+}
+
+priv fn forget(mut s: State, i: u64) {
+    if std.mem.replace(mut s.pictures.items[i].thumb, .None) is .Some(t) { s.todo.pictures.push(.Release(t.image)) }
+    let .Ok(_) = try s.pictures.items.remove(i) else { return }
+}
+
+priv fn open_look(mut s: State, id: u64) {
+    let .Some(i) = index_of(s.pictures, id) else { return }
+    release_look(mut s)
+    s.pictures.seq += 1
+    s.pictures.split = 0.5
+    s.pictures.look = .Some(Look { id, bytes: s.pictures.items[i].found.bytes })
+    s.todo.pictures.push(.Preview(request(s, i)))
+}
+
+/// The preview shows other settings now. It is redrawn once they stop changing.
+priv fn changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.pictures.message = ""
+    let .Some(look) = std.mem.replace(mut s.pictures.look, .None) else { return }
+    s.pictures.seq += 1
+    look.loading = true
+    s.pictures.look = .Some(move look)
+    cmds.after(std.time.millis(300), .Pictures(.Debounced(s.pictures.seq)))
+}
+
+priv fn make_copies(mut s: State) {
+    if running(s.pictures) || usable_count(s.pictures) == 0 { return }
+    if s.pictures.options.bad_size() {
+        s.pictures.message = "Type the longest side in pixels, such as 1600."
+        return
+    }
+    s.pictures.batch += 1
+    s.pictures.stopped = false
+    s.pictures.message = ""
+    let jobs: Vec<str> = []
+    for i in 0..s.pictures.items.len() {
+        s.pictures.items[i].batch = s.pictures.batch
+        if !s.pictures.items[i].found.problem.is_empty() {
+            s.pictures.items[i].progress = .Failed(s.pictures.items[i].found.problem.clone())
+            continue
+        }
+        s.pictures.items[i].progress = .Waiting
+        jobs.push(request(s, i))
+    }
+    s.todo.pictures.push(.Make(move jobs))
+}
+
+priv fn added(mut s: State, r: complete_blood_work.pictures.Reply) {
+    s.pictures.adding -= std.num.min<u64>(1, s.pictures.adding)
+    s.pictures.avif = r.avif
+    let known: Set<str> = Set.new<str>()
+    for item in s.pictures.items { let _ = known.insert(item.found.path.clone()) }
+    let new: u64 = 0
+    let again: u64 = 0
+    let full = r.capped
+    for found in r.items {
+        if known.contains(found.path) { again += 1; continue }
+        if s.pictures.items.len() >= complete_blood_work.pictures.MOST { full = true; break }
+        let _ = known.insert(found.path.clone())
+        s.pictures.items.push(Picture { id: s.pictures.next_id, found: found.clone() })
+        s.pictures.next_id += 1
+        new += 1
+    }
+    s.pictures.message = if full {
+        "Only the first ${complete_blood_work.pictures.MOST} pictures were added."
+    } else if r.skipped > 0 {
+        "Left out ${complete_blood_work.pictures.count_text(r.skipped, "file that is not a picture", "files that are not pictures")}."
+    } else if new == 0 && again > 0 {
+        "Already in the list."
+    } else if new == 0 {
+        "No pictures were found there."
+    } else {
+        ""
+    }
+}
+
+priv fn reply(mut s: State, r: complete_blood_work.pictures.Reply) {
+    if r.kind == "added" {
+        added(mut s, r)
+        want_thumbs(mut s)
+    } else if r.kind == "thumb" {
+        if r.ok { s.todo.pictures.push(.TakeThumb(r.id)) }
+    } else if r.kind == "preview" {
+        let .Some(look) = std.mem.replace(mut s.pictures.look, .None) else { return }
+        if look.id == r.id && r.seq == s.pictures.seq {
+            look.loading = false
+            look.bytes = r.bytes
+            look.made = r.made
+            look.made_w = r.w
+            look.made_h = r.h
+            look.small = r.small
+            look.problem = r.problem.clone()
+            look.note = r.note.clone()
+            s.todo.pictures.push(.TakePreview(r.id))
+        }
+        s.pictures.look = .Some(move look)
+    } else if index_of(s.pictures, r.id) is .Some(i) && s.pictures.items[i].batch == r.batch {
+        if r.kind == "started" {
+            if s.pictures.items[i].progress == .Waiting { s.pictures.items[i].progress = .Working }
+        } else if r.kind == "made" {
+            s.pictures.items[i].progress = if !r.path.is_empty() {
+                .Done { made: r.made, path: r.path.clone() }
+            } else if r.small {
+                .Small
+            } else {
+                .Failed(r.problem.clone())
+            }
+            if !r.note.is_empty() { s.pictures.message = r.note.clone() }
+        }
+    }
+}
+
+pub fn update_pictures(mut s: State, move msg: PictureMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Result(json) => match try std.json.decode<complete_blood_work.pictures.Reply>(json) {
+            .Ok(r) => reply(mut s, r)
+            .Err(_) => {}
+        }
+        .Add(paths) => {
+            s.pictures.adding += 1
+            s.pictures.message = ""
+            s.todo.pictures.push(.Add(paths))
+        }
+        .Choose => s.todo.pictures.push(.Choose)
+        .ChooseFolder => s.todo.pictures.push(.ChooseFolder)
+        .Folder(path) => s.pictures.folder = path
+        .NextToOriginals => s.pictures.folder = ""
+        .Remove(id) => {
+            if running(s.pictures) { return }
+            if index_of(s.pictures, id) is .Some(i) { forget(mut s, i) }
+            s.pictures.message = ""
+            want_thumbs(mut s)
+        }
+        .Clear => {
+            if running(s.pictures) { s.todo.pictures.push(.Cancel) }
+            release_look(mut s)
+            while !s.pictures.items.is_empty() { forget(mut s, s.pictures.items.len() - 1) }
+            s.pictures.batch += 1
+            s.pictures.scroll = 0.0
+            s.pictures.message = ""
+            s.pictures.stopped = false
+        }
+        .Format(i) => { s.pictures.options.format = i; changed(mut s, mut cmds) }
+        .Quality(i) => { s.pictures.options.quality = i; changed(mut s, mut cmds) }
+        .Size(i) => { s.pictures.options.size = i; changed(mut s, mut cmds) }
+        .Custom(text) => { s.pictures.options.custom = text; changed(mut s, mut cmds) }
+        .Limit(i) => { s.pictures.options.limit = i; changed(mut s, mut cmds) }
+        .Strip => { s.pictures.options.strip = !s.pictures.options.strip; changed(mut s, mut cmds) }
+        .Cutout => { s.pictures.options.cutout = !s.pictures.options.cutout; changed(mut s, mut cmds) }
+        .Make => make_copies(mut s)
+        .Cancel => {
+            if !running(s.pictures) { return }
+            for i in 0..s.pictures.items.len() {
+                let p = s.pictures.items[i].progress
+                if p == .Waiting || p == .Working { s.pictures.items[i].progress = .Ready }
+            }
+            s.pictures.stopped = true
+            s.todo.pictures.push(.Cancel)
+        }
+        .Reveal => {
+            let paths: Vec<str> = []
+            for item in s.pictures.items {
+                if item.batch == s.pictures.batch && item.progress is .Done { made: _, path } { paths.push(path.clone()) }
+            }
+            if !paths.is_empty() { s.todo.pictures.push(.Reveal(std.text.join(paths, "\0"))) }
+        }
+        .Open(id) => open_look(mut s, id)
+        .Close => {
+            release_look(mut s)
+            want_thumbs(mut s)
+        }
+        .Turn(by) => {
+            if running(s.pictures) { return }
+            let .Some(look) = std.mem.replace(mut s.pictures.look, .None) else { return }
+            if index_of(s.pictures, look.id) is .Some(i) {
+                s.pictures.items[i].turns = (s.pictures.items[i].turns + by) % 4
+                s.pictures.items[i].progress = .Ready
+                s.pictures.items[i].batch = 0
+                if std.mem.replace(mut s.pictures.items[i].thumb, .None) is .Some(t) { s.todo.pictures.push(.Release(t.image)) }
+                s.pictures.items[i].asked = false
+            }
+            s.pictures.look = .Some(move look)
+            changed(mut s, mut cmds)
+        }
+        .Grab(x) => { s.pictures.holding = true; s.pictures.split = std.num.clamp<f32>(x, 0.0, 1.0) }
+        .Slide(x) => s.pictures.split = std.num.clamp<f32>(x, 0.0, 1.0)
+        .Drop => s.pictures.holding = false
+        .Scroll(dy) => {
+            s.pictures.scroll = complete_blood_work.pictures.clamp_scroll(s.pictures.items.len(), ROW, list_height(s), s.pictures.scroll + dy)
+            s.pictures.scrolls += 1
+            cmds.after(std.time.millis(120), .Pictures(.Scrolled(s.pictures.scrolls)))
+        }
+        .Scrolled(n) => if n == s.pictures.scrolls { want_thumbs(mut s) }
+        .ThumbFailed(id) => if index_of(s.pictures, id) is .Some(i) { s.pictures.items[i].asked = false }
+        .Debounced(seq) => {
+            if seq != s.pictures.seq { return }
+            let .Some(look) = std.mem.replace(mut s.pictures.look, .None) else { return }
+            if index_of(s.pictures, look.id) is .Some(i) { s.todo.pictures.push(.Preview(request(s, i))) }
+            s.pictures.look = .Some(move look)
+        }
+        .Thumbed { id, thumb } => {
+            if index_of(s.pictures, id) is .Some(i) && s.pictures.items[i].asked && near_screen(s, i) {
+                if std.mem.replace(mut s.pictures.items[i].thumb, .Some(thumb)) is .Some(old) { s.todo.pictures.push(.Release(old.image)) }
+            } else {
+                // Scrolled far away meanwhile; it is asked for again when its row comes back.
+                if index_of(s.pictures, id) is .Some(i) && s.pictures.items[i].thumb.is_none() { s.pictures.items[i].asked = false }
+                s.todo.pictures.push(.Release(thumb.image))
+            }
+        }
+        .Previewed { id, before, after, w, h } => {
+            let look = std.mem.replace(mut s.pictures.look, .None)
+            let .Some(look) = look else {
+                release_images(mut s, before, after)
+                return
+            }
+            if look.id == id {
+                release_images(mut s, look.before, look.after)
+                look.before = before
+                look.after = after
+                look.w = w
+                look.h = h
+            } else {
+                release_images(mut s, before, after)
+            }
+            s.pictures.look = .Some(move look)
+        }
+        .Resized => want_thumbs(mut s)
+    }
+}
+
+priv fn release_images(mut s: State, a: Option<ui.ImageId>, b: Option<ui.ImageId>) {
+    if a is .Some(i) { s.todo.pictures.push(.Release(i)) }
+    if b is .Some(i) { s.todo.pictures.push(.Release(i)) }
+}
+
+// The page
+
+priv fn images_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    if s.pictures.items.is_empty() {
+        drop_zone(s, t, mut v)
+        return
+    }
+    v.row("studio", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+        v.col("left", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            if s.pictures.look is .Some(look) { look_panel(s, look, t, mut v) } else { list_panel(s, t, mut v) }
+        }
+        v.scroll("options", ui.Box { w: .Fixed(PANEL_W), h: .Fill, gap: 10.0 }) { mut v => options_panel(s, t, mut v) }
+    }
+    bottom_bar(s, t, mut v)
+    v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pictures(.Choose))
+}
+
+priv fn drop_zone(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let box = v.style(ui.Style {
+        bg: .Some(if s.dragging { t.accent.with_alpha(0.14) } else { t.surface })
+        border: .Some(if s.dragging { t.accent } else { t.border }), border_w: 1.5, radius: 14.0
+    })
+    let mark = v.style(ui.Style { color: .Some(t.accent) })
+    let title = ink(mut v, t.text, 17.0, ui.FACE_SEMIBOLD)
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.col("zone", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: box }) { mut v =>
+        v.system_symbol_styled("icon", "photo.on.rectangle.angled", 56.0, 40.0, 0, .StyleInk, mark)
+        v.text_box("title", if s.dragging { "Let go to add them" } else { "Drop pictures or folders here" }, .Hug, .Hug, title)
+        v.text_box("sub", "Make them smaller, resize them or change their type.", .Hug, .Hug, small)
+        ui.kit.button(mut v, "add", "Add pictures…", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, theme(s), .Pictures(.Choose))
+        let status = if s.pictures.adding > 0 { "Looking through your pictures…" } else { s.pictures.message }
+        v.text_box("status", if status.is_empty() { "Your originals are never changed." } else { status }, .Hug, .Hug, small)
+        v.describe_live_polite()
+    }
+}
+
+priv fn list_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = s.pictures
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    let busy = running(p)
+    v.row("top", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
+        let count = if p.adding > 0 { "Adding…" } else { complete_blood_work.pictures.count_text(p.items.len(), "picture", "pictures") }
+        v.text("count", count, small)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        ui.kit.button(mut v, "add", "Add…", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Pictures(.Choose))
+        ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, theme(s), .Pictures(.Clear))
+    }
+    let height = list_height(s)
+    let (first, end) = complete_blood_work.pictures.rows(p.items.len(), ROW, height, p.scroll)
+    let frame = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(if s.dragging { t.accent } else { t.border }), border_w: 1.0, radius: 11.0
+        pad: ui.Insets.all(1.0)
+    })
+    v.col("frame", ui.Box { h: .Fill, style: frame }) { mut v =>
+        let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW - p.scroll, sticky: .None, count: p.items.len() }
+        v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+            for i in first..end { picture_row(s, i, busy, t, mut v) }
+        }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Wheel { dy, .. } => .Send(.Pictures(.Scroll(dy)))
+            _ => .Pass
+        }
+    }
+}
+
+/// The second line of a row, and whether it is bad news.
+priv fn detail(item: Picture) -> (str, bool) {
+    let f = item.found
+    let size = complete_blood_work.pictures.bytes_text(f.bytes)
+    match item.progress {
+        .Ready => if f.problem.is_empty() { ("${f.w} × ${f.h} · $size", false) } else { (f.problem.clone(), true) }
+        .Waiting => ("Waiting…", false)
+        .Working => ("Working on it…", false)
+        .Done { made, path: _ } => ("$size → ${complete_blood_work.pictures.bytes_text(made)} · ${complete_blood_work.pictures.short_change(f.bytes, made)}", false)
+        .Small => ("Already small, so no copy was made", false)
+        .Failed(why) => (why.clone(), true)
+    }
+}
+
+priv fn picture_row(s: State, i: u64, busy: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+    let item = s.pictures.items[i]
+    let row = v.style(ui.Style { hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(8.0, 0.0), radius: 8.0 })
+    let name = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+    let (words, bad) = detail(item)
+    let small = ink(mut v, if bad { ui.Color.from_rgb(RED, 1.0) } else { t.muted }, 11.0, ui.FACE_REGULAR)
+    let blank = v.style(ui.Style { bg: .Some(t.text.with_alpha(0.08)), radius: 4.0 })
+    let good = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x2f9e44, 1.0)) })
+    let faint = v.style(ui.Style { color: .Some(t.subtle) })
+    let wide = look_room(s).0
+    v.row_ix(item.id, ui.Box { h: .Fixed(ROW), gap: 10.0, align: .Center, style: row }) { mut v =>
+        v.on_click(.Pictures(.Open(item.id)))
+        v.describe(ui.SELECTABLE, "")
+        v.col("thumb", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
+            if item.thumb is .Some(thumb) {
+                let (w, h) = fit(thumb.w, thumb.h, 40.0, 40.0)
+                v.image("image", ui.Size { w, h }, thumb.image)
+            } else {
+                v.col("blank", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: blank }) { mut v =>
+                    v.system_symbol_styled("icon", "photo", 22.0, 15.0, 1, .StyleInk, faint)
+                }
+            }
+        }
+        // Text wraps by itself, so both lines are cut to what one line holds.
+        let room = std.num.max<f32>(120.0, wide - 120.0)
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("name", complete_blood_work.pictures.short_name(item.found.name, (room / 7.6).to_u64()), name)
+            // What went wrong is worth a second line; sizes are short.
+            v.text("detail", words, small)
+        }
+        if item.progress is .Done {
+            v.system_symbol_styled("done", "checkmark.circle.fill", 18.0, 14.0, 1, .StyleInk, good)
+        }
+        if !busy {
+            v.row("remove", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+                v.on_click(.Pictures(.Remove(item.id)))
+                v.describe(ui.SELECTABLE, "Remove ${item.found.name}")
+                v.system_symbol_styled("x", "xmark", 14.0, 10.0, 1, .StyleInk, faint)
+            }
+        }
+    }
+}
+
+priv fn look_panel(s: State, look: Look, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    let strong = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+    let room_w = look_room(s).0
+    let name = if index_of(s.pictures, look.id) is .Some(i) { s.pictures.items[i].found.name.clone() } else { "" }
+    let busy = running(s.pictures)
+    v.row("top", ui.Box { h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
+        ui.kit.button(mut v, "back", "‹ List", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Pictures(.Close))
+        v.text("name", complete_blood_work.pictures.short_name(name, ((room_w - 150.0) / 7.6).to_u64()), strong)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        square("Turn left", "rotate.left", false, busy, t, mut v, .Pictures(.Turn(3)))
+        square("Turn right", "rotate.right", false, busy, t, mut v, .Pictures(.Turn(1)))
+    }
+    v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        if look.before is .Some(before) {
+            compare(s, look, before, t, mut v)
+        } else {
+            v.text_box("wait", if look.loading { "Getting it ready…" } else { look.problem }, .Hug, .Hug, small)
+        }
+    }
+    let line = if look.loading {
+        "Working out the new size…"
+    } else if !look.problem.is_empty() {
+        look.problem.clone()
+    } else if look.small {
+        "Already small, so no copy would be made"
+    } else {
+        "New file: about ${complete_blood_work.pictures.bytes_text(look.made)} · ${complete_blood_work.pictures.change_text(look.bytes, look.made)}"
+    }
+    let under = if !look.note.is_empty() {
+        look.note.clone()
+    } else if look.loading || !look.problem.is_empty() || look.small {
+        "Now ${complete_blood_work.pictures.bytes_text(look.bytes)}"
+    } else {
+        "Now ${complete_blood_work.pictures.bytes_text(look.bytes)} · new size ${look.made_w} × ${look.made_h}"
+    }
+    v.col("words", ui.Box { gap: 1.0, align: .Center }) { mut v =>
+        v.text_box("line", line, .Hug, .Hug, strong)
+        v.describe_live_polite()
+        v.text_box("under", under, .Hug, .Hug, small)
+    }
+}
+
+/// A word on a corner of the preview.
+priv fn tag(key: str, text: str, w: f32, mut v: ui.View<Msg>) {
+    let pill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x111113, 0.75)), radius: 9.0, pad: ui.Insets.xy(8.0, 2.0) })
+    let words = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM) })
+    v.row(key, ui.Box { w: .Fixed(w), style: pill }) { mut v => v.text("text", text, words) }
+}
+
+/// The two pictures on top of each other, with the old one cut off at the divider.
+priv fn compare(s: State, look: Look, before: ui.ImageId, t: ui.Theme, mut v: ui.View<Msg>) {
+    let (room_w, room_h) = look_room(s)
+    let (w, h) = fit(look.w, look.h, room_w, room_h)
+    let x = std.f32.round(w * s.pictures.split)
+    let clip = v.style(ui.Style { clip_children: true })
+    let holding = s.pictures.holding
+    v.stack("compare", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        if look.after is .Some(after) {
+            v.image("after", ui.Size { w, h }, after)
+            v.describe_image("After")
+            v.col("cut", ui.Box { w: .Fixed(x), h: .Fixed(h), style: clip }) { mut v =>
+                v.image("before", ui.Size { w, h }, before)
+                v.describe_image("Before")
+            }
+        } else {
+            v.image("before", ui.Size { w, h }, before)
+            v.describe_image("Before")
+        }
+        v.canvas("divider", ui.Size { w, h }) { mut c, _time =>
+            if look.after.is_some() {
+                let white = ui.Color.from_rgb(0xffffff, 1.0)
+                fill(mut c, x - 1.5, 0.0, x + 1.5, h, ui.Color.from_rgb(0x000000, 0.35))
+                fill(mut c, x - 0.75, 0.0, x + 0.75, h, white)
+                fill(mut c, x - 5.0, h / 2.0 - 16.0, x + 5.0, h / 2.0 + 16.0, white)
+                fill(mut c, x - 1.0, h / 2.0 - 9.0, x + 1.0, h / 2.0 + 9.0, t.accent)
+            }
+        }
+        if look.after.is_some() && w >= 160.0 {
+            v.row("tags", ui.Box { w: .Fixed(w), pad: ui.Insets.all(8.0) }) { mut v =>
+                tag("before", "Before", 54.0, mut v)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                tag("after", "After", 46.0, mut v)
+            }
+        }
+    }
+    v.on_input { move ev =>
+        let at = ev.x / ev.rect.w
+        match ev.kind {
+            .Down { button: .Left, .. } => .Send(.Pictures(.Grab(at)))
+            .Move => if holding { .Send(.Pictures(.Slide(at))) } else { .Pass }
+            .Up { button: .Left } => .Send(.Pictures(.Drop))
+            .Cancel => .Send(.Pictures(.Drop))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn label(key: str, text: str, t: ui.Theme, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM)
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        v.text("label", text, small)
+        body(mut v)
+    }
+}
+
+priv fn pixels_field(value: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let id = v.scope_id().child("custom")
+    let st = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(8.0, 3.0)
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), focus_for: id
+        color: .Some(if value.is_empty() { t.subtle } else { t.text })
+    })
+    v.field("custom", "1600", value, ui.FieldSpec { w: .Fixed(80.0), h: .Fixed(24.0), style: st }) { move text => .Pictures(.Custom(move text)) }
+}
+
+priv fn options_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = s.pictures
+    let o = p.options
+    let small = ink(mut v, t.muted, 11.0, ui.FACE_REGULAR)
+    label("format", "File type", t, mut v) { mut v =>
+        if o.cutout {
+            v.text("cutout", "PNG, so the background can be see-through", small)
+        } else {
+            let count: u64 = if p.avif { 5 } else { 4 }
+            let names: Vec<str> = []
+            for i in 0..count { names.push(complete_blood_work.pictures.FORMAT_NAMES[i].clone()) }
+            ui.kit.segments(mut v, "choice", names, o.format, PANEL_W, theme(s)) { i => Msg.Pictures(.Format(i)) }
+        }
+    }
+    label("quality", "Quality", t, mut v) { mut v =>
+        ui.kit.segments(mut v, "choice", complete_blood_work.pictures.QUALITY_NAMES, o.quality, PANEL_W, theme(s)) { i => Msg.Pictures(.Quality(i)) }
+        if !o.cutout && complete_blood_work.pictures.FORMATS[o.format] == "png" { v.text("note", "PNG keeps every detail, so this changes little.", small) }
+    }
+    v.col("size", ui.Box { gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("label", "Longest side", ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM))
+            if o.size == complete_blood_work.pictures.SIZES.len() {
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                pixels_field(o.custom, t, mut v)
+                v.text("unit", "pixels", small)
+            }
+        }
+        ui.kit.segments(mut v, "choice", complete_blood_work.pictures.SIZE_NAMES, o.size, PANEL_W, theme(s)) { i => Msg.Pictures(.Size(i)) }
+    }
+    label("limit", "Keep each file under", t, mut v) { mut v =>
+        ui.kit.segments(mut v, "choice", complete_blood_work.pictures.LIMIT_NAMES, o.limit, PANEL_W, theme(s)) { i => Msg.Pictures(.Limit(i)) }
+    }
+    v.col("switches", ui.Box {}) { mut v =>
+        ui.kit.switch(mut v, "strip", "Remove private details", o.strip, .Pictures(.Strip), theme(s))
+        v.col("what", ui.Box { pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 4.0, specified: true } }) { mut v =>
+            v.text("words", "Where it was taken, and with which camera", small)
+        }
+        ui.kit.switch(mut v, "cutout", "Remove the background", o.cutout, .Pictures(.Cutout), theme(s))
+    }
+    let parts = std.text.split(p.folder, "/")
+    let place = if p.folder.is_empty() { "Save copies" } else { "Save copies into “${complete_blood_work.pictures.short_name(parts[parts.len() - 1], 24)}”" }
+    label("folder", place, t, mut v) { mut v =>
+        ui.kit.segments(mut v, "choice", ["Next to originals", "In a folder…"], if p.folder.is_empty() { 0 } else { 1 }, PANEL_W, theme(s)) { i =>
+            if i == 0 { Msg.Pictures(.NextToOriginals) } else { Msg.Pictures(.ChooseFolder) }
+        }
+    }
+}
+
+priv fn bottom_bar(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = s.pictures
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    let strong = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+    let busy = running(p)
+    let tally = tally(p)
+    let room = s.window.w - SIDEBAR_W - 64.0
+    v.row("bar", ui.Box { h: .Fixed(36.0), gap: 12.0, align: .Center }) { mut v =>
+        if busy {
+            let total: u64 = 0
+            let done: u64 = 0
+            for item in p.items {
+                if item.batch != p.batch { continue }
+                total += 1
+                if item.progress != .Waiting && item.progress != .Working { done += 1 }
+            }
+            v.col("progress", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                v.text("words", "Done $done of $total", strong)
+                v.describe_live_polite()
+                ui.kit.progress_bar(mut v, "bar", done.to_f32() / total.to_f32(), room - 140.0, theme(s))
+            }
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme(s), .Pictures(.Cancel))
+        } else {
+            // What was saved goes on the first line, and anything else under it.
+            let parts = std.text.split(complete_blood_work.pictures.summary(tally), " · ")
+            let head = if !p.stopped {
+                parts[0].clone()
+            } else if tally.copies > 0 {
+                "Stopped after ${complete_blood_work.pictures.count_text(tally.copies, "copy", "copies")}"
+            } else {
+                "Stopped. No copies were made."
+            }
+            let under = if !p.message.is_empty() {
+                p.message.clone()
+            } else if p.stopped && tally.copies > 0 && tally.after < tally.before {
+                // The first line has counted the copies, so this one is shorter.
+                parts[0] = "Saved ${complete_blood_work.pictures.bytes_text(tally.before - tally.after)}"
+                std.text.join(parts, " · ")
+            } else if parts.len() > 1 {
+                std.text.join(parts.slice(1, parts.len()), " · ")
+            } else if head.is_empty() {
+                "Your originals stay as they are."
+            } else {
+                ""
+            }
+            v.col("result", ui.Box { w: .Fixed(room - 292.0), gap: 1.0 }) { mut v =>
+                if !head.is_empty() { v.text("summary", head, strong) }
+                v.describe_live_polite()
+                if !under.is_empty() { v.text("message", under, small) }
+            }
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            if tally.copies > 0 { ui.kit.button(mut v, "reveal", "Show in Finder", ui.kit.ButtonStyle {}, theme(s), .Pictures(.Reveal)) }
+            let n = usable_count(p)
+            let text = if n == 1 { "Make a copy" } else { "Make $n copies" }
+            ui.kit.button(mut v, "make", text, ui.kit.ButtonStyle { kind: .Primary, disabled: n == 0 }, theme(s), .Pictures(.Make))
+        }
+    }
 }

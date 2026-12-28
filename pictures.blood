@@ -1,0 +1,178 @@
+/// What the Image tools page decides without touching the Mac: the settings, the requests it sends to
+/// the native code, the replies it gets, and how sizes are written.
+namespace complete_blood_work.pictures
+
+pub const FORMATS: [str; 5] = ["same", "jpeg", "png", "heic", "avif"]
+pub const FORMAT_NAMES: [str; 5] = ["Same", "JPEG", "PNG", "HEIC", "AVIF"]
+pub const QUALITY_NAMES: [str; 3] = ["Small file", "Balanced", "Best"]
+pub const QUALITIES: [f64; 3] = [0.5, 0.75, 0.92]
+/// Longest side in pixels; 0 is the original size. One more choice after these is typed in.
+pub const SIZES: [u64; 4] = [0, 2560, 1920, 1280]
+pub const SIZE_NAMES: [str; 5] = ["Full", "2560", "1920", "1280", "Other"]
+pub const LIMITS: [u64; 4] = [0, 500000, 1000000, 5000000]
+pub const LIMIT_NAMES: [str; 4] = ["Any", "500 KB", "1 MB", "5 MB"]
+pub const MOST: u64 = 2000
+
+pub struct Options {
+    pub format: u64 = 0
+    pub quality: u64 = 1
+    pub size: u64 = 0
+    pub custom: str = ""
+    pub limit: u64 = 0
+    pub strip: bool = true
+    pub cutout: bool = false
+}
+
+/// The typed size, when it is one that makes sense.
+pub fn typed_size(text: str) -> Option<u64> {
+    let n: Option<u64> = try std.num.parse_u64(text.trim())
+    let .Some(n) = n else { return .None }
+    if n >= 16 && n <= 30000 { .Some(n) } else { .None }
+}
+
+pub fn Options.longest(o: Options) -> u64 {
+    if o.size < SIZES.len() { SIZES[o.size] } else { typed_size(o.custom) ?? 0 }
+}
+
+/// A size was asked for and cannot be read.
+pub fn Options.bad_size(o: Options) -> bool { o.size == SIZES.len() && typed_size(o.custom).is_none() }
+
+/// One picture to work on, as the native code reads it.
+@derive(std.Json)
+pub struct Job {
+    pub id: u64
+    pub batch: u64 = 0
+    pub seq: u64 = 0
+    pub path: str
+    /// Empty saves next to the original.
+    pub dir: str = ""
+    pub format: str = "same"
+    pub quality: f64 = 0.75
+    pub longest: u64 = 0
+    pub strip: bool = true
+    pub limit: u64 = 0
+    pub cutout: bool = false
+    /// Quarter turns to the right.
+    pub turns: u64 = 0
+    /// Longest side of a preview, in pixels.
+    pub view: u64 = 0
+}
+
+pub fn job(o: Options, id: u64, path: str, turns: u64) -> Job {
+    Job {
+        id, path: path.clone(), turns
+        format: FORMATS[o.format].clone(), quality: QUALITIES[o.quality], longest: o.longest()
+        strip: o.strip, limit: LIMITS[o.limit], cutout: o.cutout
+    }
+}
+
+/// A picture found by the native code.
+@derive(std.Json)
+pub struct Found {
+    pub path: str
+    pub name: str
+    pub w: u64 = 0
+    pub h: u64 = 0
+    pub bytes: u64 = 0
+    pub problem: str = ""
+}
+
+/// Every answer from the native code; `kind` says which fields it filled in.
+@derive(std.Json)
+pub struct Reply {
+    pub kind: str
+    pub items: Vec<Found> = []
+    pub skipped: u64 = 0
+    pub capped: bool = false
+    pub avif: bool = true
+    pub id: u64 = 0
+    pub batch: u64 = 0
+    pub seq: u64 = 0
+    pub bytes: u64 = 0
+    pub made: u64 = 0
+    pub w: u64 = 0
+    pub h: u64 = 0
+    pub small: bool = false
+    pub ok: bool = false
+    pub path: str = ""
+    pub problem: str = ""
+    pub note: str = ""
+}
+
+/// Sizes as Finder writes them.
+pub fn bytes_text(n: u64) -> str {
+    if n < 1000 { return "$n bytes" }
+    if n < 999_500 { return "${(n + 500) / 1000} KB" }
+    let (unit, one) = if n < 999_950_000 { ("MB", 1_000_000u64) } else { ("GB", 1_000_000_000u64) }
+    let tenths = (n + one / 20) / (one / 10)
+    if tenths >= 1000 || tenths % 10 == 0 { "${(tenths + 5) / 10} $unit" } else { "${tenths / 10}.${tenths % 10} $unit" }
+}
+
+pub fn change_text(before: u64, after: u64) -> str {
+    if before == 0 { return "" }
+    if after < before {
+        let percent = ((before - after) * 100 + before / 2) / before
+        if percent == 0 { "about the same size" } else { "${std.num.min<u64>(percent, 99)}% smaller" }
+    } else {
+        let percent = ((after - before) * 100 + before / 2) / before
+        if percent == 0 { "about the same size" } else if percent > 200 { "${(after + before / 2) / before}× bigger" } else { "$percent% bigger" }
+    }
+}
+
+/// The change in a few characters, for a row of the list.
+pub fn short_change(before: u64, after: u64) -> str {
+    if before == 0 { return "" }
+    if after < before { "−${std.num.min<u64>(((before - after) * 100 + before / 2) / before, 99)}%" } else { "+${((after - before) * 100 + before / 2) / before}%" }
+}
+
+pub fn count_text(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
+
+/// How a finished batch went.
+@derive(Copy)
+pub struct Tally {
+    pub copies: u64 = 0
+    pub before: u64 = 0
+    pub after: u64 = 0
+    pub small: u64 = 0
+    pub failed: u64 = 0
+}
+
+pub fn summary(t: Tally) -> str {
+    let out = ""
+    if t.copies > 0 {
+        out = if t.after < t.before {
+            "Saved ${bytes_text(t.before - t.after)} across ${count_text(t.copies, "picture", "pictures")}"
+        } else {
+            "Made ${count_text(t.copies, "copy", "copies")}"
+        }
+    }
+    if t.small > 0 {
+        if !out.is_empty() { out.push(" · ") }
+        out.push("${t.small} already small")
+    }
+    if t.failed > 0 {
+        if !out.is_empty() { out.push(" · ") }
+        out.push("${t.failed} could not be done")
+    }
+    out
+}
+
+/// The first row to draw and the one after the last, for a list scrolled down by `scroll` points.
+pub fn rows(count: u64, row: f32, height: f32, scroll: f32) -> (u64, u64) {
+    let first = std.num.min<u64>((scroll / row).to_u64(), count)
+    let end = std.num.min<u64>(first + (height / row).to_u64() + 2, count)
+    (first, end)
+}
+
+pub fn clamp_scroll(count: u64, row: f32, height: f32, scroll: f32) -> f32 {
+    let most = std.num.max<f32>(0.0, count.to_f32() * row - height)
+    std.num.max<f32>(0.0, std.num.min<f32>(scroll, most))
+}
+
+/// A file name short enough for one line, keeping both ends.
+pub fn short_name(name: str, most: u64) -> str {
+    if name.len() <= most { return name.clone() }
+    let head = name.floor_char_boundary(most * 2 / 3)
+    let tail = name.floor_char_boundary(name.len() - most / 3)
+    "${name[0..head]}…${name[tail..name.len()]}"
+}
