@@ -95,7 +95,7 @@ pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
     [
         convert.clone()
         convert.variant("hex-to-rgb", "HEX to RGB", "Turn a code like #ff8800 into red, green and blue", [("to", "RGB")])
-        convert.variant("rgb-to-hex", "RGB to HEX", "Turn red, green and blue numbers into a # code", [("to", "HEX")])
+        from_rgb(convert.variant("rgb-to-hex", "RGB to HEX", "Turn red, green and blue numbers into a # code", [("to", "HEX")]))
         convert.variant("hex-to-hsl", "HEX to HSL", "See a color as hue, saturation and lightness", [("to", "HSL")])
         convert.variant("hex-to-cmyk", "HEX to CMYK", "Estimate the printer inks for a screen color", [("to", "CMYK")])
         convert.variant("hex-to-oklch", "HEX to OKLCH", "Turn a color into the modern CSS oklch() form", [("to", "OKLCH")])
@@ -280,6 +280,11 @@ pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
             fields: [svg_file], go: "Make the CSS"
         }
     ]
+}
+
+priv fn from_rgb(move s: complete_blood_work.kit.Spec) -> complete_blood_work.kit.Spec {
+    s.fields[0].start = "rgb(124, 58, 237)"
+    s
 }
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
@@ -622,7 +627,7 @@ priv fn converted(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Ou
     let out = complete_blood_work.kit.answer(spelled(c, if one { to } else { "HEX" }))
     for i in 1..FORMATS.len() {
         let format = FORMATS[i]
-        if format != to && !(to == "Everything" && format == "HEX") { out.row(format, spelled(c, format)) }
+        if format != to && !(to == "Everything" && format == "HEX") { out.row(if format == "CMYK" { "CMYK (estimate)" } else { format }, spelled(c, format)) }
     }
     let name = name_of(c)
     if !name.is_empty() { out.row("Name", name) }
@@ -1138,6 +1143,13 @@ priv fn count_tag(mut d: Drawing, tag: str) {
 
 priv fn risk(mut d: Drawing, what: str) { if !d.risks.contains(what) { d.risks.push(what.clone()) } }
 
+/// Style text that fetches from elsewhere, however it is quoted or spaced.
+priv fn check_css(mut d: Drawing, words: str) {
+    let plain = std.text.lower(words).replace(" ", "").replace("\t", "").replace("\r", "").replace("\n", "").replace("\"", "").replace("'", "")
+    if plain.contains("url(http") || plain.contains("url(//") || plain.contains("url(file:") || plain.contains("@importurl(") { risk(mut d, "Loads something from outside the file") }
+    if plain.contains("url(javascript:") { risk(mut d, "Has a javascript: link") }
+}
+
 priv fn bytes_text(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
 
 /// Made by drawing programs for themselves; nothing on screen uses it.
@@ -1159,6 +1171,12 @@ priv fn keeps_spaces(tag: str) -> bool {
 priv fn outside(value: str) -> bool {
     let v = std.text.lower(value.trim())
     v.starts_with("http:") || v.starts_with("https:") || v.starts_with("//") || v.starts_with("file:")
+}
+
+priv fn in_style(open: [(str, bool, bool)]) -> bool { open.len > 0 && open[open.len - 1].0.ends_with("style") }
+
+priv fn check_import(mut d: Drawing, words: str) {
+    if std.text.lower(words).contains("@import") { risk(mut d, "Loads something from outside the file") }
 }
 
 pub fn read_drawing(source: str) -> Drawing fails { complete_blood_work.kit.Problem } {
@@ -1200,7 +1218,7 @@ pub fn read_drawing(source: str) -> Drawing fails { complete_blood_work.kit.Prob
                     if low.ends_with("href") && outside(value) {
                         risk(mut d, if name == "a" { "Links to a web address" } else { "Loads something from outside the file" })
                     }
-                    if low == "style" && std.text.lower(value).contains("url(http") { risk(mut d, "Loads something from outside the file") }
+                    check_css(mut d, value)
                     if key == "xml:space" && value == "preserve" { preserve = true }
                     if open.len() == 0 {
                         if key == "width" { d.width = value.clone() }
@@ -1225,14 +1243,15 @@ pub fn read_drawing(source: str) -> Drawing fails { complete_blood_work.kit.Prob
                 if !last.2 { d.clean.push("</$name>") }
             }
             .Text => {
-                if open.len() > 0 {
-                    let last = open[open.len() - 1].0.clone()
-                    let low = std.text.lower(whole)
-                    if last.ends_with("style") && (low.contains("@import") || low.contains("url(http")) { risk(mut d, "Loads something from outside the file") }
-                }
+                if in_style(open.view_of()) { check_css(mut d, xml.decode(std.bytes.of_str(whole).view_of())); check_import(mut d, whole) }
                 if !dropped && (spaced || !whole.trim().is_empty()) { d.clean.push(whole) }
             }
-            .Cdata => if !dropped { d.clean.push(whole) }
+            .Cdata => {
+                let body = bytes_text(token.content(buf))
+                check_css(mut d, body)
+                if in_style(open.view_of()) { check_import(mut d, body) }
+                if !dropped { d.clean.push(whole) }
+            }
             .Comment => {}
             .Pi => if !whole.starts_with("<?xml ") { d.clean.push(whole); if whole.starts_with("<?xml-stylesheet") { risk(mut d, "Loads a style sheet") } }
             .Declaration => {

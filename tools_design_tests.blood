@@ -122,6 +122,22 @@ test "shrinking an SVG removes leftovers and nothing that shows" {
     assert d.view_box == "0 0 10 10" && d.risks.is_empty()
 }
 
+test "outside links in style sheets and paint are reported" {
+    for svg in [
+        "<svg><style><![CDATA[ @import 'a.css'; ]]></style></svg>"
+        "<svg><style><![CDATA[ rect { fill: url( \"https://example.com/a.svg#p\" ) } ]]></style></svg>"
+        "<svg><style>rect { fill: url('//example.com/a') }</style></svg>"
+        "<svg><style>@import url(x.css);</style></svg>"
+        "<svg><rect fill=\"url(https://example.com/p.svg#a)\"/></svg>"
+        "<svg><rect mask=\"url(&quot;//example.com/m&quot;)\"/></svg>"
+    ] {
+        let .Ok(d) = try read_drawing(svg) else { assert false; return }
+        assert d.risks.len() == 1
+    }
+    let .Ok(local) = try read_drawing("<svg><style><![CDATA[ rect { fill: url(#grad) } ]]></style><text>@import</text></svg>") else { assert false; return }
+    assert local.risks.is_empty()
+}
+
 test "risky SVG parts are reported and broken files refused" {
     let .Ok(d) = try read_drawing("<svg onload=\"x()\"><script>1</script><a href=\"javascript:alert(1)\"/><image href=\"https://example.com/a.png\"/><foreignObject/></svg>") else { assert false; return }
     assert d.risks.len() == 5

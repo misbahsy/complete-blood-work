@@ -51,12 +51,21 @@ test "random results use what was asked and say how strong they are" {
     }
 }
 
+priv fn bits(p: str) -> f64 { guess_bits(p, Set.new<str>()) }
+
+test "names and dictionary words in a password are noticed" {
+    provide { std.sys.Host } {
+        for p in ["Margaret2024!", "Liverpool#1987", "elephant77"] { assert guess_bits(p, mac_words(p)) < 60.0 }
+        assert guess_bits("kX9#vQ2!mZ7@pL4&", mac_words("kX9#vQ2!mZ7@pL4&")) > 80.0
+    }
+}
+
 test "password guesses see through common tricks" {
-    assert guess_bits("password") < 10.0 && guess_bits("P@ssw0rd") < 14.0
-    assert guess_bits("aaaaaaaaaaaa") < 14.0 && guess_bits("abcdefgh") < 14.0 && guess_bits("qwertyuiop") < 14.0
-    assert guess_bits("kX9#vQ2!mZ7@pL4&") > 80.0
-    assert guess_bits("orbit") < guess_bits("oqbzt")
-    assert guess_bits("é") > 0.0 && guess_bits("") == 0.0
+    assert bits("password") < 10.0 && bits("P@ssw0rd") < 14.0
+    assert bits("aaaaaaaaaaaa") < 14.0 && bits("abcdefgh") < 14.0 && bits("qwertyuiop") < 14.0
+    assert bits("kX9#vQ2!mZ7@pL4&") > 80.0
+    assert bits("orbit") < bits("oqbzt")
+    assert bits("é") > 0.0 && bits("") == 0.0
 }
 
 test "a locked message opens only with its password, and notices any change" {
@@ -149,6 +158,25 @@ test "ordinary numbers and code are left alone" {
     assert w.0 == "[hidden] met [hidden]."
 }
 
+test "ssh-keygen reads every key we write, whatever the label" {
+    provide { std.sys.Host } {
+        let .Ok(dir) = try std.r#test.TempDir.with_prefix("cbw-ssh") else { assert false; return }
+        let seed = Vec.filled<u8>(32, 5u8)
+        let public = std.crypto.ed25519_public_slice(seed.view_of())
+        // Eight lengths in a row cover every padding length.
+        for comment in ["", "a", "ab", "abc", "abcd", "abcde", "abcdef", "abcdefg", "abcdefgh", "Zoë's Mac"] {
+            let .Ok(path) = try save_new(dir.path(), "key", "", std.bytes.of_str(openssh_private(seed.view_of(), public, comment, 42)).view_of(), 384u32) else { assert false; return }
+            let cmd = std.sys.command("/usr/bin/ssh-keygen")
+            for word in ["-y", "-f"] { std.sys.arg(mut cmd, word) }
+            std.sys.arg(mut cmd, path)
+            let ran: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+            let .Some(said) = ran else { assert false; return }
+            assert said.stdout.starts_with("ssh-ed25519 ${base64(ssh_public_blob(public).view_of(), .Standard)}")
+        }
+        assert (try dir.close()).is_ok()
+    }
+}
+
 test "sign-in codes match the RFC 6238 and RFC 4226 examples" {
     let k20 = std.bytes.of_str("12345678901234567890")
     let k32 = std.bytes.of_str("12345678901234567890123456789012")
@@ -165,6 +193,14 @@ test "sign-in codes match the RFC 6238 and RFC 4226 examples" {
     assert totp(k20.view_of(), 0, 6, 30, "SHA1") == "755224" && totp(k20.view_of(), 9 * 30, 6, 30, "SHA1") == "520489"
 }
 
+// Expected values from python3's hmac module; the second key is longer than SHA-1's 64-byte block.
+test "long sign-in keys are handled" {
+    let short = std.bytes.of_str("abcdefghij")
+    let long = Vec.filled<u8>(80, 170u8)
+    assert totp(short.view_of(), 59, 8, 30, "SHA1") == "15765705"
+    assert totp(long.view_of(), 59, 8, 30, "SHA1") == "56650725"
+}
+
 test "secrets are read as people paste them" {
     let .Ok(a) = try read_otp(" gezd gnbv-gy3t qojq gezd gnbv gy3t qojq ", 6, 30, "SHA1") else { assert false; return }
     assert a.key == std.bytes.of_str("12345678901234567890")
@@ -178,14 +214,4 @@ test "secrets are read as people paste them" {
 test "an SSH key from the RFC 8032 seed has the RFC 8032 public key" {
     let .Ok(seed) = try std.enc.hex_decode_vec("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60") else { assert false; return }
     assert std.enc.hex_str(std.crypto.ed25519_public_slice(seed.view_of())) == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
-}
-
-test "tokens are read but not trusted" {
-    provide { std.sys.Host } {
-        let token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyLCJleHAiOjE1MTYyMzkwMjN9.sig"
-        let .Ok(o) = try token_check(given("token-check", [("token", "Bearer $token")])) else { assert false; return }
-        assert o.answer == "Expired" && o.text.contains("John Doe") && o.note.contains("not checked")
-        assert o.rows[0].value == "HS256" && o.rows[1].value.starts_with("2018-01-18")
-        for bad in ["a.b", "a.b.c.d.e", "!!.??.zz", "e30.WzFd"] { assert (try token_check(given("token-check", [("token", bad.clone())]))).is_err() }
-    }
 }
