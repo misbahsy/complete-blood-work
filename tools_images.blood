@@ -1,9 +1,542 @@
+/// Picture tools. The work is done in native/kit_images_mac.m; here is what each one asks for.
 namespace complete_blood_work.tools.images
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+const PICTURES: str = "jpg jpeg png heic heif tif tiff gif bmp webp avif"
+
+pub fn pictures() -> complete_blood_work.kit.Field { complete_blood_work.kit.files("files", "Pictures", PICTURES) }
+pub fn save_into() -> complete_blood_work.kit.Field { complete_blood_work.kit.folder("folder", "Save into").maybe() }
+priv fn picture(key: str, label: str) -> complete_blood_work.kit.Field { complete_blood_work.kit.file(key, label, PICTURES) }
+priv fn strip() -> complete_blood_work.kit.Field { complete_blood_work.kit.switch("strip", "Remove location and camera details") }
+
+priv fn starting(move s: complete_blood_work.kit.Spec, key: str, value: str) -> complete_blood_work.kit.Spec {
+    for i in 0..s.fields.len() { if s.fields[i].key == key { s.fields[i].start = value.clone() } }
+    s
+}
+
+priv fn renamed(move s: complete_blood_work.kit.Spec, icon: str, keywords: str) -> complete_blood_work.kit.Spec {
+    s.icon = icon.clone()
+    s.keywords = keywords.clone()
+    s
+}
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let out: Vec<complete_blood_work.kit.Spec> = []
+    converting(mut out)
+    sizing(mut out)
+    effects(mut out)
+    framing(mut out)
+    lettering(mut out)
+    joining(mut out)
+    icons(mut out)
+    looking(mut out)
+    out
+}
+
+priv fn converting(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let convert = complete_blood_work.kit.Spec {
+        id: "convert-image", name: "Change picture type", group: .Images, icon: "arrow.triangle.2.circlepath"
+        summary: "Save pictures as JPG, PNG, HEIC, TIFF, BMP, GIF or AVIF", keywords: "convert format jpeg batch many"
+        go: "Convert"
+        fields: [
+            pictures()
+            complete_blood_work.kit.choice("format", "Turn into", ["JPG", "PNG", "HEIC", "TIFF", "BMP", "GIF", "AVIF"])
+            complete_blood_work.kit.number("quality", "Quality", "90").hinted("1 to 100, for JPG, HEIC and AVIF")
+            strip()
+            save_into()
+        ]
+    }
+    out.push(convert.clone())
+    for row in [
+        ("jpg-to-png", "JPG to PNG", "Turn JPG photos into PNG pictures", "PNG", "photo")
+        ("png-to-jpg", "PNG to JPG", "Turn PNG pictures into smaller JPG files", "JPG", "photo.fill")
+        ("heic-to-jpg", "HEIC to JPG", "Turn iPhone photos into JPG files that open anywhere", "JPG", "iphone.and.arrow.forward")
+        ("heic-to-png", "HEIC to PNG", "Turn iPhone photos into PNG pictures", "PNG", "iphone.gen2")
+        ("webp-to-jpg", "WebP to JPG", "Turn WebP pictures from the web into JPG", "JPG", "network")
+        ("webp-to-png", "WebP to PNG", "Turn WebP pictures from the web into PNG", "PNG", "safari.fill")
+        ("avif-to-jpg", "AVIF to JPG", "Turn AVIF pictures into JPG", "JPG", "shippingbox")
+        ("avif-to-png", "AVIF to PNG", "Turn AVIF pictures into PNG", "PNG", "shippingbox.fill")
+        ("bmp-to-png", "BMP to PNG", "Turn old Windows BMP pictures into PNG", "PNG", "desktopcomputer")
+        ("gif-to-png", "GIF to PNG", "Turn still GIF pictures into PNG", "PNG", "play.rectangle.on.rectangle")
+        ("tiff-to-jpg", "TIFF to JPG", "Turn large TIFF scans into JPG", "JPG", "scanner")
+        ("jpg-to-heic", "JPG to HEIC", "Save space by turning JPG photos into HEIC", "HEIC", "arrow.down.app")
+        ("jpg-to-avif", "JPG to AVIF", "Turn photos into very small AVIF files for websites", "AVIF", "leaf")
+        ("png-to-avif", "PNG to AVIF", "Turn PNG pictures into very small AVIF files for websites", "AVIF", "leaf.fill")
+    ] {
+        let v = row.clone()
+        out.push(renamed(convert.variant(v.0, v.1, v.2, [("format", v.3)]), v.4, "convert format change type"))
+    }
+
+    let shrink = complete_blood_work.kit.Spec {
+        id: "compress-image", name: "Make pictures smaller", group: .Images, icon: "arrow.down.right.and.arrow.up.left"
+        summary: "Shrink the file size of photos so they are easy to send", keywords: "compress optimize reduce size batch email"
+        go: "Shrink"
+        fields: [
+            pictures()
+            complete_blood_work.kit.choice("format", "Save as", ["JPG", "HEIC", "AVIF"]).hinted("See-through pictures stay PNG when JPG is chosen")
+            complete_blood_work.kit.number("quality", "Quality", "70").hinted("1 to 100")
+            complete_blood_work.kit.number("limit", "Largest file in KB").maybe()
+            strip()
+            save_into()
+        ]
+    }
+    out.push(shrink.clone())
+    for row in [
+        ("shrink-to-100kb", "Picture under 100 KB", "Shrink pictures until each is under 100 KB, for web forms", "100", "envelope")
+        ("shrink-to-500kb", "Picture under 500 KB", "Shrink pictures until each is under 500 KB", "500", "paperplane")
+        ("shrink-to-1mb", "Picture under 1 MB", "Shrink pictures until each is under 1 MB", "1000", "tray.and.arrow.up")
+    ] {
+        let v = row.clone()
+        out.push(renamed(shrink.variant(v.0, v.1, v.2, [("format", "JPG"), ("quality", "90"), ("limit", v.3)]), v.4, "compress shrink size limit upload form"))
+    }
+}
+
+priv fn sizing(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let resize = complete_blood_work.kit.Spec {
+        id: "resize-image", name: "Resize pictures", group: .Images, icon: "arrow.up.left.and.arrow.down.right"
+        summary: "Make pictures larger or smaller, keeping their shape", keywords: "scale pixels width height batch percent"
+        go: "Resize"
+        fields: [
+            pictures()
+            complete_blood_work.kit.choice("by", "Set the", ["Longest side", "Width", "Height", "Percent"])
+            complete_blood_work.kit.number("size", "To", "1600").hinted("Pixels, or a percentage")
+            strip()
+            save_into()
+        ]
+    }
+    out.push(resize.clone())
+    out.push(renamed(resize.variant("half-size", "Half-size pictures", "Make every picture half as wide and half as tall", [("by", "Percent"), ("size", "50")]), "minus.magnifyingglass", "smaller half scale"))
+    out.push(renamed(resize.variant("resize-for-email", "Resize photos for email", "Make photos 1600 pixels on the long side", [("by", "Longest side"), ("size", "1600")]), "envelope.fill", "email attachment smaller"))
+    out.push(renamed(resize.variant("resize-to-width", "Resize to a width", "Make every picture the same width", [("by", "Width")]), "arrow.left.and.right", "scale width"))
+    out.push(renamed(resize.variant("resize-to-height", "Resize to a height", "Make every picture the same height", [("by", "Height")]), "arrow.up.and.down", "scale height"))
+
+    out.push(complete_blood_work.kit.Spec {
+        id: "fit-image", name: "Resize to an exact size", group: .Images, icon: "aspectratio"
+        summary: "Make pictures exactly the width and height you need", keywords: "dimensions crop fill pad passport banner"
+        go: "Resize"
+        fields: [
+            pictures()
+            complete_blood_work.kit.number("width", "Width", "1080")
+            complete_blood_work.kit.number("height", "Height", "1080")
+            complete_blood_work.kit.choice("how", "If the shape differs", ["Crop to fill", "Fit inside", "Stretch"])
+            complete_blood_work.kit.line("background", "Space around it", "white").maybe().hinted("A color, blur, or transparent")
+            save_into()
+        ]
+    })
+
+    let turn = complete_blood_work.kit.Spec {
+        id: "transform-image", name: "Rotate, flip and crop", group: .Images, icon: "crop.rotate"
+        summary: "Turn, mirror, straighten or crop many pictures at once", keywords: "rotate mirror crop ratio straighten batch"
+        go: "Apply"
+        fields: [
+            pictures()
+            complete_blood_work.kit.choice("rotate", "Turn", ["None", "Right", "Left", "Upside down"])
+            complete_blood_work.kit.choice("flip", "Mirror", ["None", "Mirror", "Top to bottom", "Both"])
+            complete_blood_work.kit.line("ratio", "Crop to shape", "Keep").hinted("Width:height, such as 4:5, or Keep")
+            complete_blood_work.kit.number("angle", "Straighten by degrees", "0").hinted("Clockwise, up to 45")
+            strip()
+            save_into()
+        ]
+    }
+    out.push(turn.clone())
+    let still: [(str, str)] = [("rotate", "None"), ("flip", "None"), ("ratio", "Keep"), ("angle", "0")]
+    for row in [
+        ("rotate-right", "Rotate right", "Turn pictures a quarter turn clockwise", "rotate", "Right", "rotate.right")
+        ("rotate-left", "Rotate left", "Turn pictures a quarter turn the other way", "rotate", "Left", "rotate.left")
+        ("rotate-180", "Turn upside down", "Turn pictures half a turn", "rotate", "Upside down", "arrow.uturn.down")
+        ("flip-image", "Mirror a picture", "Swap left and right", "flip", "Mirror", "arrow.left.and.right.righttriangle.left.righttriangle.right")
+        ("flip-image-vertical", "Flip a picture top to bottom", "Swap top and bottom", "flip", "Top to bottom", "arrow.up.and.down.righttriangle.up.righttriangle.down")
+        ("crop-square", "Crop to a square", "Cut the middle square out of each picture", "ratio", "1:1", "square")
+        ("crop-4-5", "Crop to 4:5", "Cut pictures to the tall 4:5 shape", "ratio", "4:5", "rectangle.portrait")
+        ("crop-16-9", "Crop to 16:9", "Cut pictures to the wide screen shape", "ratio", "16:9", "rectangle")
+    ] {
+        let v = row.clone()
+        let preset: Vec<(str, str)> = [("strip", "no")]
+        for p in still { preset.push((p.0.clone(), if p.0 == v.3 { v.4.clone() } else { p.1.clone() })) }
+        out.push(renamed(turn.variant(v.0, v.1, v.2, preset), v.5, "rotate flip mirror crop orientation"))
+    }
+    let crop = turn.variant("crop-to-ratio", "Crop to a shape", "Cut many pictures to the same shape, such as 3:2", [("rotate", "None"), ("flip", "None"), ("angle", "0")])
+    out.push(renamed(starting(crop, "ratio", "3:2"), "crop", "aspect ratio trim batch"))
+    let straighten = turn.variant("straighten-image", "Straighten a photo", "Level a tilted photo and trim the empty corners", [("rotate", "None"), ("flip", "None"), ("ratio", "Keep")])
+    out.push(renamed(starting(straighten, "angle", "2"), "level", "tilt horizon rotate"))
+}
+
+priv fn effects(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let base = complete_blood_work.kit.Spec {
+        id: "image-effect", name: "Picture effects", group: .Images, icon: "wand.and.stars"
+        summary: "Give pictures a new look: black and white, sketch, blur and more", keywords: "filter photo film look"
+        go: "Apply"
+        fields: [
+            pictures()
+            complete_blood_work.kit.choice("effect", "Effect", [
+                "Grayscale", "Noir", "Sepia", "Invert", "Duotone", "Tint", "Posterize", "Threshold", "Solarize"
+                "Emboss", "Edges", "Sketch", "Halftone", "Pixelate", "Blur", "Sharpen", "Vignette", "Grain"
+                "Hue shift", "Gamma", "Brightness", "Contrast", "Saturation", "Warm", "Cool", "Matte", "Vintage"
+                "Instant", "Fade", "Chrome", "Red-blind (protanopia)", "Green-blind (deuteranopia)"
+                "Blue-blind (tritanopia)", "No color vision", "Color blindness check"
+            ])
+            complete_blood_work.kit.number("amount", "Strength").maybe().hinted("0 to 100. Leave empty for the usual strength")
+            complete_blood_work.kit.line("dark", "Dark color", "#1b1f5e").hinted("For Duotone")
+            complete_blood_work.kit.line("light", "Light color", "#ffd8a8").hinted("For Duotone and Tint")
+            save_into()
+        ]
+    }
+    out.push(base.clone())
+    // Effects with a strength to choose.
+    for row in [
+        ("sepia-image", "Sepia photo", "Give pictures warm old-fashioned brown tones", "Sepia", "clock.arrow.circlepath")
+        ("posterize-image", "Posterize a picture", "Reduce a picture to a few flat colors", "Posterize", "square.stack.3d.up")
+        ("threshold-image", "Pure black and white", "Turn every pixel fully black or fully white", "Threshold", "circle.lefthalf.filled")
+        ("solarize-image", "Solarize a picture", "Invert only the bright parts for a strange glow", "Solarize", "sun.max")
+        ("emboss-image", "Emboss a picture", "Make a picture look pressed into metal", "Emboss", "square.3.layers.3d")
+        ("edge-detect", "Find the edges", "Show only the outlines in a picture", "Edges", "scribble")
+        ("photo-to-sketch", "Photo to pencil sketch", "Turn a photo into a pencil drawing", "Sketch", "pencil.and.outline")
+        ("halftone-image", "Comic dots", "Print a picture in comic book color dots", "Halftone", "circle.grid.3x3.fill")
+        ("pixelate-image", "Pixelate a picture", "Turn a picture into big square blocks", "Pixelate", "square.grid.3x3.fill")
+        ("blur-image", "Blur a picture", "Soften a whole picture, for backgrounds", "Blur", "drop.fill")
+        ("sharpen-image", "Sharpen a picture", "Make soft details look crisper", "Sharpen", "triangle")
+        ("vignette-image", "Darken the edges", "Draw the eye to the middle with dark corners", "Vignette", "circle.dashed")
+        ("film-grain", "Film grain", "Add the fine speckle of old film", "Grain", "film")
+        ("hue-shift", "Shift the colors", "Turn every color around the color wheel", "Hue shift", "paintpalette")
+        ("gamma-image", "Brighten midtones", "Lighten or darken the middle tones of a picture", "Gamma", "slider.horizontal.3")
+        ("brighten-image", "Brighten or darken", "Change how light a picture is", "Brightness", "sun.min")
+        ("contrast-image", "Change contrast", "Make darks and lights stand further apart or closer", "Contrast", "circle.righthalf.filled")
+        ("saturate-image", "Stronger or softer colors", "Make colors more vivid or more muted", "Saturation", "drop.halffull")
+        ("warm-image", "Warmer photo", "Give a photo a golden, sunny feel", "Warm", "thermometer.sun")
+        ("cool-image", "Cooler photo", "Give a photo a blue, wintry feel", "Cool", "thermometer.snowflake")
+        ("matte-image", "Matte look", "Lift the blacks for a soft matte finish", "Matte", "square.fill")
+    ] {
+        let v = row.clone()
+        out.push(renamed(base.variant(v.0, v.1, v.2, [("effect", v.3), ("dark", "#000000"), ("light", "#ffffff")]), v.4, "filter effect photo"))
+    }
+    // Effects with nothing to adjust.
+    for row in [
+        ("grayscale-image", "Black and white photo", "Take the color out of pictures", "Grayscale", "camera.filters", "grayscale greyscale mono")
+        ("noir-image", "Noir look", "Deep, moody black and white", "Noir", "moon.fill", "film filter black")
+        ("invert-image", "Invert colors", "Make a negative of a picture", "Invert", "circle.lefthalf.filled.inverse", "negative")
+        ("vintage-image", "Vintage look", "Faded warm colors like an old print", "Vintage", "photo.on.rectangle", "retro film filter")
+        ("instant-image", "Instant camera look", "The colors of an instant print", "Instant", "camera", "polaroid retro filter")
+        ("fade-image", "Faded look", "Soft, washed-out colors", "Fade", "sun.haze", "muted filter")
+        ("chrome-image", "Chrome look", "Bright, punchy slide film colors", "Chrome", "sparkles", "vivid filter")
+        ("color-blind-check", "Color blindness check", "See how a chart or screen looks with four kinds of color blindness", "Color blindness check", "eye", "accessibility colorblind simulator")
+    ] {
+        let v = row.clone()
+        out.push(renamed(base.variant(v.0, v.1, v.2, [("effect", v.3), ("amount", ""), ("dark", "#000000"), ("light", "#ffffff")]), v.4, v.5))
+    }
+    out.push(renamed(base.variant("duotone-image", "Duotone picture", "Paint the shadows and highlights in two colors you pick", [("effect", "Duotone"), ("amount", "")]), "paintbrush.fill", "two color filter"))
+    let tint = base.variant("tint-image", "Tint a picture", "Wash a whole picture in one color", [("effect", "Tint"), ("dark", "#000000")])
+    out.push(renamed(starting(tint, "light", "#4c6ef5"), "paintbrush.pointed.fill", "colorize color filter"))
+}
+
+priv fn framing(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let base = complete_blood_work.kit.Spec {
+        id: "frame-image", name: "Frames and mockups", group: .Images, icon: "photo.artframe"
+        summary: "Put pictures in a border, a window, a phone or a laptop", keywords: "screenshot frame mockup border shadow"
+        go: "Make it"
+        fields: [
+            pictures()
+            complete_blood_work.kit.choice("style", "Style", [
+                "Shadow and background", "Rounded corners", "Circle", "Border", "Browser window"
+                "Mac window", "Windows window", "Phone", "Laptop"
+            ])
+            complete_blood_work.kit.number("size", "Size percent").maybe().hinted("How wide the border, corner or margin is")
+            complete_blood_work.kit.line("color", "Border color", "white").maybe()
+            complete_blood_work.kit.line("background", "Background", "violet").maybe().hinted("A color, transparent, sunset, ocean, violet, forest or night")
+            complete_blood_work.kit.choice("look", "Window color", ["Light", "Dark"])
+            save_into()
+        ]
+    }
+    out.push(base.clone())
+    out.push(renamed(base.variant("round-corners", "Round the corners", "Give pictures soft rounded corners", [("style", "Rounded corners"), ("color", "white"), ("background", "violet"), ("look", "Light")]), "app", "rounded radius png"))
+    out.push(renamed(base.variant("circle-crop", "Crop to a circle", "Cut a picture into a circle, for avatars", [("style", "Circle"), ("size", ""), ("color", "white"), ("background", "violet"), ("look", "Light")]), "circle", "round avatar profile"))
+    out.push(renamed(base.variant("add-border", "Add a border", "Put a colored edge around pictures", [("style", "Border"), ("background", "violet"), ("look", "Light")]), "square.dashed", "frame padding mat"))
+    out.push(renamed(base.variant("screenshot-background", "Background for screenshots", "Stand a screenshot on a colorful background with a shadow", [("style", "Shadow and background"), ("color", "white"), ("look", "Light")]), "rectangle.inset.filled", "shadow gradient beautify padding"))
+    for row in [
+        ("browser-mockup", "Browser window frame", "Show a screenshot inside a web browser window", "Browser window", "safari")
+        ("mac-window-frame", "Mac window frame", "Show a screenshot inside a Mac window", "Mac window", "macwindow")
+        ("windows-window-frame", "Windows window frame", "Show a screenshot inside a Windows-style window", "Windows window", "pc")
+    ] {
+        let v = row.clone()
+        out.push(renamed(base.variant(v.0, v.1, v.2, [("style", v.3), ("color", "white")]), v.4, "screenshot mockup frame"))
+    }
+    out.push(renamed(base.variant("phone-mockup", "Phone mockup", "Show a screenshot on a phone", [("style", "Phone"), ("color", "white"), ("look", "Light")]), "iphone", "screenshot device frame"))
+    out.push(renamed(base.variant("laptop-mockup", "Laptop mockup", "Show a screenshot on a laptop", [("style", "Laptop"), ("color", "white"), ("look", "Light")]), "laptopcomputer", "screenshot device frame"))
+}
+
+priv fn lettering(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let base = complete_blood_work.kit.Spec {
+        id: "image-text", name: "Write on pictures", group: .Images, icon: "textbox"
+        summary: "Add words to one picture or many", keywords: "text label annotate caption"
+        go: "Add the words"
+        fields: [
+            pictures()
+            complete_blood_work.kit.choice("style", "Style", ["Text", "Watermark", "Caption bar", "Meme"])
+            complete_blood_work.kit.line("text", "Words").maybe()
+            complete_blood_work.kit.line("bottom", "Bottom words").maybe().hinted("For a meme")
+            complete_blood_work.kit.choice("position", "Where", ["Bottom", "Top", "Center", "Bottom right", "Bottom left", "Top right", "Top left", "Tiled"])
+            complete_blood_work.kit.number("size", "Text size", "5").hinted("Percent of the picture's width")
+            complete_blood_work.kit.line("color", "Text color").maybe()
+            complete_blood_work.kit.line("background", "Bar color", "white").maybe()
+            complete_blood_work.kit.number("opacity", "Visibility percent", "60").hinted("For a watermark")
+            save_into()
+        ]
+    }
+    out.push(base.clone())
+    let mark = base.variant("watermark-image", "Watermark my pictures", "Stamp your name across your own pictures", [("style", "Watermark"), ("bottom", ""), ("background", "white")])
+    out.push(renamed(starting(starting(mark, "text", "© My name"), "position", "Bottom right"), "signature", "copyright stamp protect batch"))
+    let caption = base.variant("caption-image", "Caption bar on a picture", "Add a clean strip of text above or below a picture", [("style", "Caption bar"), ("bottom", ""), ("opacity", "100")])
+    for i in 0..caption.fields.len() { if caption.fields[i].key == "position" { caption.fields[i].choices = ["Bottom", "Top"] } }
+    out.push(renamed(caption, "captions.bubble", "subtitle title label"))
+    out.push(renamed(base.variant("meme-maker", "Meme maker", "Big white words at the top and bottom of a picture", [("style", "Meme"), ("position", "Bottom"), ("size", "8"), ("color", "white"), ("background", "white"), ("opacity", "100")]), "face.smiling", "funny impact text"))
+}
+
+priv fn joining(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let base = complete_blood_work.kit.Spec {
+        id: "join-images", name: "Join pictures", group: .Images, icon: "rectangle.3.group"
+        summary: "Put several pictures together into one", keywords: "combine merge stitch collage"
+        go: "Join"
+        fields: [
+            pictures()
+            complete_blood_work.kit.choice("style", "As", ["Side by side", "Stacked", "Contact sheet", "Animated GIF", "Sprite sheet"])
+            complete_blood_work.kit.number("gap", "Space between", "0")
+            complete_blood_work.kit.line("background", "Background", "white")
+            complete_blood_work.kit.number("columns", "Columns").maybe().hinted("For a contact sheet")
+            complete_blood_work.kit.switch("captions", "Show file names", true)
+            complete_blood_work.kit.number("delay", "Seconds per picture", "0.5").hinted("For a GIF")
+            save_into()
+        ]
+    }
+    out.push(base.clone())
+    out.push(renamed(base.variant("stitch-side-by-side", "Pictures side by side", "Join pictures from left to right", [("style", "Side by side"), ("columns", ""), ("captions", "no"), ("delay", "0.5")]), "rectangle.split.2x1", "combine horizontal join"))
+    out.push(renamed(base.variant("stitch-vertical", "Stack screenshots", "Join pictures from top to bottom into one tall picture", [("style", "Stacked"), ("columns", ""), ("captions", "no"), ("delay", "0.5")]), "rectangle.split.1x2", "long screenshot vertical combine"))
+    out.push(renamed(base.variant("contact-sheet", "Contact sheet", "Lay out many pictures in a grid with their names", [("style", "Contact sheet"), ("delay", "0.5")]), "square.grid.3x2", "grid overview thumbnails collage"))
+    out.push(renamed(base.variant("make-gif", "GIF from pictures", "Turn a set of pictures into a moving GIF", [("style", "Animated GIF"), ("gap", "0"), ("columns", ""), ("captions", "no")]), "play.square.stack", "animation animate slideshow"))
+    out.push(renamed(base.variant("sprite-sheet", "Sprite sheet", "Pack icons into one PNG with the CSS to show each", [("style", "Sprite sheet"), ("background", "transparent"), ("columns", ""), ("captions", "no"), ("delay", "0.5")]), "square.grid.4x3.fill", "atlas css game frames"))
+
+    let split = complete_blood_work.kit.Spec {
+        id: "split-image", name: "Cut a picture into tiles", group: .Images, icon: "squareshape.split.3x3"
+        summary: "Slice a picture into a grid of equal pieces", keywords: "split grid tiles slice instagram"
+        go: "Cut"
+        fields: [pictures(), complete_blood_work.kit.number("rows", "Rows", "3"), complete_blood_work.kit.number("columns", "Columns", "3"), save_into()]
+    }
+    out.push(split.clone())
+    out.push(renamed(split.variant("carousel-split", "Split for a swipe post", "Cut a wide photo into three slides to swipe through", [("rows", "1")]), "rectangle.split.3x1", "carousel panorama instagram slides").shown_in(.Social))
+
+    out.push(complete_blood_work.kit.Spec {
+        id: "image-frames", name: "Animation or pages to pictures", group: .Images, icon: "square.on.square"
+        summary: "Save every frame of a GIF, or page of a TIFF, as its own PNG", keywords: "extract frames gif split pages"
+        go: "Take apart"
+        fields: [complete_blood_work.kit.files("files", "GIF or TIFF files", "gif tif tiff png webp"), save_into()]
+    })
+}
+
+priv fn icons(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let kinds: [str] = ["ICO file", "Website icons", "App icons", "Mac icon (.icns)"]
+    let base = complete_blood_work.kit.Spec {
+        id: "make-icons", name: "Icons from a picture", group: .Images, icon: "app.badge"
+        summary: "Turn a logo into icon files for websites and apps", keywords: "ico icns favicon launcher"
+        go: "Make icons"
+        fields: [complete_blood_work.kit.files("files", "Logos or pictures", "${PICTURES} svg"), complete_blood_work.kit.choice("kind", "Make", kinds), save_into()]
+    }
+    out.push(base.clone())
+    out.push(renamed(base.variant("image-to-ico", "Picture to ICO", "Make a Windows .ico file with several sizes", [("kind", "ICO file")]), "app.dashed", "windows icon favicon"))
+    out.push(renamed(base.variant("favicon-maker", "Website icons", "Every small icon a website needs, from your logo", [("kind", "Website icons")]), "globe", "favicon apple touch pwa"))
+    out.push(renamed(base.variant("app-icons", "Phone app icons", "Every iOS and Android app icon size from one picture", [("kind", "App icons")]), "apps.iphone", "ios android launcher appicon"))
+    out.push(renamed(base.variant("make-icns", "Mac app icon", "Make a Mac .icns icon file", [("kind", "Mac icon (.icns)")]), "macwindow.badge.plus", "icns macos"))
+
+    let letter = complete_blood_work.kit.Spec {
+        id: "letter-icon", name: "Icon from a letter", group: .Images, icon: "a.square.fill"
+        summary: "Make a website icon from initials or an emoji", keywords: "favicon emoji initials logo"
+        go: "Make icons"
+        fields: [
+            complete_blood_work.kit.line("text", "Letter or emoji", "A")
+            complete_blood_work.kit.choice("kind", "Make", ["Website icons", "ICO file", "App icons", "Mac icon (.icns)"])
+            complete_blood_work.kit.choice("shape", "Shape", ["Rounded", "Circle", "Square"])
+            complete_blood_work.kit.line("background", "Background", "#4263eb")
+            complete_blood_work.kit.line("color", "Letter color", "white")
+            save_into()
+        ]
+    }
+    out.push(letter)
+
+    out.push(complete_blood_work.kit.Spec {
+        id: "placeholder-image", name: "Placeholder picture", group: .Images, icon: "photo.badge.plus"
+        summary: "Make a stand-in picture of any size for a design", keywords: "dummy mock blank lorem size", go: "Make it"
+        fields: [
+            complete_blood_work.kit.number("width", "Width", "800")
+            complete_blood_work.kit.number("height", "Height", "600")
+            complete_blood_work.kit.choice("format", "File type", ["PNG", "JPG", "SVG", "HEIC", "AVIF"])
+            complete_blood_work.kit.line("text", "Words").maybe().hinted("Leave empty to show the size")
+            complete_blood_work.kit.line("background", "Background", "#ced4da")
+            complete_blood_work.kit.line("color", "Text color", "#495057")
+            save_into()
+        ]
+    })
+}
+
+priv fn looking(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let info = complete_blood_work.kit.Spec {
+        id: "image-info", name: "Picture details", group: .Images, icon: "info.circle"
+        summary: "See a picture's size, camera, date and place", keywords: "exif metadata dimensions megapixels resolution gps"
+        go: "Look"
+        fields: [picture("file", "Picture"), complete_blood_work.kit.choice("what", "Show", ["Everything", "Size", "Camera and date", "Place"])]
+    }
+    out.push(info.clone())
+    out.push(renamed(info.variant("image-size", "Picture dimensions", "Width, height, shape and megapixels of a picture", [("what", "Size")]), "ruler", "pixels aspect ratio resolution"))
+    out.push(renamed(info.variant("exif-viewer", "What a photo reveals", "See the hidden camera, date and place details in a photo", [("what", "Everything")]), "eye.trianglebadge.exclamationmark", "exif metadata gps privacy").shown_in(.Privacy))
+    out.push(renamed(info.variant("photo-location", "Where was this taken", "Read the location saved inside a photo", [("what", "Place")]), "mappin.and.ellipse", "gps coordinates exif map").shown_in(.Privacy))
+
+    out.push((complete_blood_work.kit.Spec {
+        id: "remove-photo-details", name: "Remove photo details", group: .Images, icon: "location.slash"
+        summary: "Take the location and camera details out before you share", keywords: "exif metadata gps strip clean privacy"
+        go: "Clean"
+        fields: [pictures(), save_into()]
+    }).shown_in(.Privacy))
+
+    let faces = complete_blood_work.kit.Spec {
+        id: "blur-faces", name: "Blur faces", group: .Images, icon: "person.crop.circle.badge.questionmark"
+        summary: "Find the faces in photos and hide them", keywords: "anonymize privacy redact censor people"
+        go: "Hide faces"
+        fields: [pictures(), complete_blood_work.kit.choice("how", "Hide by", ["Blur", "Pixelate"]), save_into()]
+    }
+    out.push(faces.clone().shown_in(.Privacy))
+    out.push(renamed(faces.variant("pixelate-faces", "Pixelate faces", "Cover the faces in photos with big blocks", [("how", "Pixelate")]), "squareshape.split.2x2", "anonymize censor mosaic").shown_in(.Privacy))
+
+    let clear = complete_blood_work.kit.Spec {
+        id: "see-through-background", name: "Make a color see-through", group: .Images, icon: "checkerboard.rectangle"
+        summary: "Turn a plain background into a see-through PNG", keywords: "transparent remove background alpha cutout"
+        go: "Remove it"
+        fields: [
+            pictures()
+            complete_blood_work.kit.choice("kind", "Remove", ["Plain background", "White everywhere", "One color everywhere", "Green screen", "Blue screen", "Signature on paper"])
+            complete_blood_work.kit.line("color", "The color", "white").hinted("For one color everywhere")
+            complete_blood_work.kit.number("tolerance", "Tolerance", "12").hinted("0 to 100. Higher removes more shades")
+            save_into()
+        ]
+    }
+    out.push(clear.clone())
+    for row in [
+        ("remove-solid-background", "Remove a plain background", "Clear the plain color around a logo or product", "Plain background", "square.on.square.dashed")
+        ("remove-white-background", "Remove white", "Make every white part see-through, even inside letters", "White everywhere", "square.slash")
+        ("green-screen", "Remove a green screen", "Clear a green background from a photo", "Green screen", "person.and.background.dotted")
+        ("blue-screen", "Remove a blue screen", "Clear a blue background from a photo", "Blue screen", "person.fill.viewfinder")
+        ("cut-out-signature", "Lift a signature off paper", "Turn a photo of your signature into a see-through PNG", "Signature on paper", "pencil.line")
+    ] {
+        let v = row.clone()
+        out.push(renamed(clear.variant(v.0, v.1, v.2, [("kind", v.3), ("color", "white")]), v.4, "transparent background png alpha"))
+    }
+    out.push(renamed(clear.variant("remove-color", "Remove one color", "Make one color see-through wherever it appears", [("kind", "One color everywhere")]), "eyedropper", "transparent chroma key"))
+
+    out.push(complete_blood_work.kit.Spec {
+        id: "image-colors", name: "Colors in a picture", group: .Images, icon: "swatchpalette"
+        summary: "Find the main colors of a picture, with their codes", keywords: "palette extract dominant hex css", go: "Find colors"
+        fields: [picture("file", "Picture"), complete_blood_work.kit.number("count", "How many colors", "6")]
+    })
+    out.push(complete_blood_work.kit.Spec {
+        id: "image-base64", name: "Picture as text", group: .Images, icon: "curlybraces"
+        summary: "Turn a picture into a data address to paste into code", keywords: "base64 data uri encode html css", go: "Encode"
+        fields: [complete_blood_work.kit.file("file", "Picture", "${PICTURES} svg ico"), complete_blood_work.kit.choice("form", "As", ["Data address", "HTML tag", "CSS"])]
+    })
+    out.push(complete_blood_work.kit.Spec {
+        id: "image-ascii", name: "Picture to text art", group: .Images, icon: "textformat.abc"
+        summary: "Draw a picture using letters and symbols", keywords: "ascii art characters terminal", go: "Draw"
+        fields: [
+            picture("file", "Picture")
+            complete_blood_work.kit.number("width", "Width in letters", "80")
+            complete_blood_work.kit.choice("style", "Style", ["Letters", "Blocks", "Colored web page"])
+            complete_blood_work.kit.switch("dark", "For a dark background")
+        ]
+    })
+    out.push(complete_blood_work.kit.Spec {
+        id: "read-qr", name: "Read a QR code", group: .Images, icon: "qrcode.viewfinder"
+        summary: "Read what a QR code or barcode in a picture says", keywords: "scan decode barcode link", go: "Read"
+        fields: [picture("file", "Picture")]
+    })
+    out.push(complete_blood_work.kit.Spec {
+        id: "compare-images", name: "Spot the differences", group: .Images, icon: "square.on.square.intersection.dashed"
+        summary: "Mark in red what changed between two pictures", keywords: "compare diff pixels visual", go: "Compare"
+        fields: [picture("file", "First picture"), picture("other", "Second picture")]
+    })
+}
+
+/// The Mac job behind each tool that has its own `run`.
+priv fn job_of(id: str) -> str {
+    match id {
+        "convert-image" => "convert"
+        "compress-image" => "compress"
+        "resize-image" => "resize"
+        "fit-image" => "fit"
+        "transform-image" => "transform"
+        "image-effect" => "effect"
+        "frame-image" => "frame"
+        "image-text" => "words"
+        "join-images" => "join"
+        "split-image" => "split"
+        "image-frames" => "unpack"
+        "make-icons" => "icons"
+        "letter-icon" => "letter"
+        "placeholder-image" => "placeholder"
+        "image-info" => "info"
+        "remove-photo-details" => "strip"
+        "blur-faces" => "faces"
+        "see-through-background" => "transparent"
+        "image-colors" => "palette"
+        "image-base64" => "base64"
+        "image-ascii" => "ascii"
+        "read-qr" => "codes"
+        "compare-images" => "difference"
+        _ => ""
+    }
+}
+
+priv struct Range { key: str, low: f64, high: f64 }
+
+/// Numbers that are out of range are refused here, so that the right field is pointed at.
+priv fn limits(job: str) -> Vec<Range> {
+    match job {
+        "convert" => [Range { key: "quality", low: 1.0, high: 100.0 }]
+        "compress" => [Range { key: "quality", low: 1.0, high: 100.0 }, Range { key: "limit", low: 1.0, high: 1000000.0 }]
+        "resize" => [Range { key: "size", low: 1.0, high: 32000.0 }]
+        "fit" => [Range { key: "width", low: 1.0, high: 16000.0 }, Range { key: "height", low: 1.0, high: 16000.0 }]
+        "transform" => [Range { key: "angle", low: -45.0, high: 45.0 }]
+        "effect" => [Range { key: "amount", low: 0.0, high: 100.0 }]
+        "frame" => [Range { key: "size", low: 0.0, high: 50.0 }]
+        "words" => [Range { key: "size", low: 1.0, high: 40.0 }, Range { key: "opacity", low: 0.0, high: 100.0 }]
+        "join" => [Range { key: "gap", low: 0.0, high: 500.0 }, Range { key: "columns", low: 1.0, high: 100.0 }, Range { key: "delay", low: 0.02, high: 60.0 }]
+        "split" => [Range { key: "rows", low: 1.0, high: 20.0 }, Range { key: "columns", low: 1.0, high: 20.0 }]
+        "placeholder" => [Range { key: "width", low: 1.0, high: 10000.0 }, Range { key: "height", low: 1.0, high: 10000.0 }]
+        "transparent" => [Range { key: "tolerance", low: 0.0, high: 100.0 }]
+        "palette" => [Range { key: "count", low: 1.0, high: 16.0 }]
+        "ascii" => [Range { key: "width", low: 8.0, high: 400.0 }]
+        _ => []
+    }
+}
+
+pub fn check(job: str, a: complete_blood_work.kit.Args) fails { complete_blood_work.kit.Problem } {
+    for r in limits(job) {
+        if a.get(r.key).trim().is_empty() { continue }
+        let x = a.num(r.key)
+        if !(x >= r.low && x <= r.high) {
+            fail complete_blood_work.kit.wrong(r.key, "Please use a number from ${complete_blood_work.kit.pretty(r.low)} to ${complete_blood_work.kit.pretty(r.high)}.")
+        }
+    }
+}
+
+/// Hands a job and its settings to the Mac, and reads back what was made.
+pub fn mac(job: str, values: [(str, str)]) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let keys = std.buf.new<str>()
+    let held = std.buf.new<std.json.Value>()
+    for v in values {
+        keys.push(v.0.clone())
+        held.push(std.json.Value.Str { value: v.1.clone() })
+    }
+    let reply = complete_blood_work.native.kit("images.$job", std.json.Value.Object { keys: move keys, values: move held }.encode())?
+    let .Ok(made) = try std.json.decode<complete_blood_work.kit.Out>(reply) else { fail complete_blood_work.kit.problem("The picture could not be made.") }
+    made
+}
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
-    match id {
-        _ => fail complete_blood_work.kit.problem("This tool is missing.")
-    }
+    let job = job_of(id)
+    if job.is_empty() { fail complete_blood_work.kit.problem("This tool is missing.") }
+    check(job, a)?
+    mac(job, a.values)?
 }
