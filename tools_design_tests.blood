@@ -1,8 +1,144 @@
 namespace complete_blood_work.tools.design
 
-test "a picked color is written the usual ways" {
-    let teal = written(0, 128, 128)
-    assert teal.answer == "#008080" && teal.rows[0].value == "rgb(0, 128, 128)" && teal.rows[1].value == "hsl(180, 100%, 25%)"
-    assert written(255, 0, 170).rows[1].value == "hsl(320, 100%, 50%)"
-    assert written(200, 200, 200).rows[1].value == "hsl(0, 0%, 78%)"
+priv fn given(id: str, values: [(str, str)]) -> complete_blood_work.kit.Args {
+    let all = specs()
+    for s in all {
+        if s.id != id { continue }
+        let .Ok(a) = try complete_blood_work.kit.prepare(s, values) else { assert false; return complete_blood_work.kit.Args {} }
+        return a
+    }
+    assert false
+    complete_blood_work.kit.Args {}
+}
+
+priv fn row(o: complete_blood_work.kit.Out, label: str) -> str {
+    for r in o.rows { if r.label == label { return r.value.clone() } }
+    "no row $label"
+}
+
+priv fn spelled_as(input: str, format: str) -> str {
+    match try parse("color", input) { .Ok(c) => spelled(c, format), .Err(_) => "refused" }
+}
+
+test "one color in every spelling, checked against python colorsys" {
+    assert spelled_as("#7c3aed", "RGB") == "rgb(124, 58, 237)"
+    assert spelled_as("rgb(124, 58, 237)", "HEX") == "#7c3aed"
+    assert spelled_as("#7C3AED", "HSL") == "hsl(262.1, 83.3%, 57.8%)"
+    assert spelled_as("#7c3aed", "HSV") == "hsv(262.1, 75.5%, 92.9%)"
+    assert spelled_as("hsl(262.12, 83.26%, 57.84%)", "HEX") == "#7c3aed"
+    assert spelled_as("hsv(262.12 75.53% 92.94%)", "HEX") == "#7c3aed"
+    assert spelled_as("#ff8800", "CMYK") == "cmyk(0%, 47%, 100%, 0%)"
+    assert spelled_as("cmyk(0%, 0%, 0%, 100%)", "HEX") == "#000000"
+}
+
+test "OKLCH matches the values published for CSS" {
+    assert spelled_as("red", "OKLCH") == "oklch(62.8% 0.2577 29.23)"
+    assert spelled_as("blue", "OKLCH") == "oklch(45.2% 0.3132 264.05)"
+    assert spelled_as("white", "OKLCH") == "oklch(100% 0 0)"
+    assert spelled_as("oklch(62.8% 0.2577 29.23)", "HEX") == "#ff0000"
+    assert spelled_as("oklch(0.452 0.3132 264.05)", "HEX") == "#0000ff"
+}
+
+test "short, see-through, named and half-typed colors" {
+    assert spelled_as("#f80", "HEX") == "#ff8800" && spelled_as("#f808", "HEX") == "#ff880088"
+    assert spelled_as("ff8800", "HEX") == "#ff8800"
+    assert spelled_as(" RebeccaPurple; ", "HEX") == "#663399"
+    assert spelled_as("rgba(255, 0, 0, 0.5)", "RGB") == "rgba(255, 0, 0, 0.5)"
+    assert spelled_as("rgb(100%, 50%, 0%)", "HEX") == "#ff8000"
+    for bad in ["", "#", "#f", "#ff880", "rgb(", "rgb(1,2)", "rgb(256,0,0)", "hsl(1,200%,5%)", "#ggg", "🎨", "rgb(nan,0,0)"] { assert spelled_as(bad, "HEX") == "refused" }
+    let count = std.text.split(NAMES, " ").len()
+    assert count == 148
+    for c in ["#663399", "#000000", "#ffa500"] { assert name_of(parse_or_black(c)) != "" }
+}
+
+priv fn parse_or_black(s: str) -> Color { match try parse("color", s) { .Ok(c) => c, .Err(_) => Color { r: 0.0, g: 0.0, b: 0.0 } } }
+
+test "contrast follows WCAG and never rounds up into a pass" {
+    let .Ok(low) = try contrast_check(given("contrast-checker", [("text", "#777777"), ("background", "white")])) else { assert false; return }
+    assert low.answer == "4.47:1" && row(low, "Normal text, AA (4.5:1)") == "Fail" && row(low, "Large text, AA (3:1)") == "Pass"
+    let .Ok(ok) = try contrast_check(given("contrast-checker", [("text", "#767676"), ("background", "#fff")])) else { assert false; return }
+    assert ok.answer == "4.54:1" && row(ok, "Normal text, AA (4.5:1)") == "Pass" && row(ok, "Normal text, AAA (7:1)") == "Fail"
+    let .Ok(max) = try contrast_check(given("contrast-checker", [("text", "black"), ("background", "white")])) else { assert false; return }
+    assert max.answer == "21:1"
+}
+
+test "palettes turn the color wheel" {
+    let .Ok(o) = try palette(given("color-palette", [("color", "#ff0000"), ("kind", "Triadic")])) else { assert false; return }
+    assert std.text.join(o.colors, " ") == "#ff0000 #00ff00 #0000ff"
+    let .Ok(c) = try palette(given("color-palette", [("color", "#ff0000"), ("kind", "Complementary")])) else { assert false; return }
+    assert std.text.join(c.colors, " ") == "#ff0000 #00ffff"
+    let .Ok(s) = try color_scale(given("color-scale", [("color", "#7c3aed"), ("name", "My Brand!")])) else { assert false; return }
+    assert s.colors.len() == 11 && s.text.contains("--my-brand-500:") && s.text.contains("--my-brand-950:")
+    let .Ok(m) = try mixed(given("mix-colors", [("first", "black"), ("second", "white")])) else { assert false; return }
+    assert m.answer == "#808080"
+}
+
+test "color blindness keeps white white and greys grey" {
+    for kind in ["Red-blind", "Green-blind", "Blue-blind", "No color"] {
+        assert hex(seen(parse_or_black("white"), kind)) == "#ffffff"
+        assert hex(seen(parse_or_black("#808080"), kind)) == "#808080"
+    }
+}
+
+test "fluid sizes hit both ends" {
+    let .Ok(o) = try fluid(given("css-clamp", [])) else { assert false; return }
+    assert o.text == "font-size: clamp(1rem, 0.8182rem + 0.9091vw, 1.5rem);"
+    assert (try fluid(given("css-clamp", [("narrow", "900"), ("wide", "900")]))).is_err()
+    let .Ok(down) = try fluid(given("css-clamp", [("min", "24"), ("max", "16")])) else { assert false; return }
+    assert down.text == "font-size: clamp(1rem, 1.6818rem - 0.9091vw, 1.5rem);"
+}
+
+test "size calculators" {
+    let .Ok(a) = try px_rem(given("px-to-rem", [])) else { assert false; return }
+    assert a.answer == "1.5 rem"
+    let .Ok(b) = try px_rem(given("rem-to-px", [("value", "2")])) else { assert false; return }
+    assert b.answer == "32 px"
+    let .Ok(c) = try snap(given("eight-point-grid", [])) else { assert false; return }
+    assert c.answer == "40 px" && row(c, "Rounded down") == "32 px"
+    let .Ok(d) = try golden(given("golden-ratio", [])) else { assert false; return }
+    assert d.answer == "593.31 + 366.69"
+    let .Ok(e) = try viewport(given("viewport-units", [("unit", "vmin")])) else { assert false; return }
+    assert e.answer == "450 px"
+}
+
+test "CSS is written out in full" {
+    let .Ok(g) = try gradient(given("gradient", [])) else { assert false; return }
+    assert g.text == "background: linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%);"
+    let .Ok(c) = try gradient(given("conic-gradient", [("colors", "rgb(255, 0, 0), blue")])) else { assert false; return }
+    assert c.text == "background: conic-gradient(from 135deg at center, #ff0000, #0000ff, #ff0000);"
+    let .Ok(s) = try box_shadow(given("box-shadow", [])) else { assert false; return }
+    assert s.text == "box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.25);"
+    let .Ok(r) = try border_radius(given("border-radius", [("top-left", "1000")])) else { assert false; return }
+    assert r.text == "border-radius: 1000px 16px 16px 16px;"
+    assert (try gradient(given("gradient", [("colors", "red")]))).is_err()
+}
+
+priv const DIRTY: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- made by hand -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 10 10\" inkscape:version=\"1.0\">\n  <metadata><x>gone</x></metadata>\n  <inkscape:grid />\n  <text x=\"1\"><tspan>a</tspan> <tspan>b &amp; c</tspan></text>\n  <path d=\"M0 0L10 10\" data-q='say \"hi\"'/>\n</svg>\n"
+
+test "shrinking an SVG removes leftovers and nothing that shows" {
+    let .Ok(d) = try read_drawing(DIRTY) else { assert false; return }
+    assert d.clean == "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><text x=\"1\"><tspan>a</tspan> <tspan>b &amp; c</tspan></text><path d=\"M0 0L10 10\" data-q='say \"hi\"'/></svg>"
+    assert d.view_box == "0 0 10 10" && d.risks.is_empty()
+}
+
+test "outside links in style sheets and paint are reported" {
+    for svg in [
+        "<svg><style><![CDATA[ @import 'a.css'; ]]></style></svg>"
+        "<svg><style><![CDATA[ rect { fill: url( \"https://example.com/a.svg#p\" ) } ]]></style></svg>"
+        "<svg><style>rect { fill: url('//example.com/a') }</style></svg>"
+        "<svg><style>@import url(x.css);</style></svg>"
+        "<svg><rect fill=\"url(https://example.com/p.svg#a)\"/></svg>"
+        "<svg><rect mask=\"url(&quot;//example.com/m&quot;)\"/></svg>"
+    ] {
+        let .Ok(d) = try read_drawing(svg) else { assert false; return }
+        assert d.risks.len() == 1
+    }
+    let .Ok(local) = try read_drawing("<svg><style><![CDATA[ rect { fill: url(#grad) } ]]></style><text>@import</text></svg>") else { assert false; return }
+    assert local.risks.is_empty()
+}
+
+test "risky SVG parts are reported and broken files refused" {
+    let .Ok(d) = try read_drawing("<svg onload=\"x()\"><script>1</script><a href=\"javascript:alert(1)\"/><image href=\"https://example.com/a.png\"/><foreignObject/></svg>") else { assert false; return }
+    assert d.risks.len() == 5
+    for bad in ["", "hello", "<svg>", "<svg></g></svg>", "<html></html>", "<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>"] { assert (try read_drawing(bad)).is_err() }
 }

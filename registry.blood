@@ -45,7 +45,7 @@ pub fn find(all: [complete_blood_work.kit.Spec], id: str) -> Option<u64> {
 }
 
 /// Checks the answers, then does the work.
-pub fn run(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+pub fn run(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } fails { complete_blood_work.kit.Problem } {
     if s.opens.is_some() { fail complete_blood_work.kit.problem("${s.name} works in its own window. Open Complete Blood Work to use it.") }
     let a = complete_blood_work.kit.prepare(s, given)?
     let id = if s.of.is_empty() { s.id.clone() } else { s.of.clone() }

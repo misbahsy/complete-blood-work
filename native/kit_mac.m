@@ -38,6 +38,13 @@ NSString *cbw_kit_temp(NSString *folder, NSString *ending) {
     return path;
 }
 
+void cbw_kit_unfinished(const uint8_t *path, uint64_t len) {
+    @autoreleasepool {
+        NSMutableSet *set = temps();
+        @synchronized (set) { [set addObject:string_of(path, len)]; }
+    }
+}
+
 NSString *cbw_kit_place(NSString *temp, NSString *folder, NSString *name, NSString *ending) {
     NSString *clean = [[name stringByReplacingOccurrencesOfString:@"/" withString:@"-"] stringByReplacingOccurrencesOfString:@":" withString:@"-"];
     if (!clean.length) clean = @"Untitled";

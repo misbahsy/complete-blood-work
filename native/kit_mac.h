@@ -18,6 +18,9 @@ NSDictionary *cbw_kit_screen(NSString *job, NSDictionary *args, NSString **why);
 // left there is removed when the job ends or is cancelled. nil when the folder cannot be written to.
 NSString *cbw_kit_temp(NSString *folder, NSString *ending);
 
+// The same promise for a temp file that somebody else writes.
+void cbw_kit_unfinished(const uint8_t *path, uint64_t len);
+
 // Gives a finished temp file its name, never replacing anything: "name.ext", "name 2.ext", and so on.
 // Returns the full path, or nil.
 NSString *cbw_kit_place(NSString *temp, NSString *folder, NSString *name, NSString *ending);

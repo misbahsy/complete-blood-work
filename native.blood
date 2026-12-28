@@ -184,6 +184,11 @@ pub fn take_pdfs_result() -> str needs { Pdfs } {
 }
 
 /// Mac jobs for the tools in `kit`: each takes and returns JSON, on the calling thread.
+/// Files to remove if this copy of the app is told to stop before it is done.
+pub extern service Tidy {
+    fn unfinished(path: [u8]) = "cbw_kit_unfinished"
+}
+
 pub extern service Kit {
     fn call(op: [u8], args: [u8]) -> u64 = "cbw_kit_call"
     fn take(mut out: [u8]) -> u64 = "cbw_kit_take"
