@@ -1,0 +1,54 @@
+namespace complete_blood_work.tools.images
+
+priv fn spec(id: str) -> complete_blood_work.kit.Spec {
+    for s in specs() { if s.id == id { return s.clone() } }
+    complete_blood_work.kit.Spec { id: "missing", name: "Missing", group: .Images, summary: "s", icon: "x" }
+}
+
+priv fn refused(job: str, key: str, value: str) -> str {
+    match try check(job, complete_blood_work.kit.Args { values: [(key.clone(), value.clone())] }) { .Ok(_) => "", .Err(e) => e.field.clone() }
+}
+
+test "every picture tool and variation leads to a Mac job" {
+    let lost: Vec<str> = []
+    for s in specs() {
+        let base = if s.of.is_empty() { s.id.clone() } else { s.of.clone() }
+        if job_of(base).is_empty() || (s.made_in ?? s.group) != .Images { lost.push(s.id.clone()) }
+    }
+    assert std.text.join(lost, " ") == ""
+}
+
+test "numbers out of range point at their field, and empty optional ones pass" {
+    assert refused("convert", "quality", "101") == "quality" && refused("convert", "quality", "90") == ""
+    assert refused("resize", "size", "0") == "size" && refused("resize", "size", "-3") == "size"
+    assert refused("effect", "amount", "") == "" && refused("effect", "amount", "200") == "amount"
+    assert refused("split", "rows", "21") == "rows" && refused("transform", "angle", "-45") == ""
+    assert refused("compress", "limit", "") == "" && refused("frame", "size", "51") == "size"
+}
+
+test "variations settle the right answers and only ask for the rest" {
+    let square = spec("crop-square")
+    let .Ok(a) = try complete_blood_work.kit.prepare(square, [("files", "/a.png")]) else { assert false; return }
+    assert a.get("ratio") == "1:1" && a.get("rotate") == "None" && a.get("flip") == "None" && a.get("angle") == "0"
+    assert square.fields.len() == 2
+    let heic = spec("heic-to-jpg")
+    let .Ok(b) = try complete_blood_work.kit.prepare(heic, [("files", "/a.heic")]) else { assert false; return }
+    assert b.get("format") == "JPG" && b.get("quality") == "90" && b.get("strip") == "no"
+    assert spec("meme-maker").fields.len() == 4
+    assert spec("remove-photo-details").group == .Privacy && spec("exif-viewer").group == .Privacy
+}
+
+test "a choice settled by a variation is one the tool offers" {
+    let all = specs()
+    let bad: Vec<str> = []
+    for s in all {
+        if s.of.is_empty() { continue }
+        let base = spec(s.of)
+        for p in s.preset {
+            for f in base.fields {
+                if f.key == p.0 && f.kind == .Choice && !f.choices.contains(p.1) { bad.push("${s.id}: ${p.0}=${p.1}") }
+            }
+        }
+    }
+    assert std.text.join(bad, " ") == ""
+}
