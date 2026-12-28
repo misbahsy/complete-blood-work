@@ -1,0 +1,298 @@
+namespace complete_blood_work.recording
+
+priv fn info(seconds: f64) -> Info { Info { w: 2880, h: 1800, seconds, camera: true, mic: true } }
+
+/// The pointer wanders, then rushes to a far corner and clicks.
+priv fn busy(seconds: f64) -> Pointer {
+    let p = Pointer {}
+    let n = (seconds * 60.0).to_u64()
+    for i in 0..n {
+        let t = i.to_f64() / 60.0
+        let phase = (i % 600).to_f32() / 600.0
+        p.moves.push(Move { t, x: phase, y: if i / 300 % 2 == 0 { 0.1 } else { 0.9 } })
+    }
+    let at = 2.0
+    while at < seconds {
+        let i = (at * 60.0).to_u64()
+        p.clicks.push(Move { t: p.moves[i].t, x: p.moves[i].x, y: p.moves[i].y })
+        at += 9.0
+    }
+    p.cursors.push(Cursor { t: 1.0, kind: 2 })
+    p
+}
+
+priv fn cell(rows: [f32], frame: u64, column: u64) -> f32 { rows[frame * ROW + column] }
+
+priv fn gap(a: f32, b: f32) -> f32 { std.f32.abs(a - b) }
+
+priv fn still(seconds: f64) -> Project { new(info(seconds), Pointer {}) }
+
+test "nearby clicks share a zoom that leads the first and holds after the last" {
+    let clicks = [Move { t: 5.0, x: 0.2, y: 0.2 }, Move { t: 6.0, x: 0.3, y: 0.3 }, Move { t: 20.0, x: 0.8, y: 0.8 }]
+    let zooms = auto_zooms(clicks, [Span { from: 0.0, to: 30.0 }])
+    assert zooms.len() == 2
+    assert zooms[0].from == 4.4 && zooms[0].to == 8.0 && zooms[0].auto
+    assert zooms[1].from == 19.4 && zooms[1].to == 22.0
+}
+
+test "no clicks, or only the click that stops recording, give no zoom" {
+    assert auto_zooms([], [Span { from: 0.0, to: 30.0 }]).is_empty()
+    assert auto_zooms([Move { t: 29.8, x: 0.5, y: 0.5 }], [Span { from: 0.0, to: 30.0 }]).is_empty()
+}
+
+test "zooms stay inside the kept parts" {
+    let clicks = [Move { t: 2.1, x: 0.5, y: 0.5 }, Move { t: 9.0, x: 0.5, y: 0.5 }, Move { t: 15.0, x: 0.5, y: 0.5 }]
+    let zooms = auto_zooms(clicks, [Span { from: 2.0, to: 10.0 }])
+    assert zooms.len() == 2
+    assert zooms[0].from == 2.0 && zooms[1].to == 10.0
+}
+
+test "cutting a part maps the film onto what is left" {
+    let p = still(10.0)
+    p.split(3.0)
+    p.split(6.0)
+    p.delete_part(1)
+    assert p.duration() == 7.0 && p.frames(60) == 420
+    assert p.source_at(2.9) == 2.9 && p.source_at(3.0) == 6.0 && p.source_at(6.9) > 9.89
+    assert p.film_at(4.5) == 3.0 && p.film_at(7.0) == 4.0
+    assert p.gaps() == [Span { from: 3.0, to: 6.0 }]
+    let rows = p.bake(60, 1920, 1080)
+    assert rows.len() == 420 * ROW
+    assert gap(cell(rows, 179, 0), 2.983) < 0.02 && gap(cell(rows, 180, 0), 6.0) < 0.02
+    p.restore(p.gaps()[0])
+    assert p.edit.parts == [Span { from: 0.0, to: 10.0 }]
+}
+
+test "trimming moves only the ends, and the last part cannot be removed" {
+    let p = still(10.0)
+    p.trim_start(2.0, "start")
+    p.trim_start(1.5, "start")
+    p.trim_end(8.0, "end")
+    assert p.edit.parts == [Span { from: 1.5, to: 8.0 }]
+    p.trim_start(20.0, "")
+    assert p.edit.parts[0].from < 8.0
+    p.delete_part(0)
+    assert p.edit.parts.len() == 1
+}
+
+test "one drag undoes in one step, and redo brings it back" {
+    let p = still(10.0)
+    let before = p.json()
+    p.remember("padding")
+    p.edit.look.padding = 0.1
+    p.remember("padding")
+    p.edit.look.padding = 0.2
+    p.settle()
+    p.split(5.0)
+    p.undo_last()
+    assert p.edit.parts.len() == 1 && p.edit.look.padding == 0.2
+    p.undo_last()
+    assert p.json() == before && !p.can_undo()
+    p.redo_last()
+    p.redo_last()
+    assert p.edit.parts.len() == 2 && p.edit.look.padding == 0.2
+}
+
+test "zooms never overlap when added, moved or resized" {
+    let p = still(20.0)
+    assert p.add_zoom(10.0) == .Some(0)
+    assert p.add_zoom(2.0) == .Some(0)
+    assert p.add_zoom(3.0) == .None
+    assert p.add_zoom(8.5) == .Some(1)
+    assert p.edit.zooms[1].to == 10.0
+    p.move_zoom(1, 0.0, "a")
+    assert p.edit.zooms[1].from == p.edit.zooms[0].to
+    p.resize_zoom(1, 30.0, false, "b")
+    assert p.edit.zooms[1].to == 10.0
+    p.delete_zoom(1)
+    assert p.edit.zooms.len() == 2
+}
+
+test "redoing the automatic zooms keeps those made by hand" {
+    let p = new(info(30.0), busy(30.0))
+    let auto = p.edit.zooms.len()
+    assert auto > 1
+    p.delete_zoom(0)
+    assert p.add_zoom(1.5).is_some()
+    p.zoom_on_clicks()
+    assert p.edit.zooms.len() == auto
+    for i in 1..p.edit.zooms.len() { assert p.edit.zooms[i].from >= p.edit.zooms[i - 1].to }
+    assert !p.edit.zooms[0].auto
+}
+
+test "the edit survives saving, and a damaged or newer file is refused" {
+    let p = new(info(30.0), busy(30.0))
+    p.split(12.0)
+    p.edit.look.shape = .Tall
+    p.edit.look.wallpaper = "/Users/a/Pictures/é.png"
+    p.edit.camera.corner = 0
+    let back = try load(info(30.0), busy(30.0), p.json())
+    let .Ok(q) = back else { assert false; return }
+    assert q.edit == p.edit
+    let bad = try load(info(30.0), Pointer {}, "{\"version\":")
+    assert bad is .Err(.Unreadable)
+    let newer = try load(info(30.0), Pointer {}, "{\"version\":2}")
+    assert newer is .Err(.Newer)
+}
+
+test "an edit with fields missing or times outside the recording still loads" {
+    let saved = try load(info(10.0), Pointer {}, "{\"version\":1,\"parts\":[{\"from\":-1,\"to\":50}],\"zooms\":[{\"from\":8,\"to\":99}],\"extra\":true}")
+    let .Ok(p) = saved else { assert false; return }
+    assert p.edit.parts == [Span { from: 0.0, to: 10.0 }]
+    assert p.edit.zooms[0].to == 10.0 && p.edit.zooms[0].level == 1.9 && p.edit.look.padding == 0.07
+}
+
+test "pointer.json is read, shapes and all" {
+    let decoded = try std.json.decode<RawPointer>("{\"moves\":[[0,0.1,0.2],[0.5,1.2,0.3]],\"clicks\":[[0.5,0.4,0.6,0]],\"shapes\":[[0,\"text\"],[1,\"other\"]]}")
+    let .Ok(raw) = decoded else { assert false; return }
+    let p = pointer(raw)
+    assert p.moves.len() == 2 && p.moves[1].x == 1.2
+    assert p.clicks == [Move { t: 0.5, x: 0.4, y: 0.6 }]
+    assert p.cursors == [Cursor { t: 0.0, kind: 1 }, Cursor { t: 1.0, kind: 0 }]
+}
+
+test "zoom and pan move smoothly and never show past the edges" {
+    let p = new(info(40.0), busy(40.0))
+    let rows = p.bake(60, 1920, 1080)
+    let zoomed = false
+    for i in 0..p.frames(60) {
+        let z = cell(rows, i, 1)
+        assert z >= 1.0 && z <= 1.95
+        let half = 0.5 / z
+        assert cell(rows, i, 2) >= half - 0.0001 && cell(rows, i, 2) <= 1.0 - half + 0.0001
+        assert cell(rows, i, 3) >= half - 0.0001 && cell(rows, i, 3) <= 1.0 - half + 0.0001
+        if z > 1.8 { zoomed = true }
+        if i == 0 { continue }
+        assert gap(z, cell(rows, i - 1, 1)) < 0.06
+        assert gap(cell(rows, i, 2), cell(rows, i - 1, 2)) < 0.03
+        assert gap(cell(rows, i, 3), cell(rows, i - 1, 3)) < 0.03
+    }
+    assert zoomed
+}
+
+test "a zoom goes in and comes back without overshooting" {
+    let p = still(12.0)
+    let _ = p.add_zoom(1.0)
+    p.edit.zooms[0].level = 2.0
+    p.edit.zooms[0].follow = false
+    p.edit.zooms[0].x = 0.9
+    let rows = p.bake(60, 1920, 1080)
+    for i in 1..p.frames(60) {
+        let t = i.to_f64() / 60.0
+        if t > 1.05 && t < 4.0 { assert cell(rows, i, 1) >= cell(rows, i - 1, 1) }
+        if t > 4.05 { assert cell(rows, i, 1) <= cell(rows, i - 1, 1) }
+    }
+    assert cell(rows, 230, 1) > 1.99 && gap(cell(rows, 230, 2), 0.75) < 0.001
+    assert cell(rows, p.frames(60) - 1, 1) < 1.01
+}
+
+test "the smoothed pointer is exactly on the click when it happens" {
+    let p = new(info(30.0), busy(30.0))
+    p.edit.pointer.smooth = 1.0
+    let rows = p.bake(60, 1920, 1080)
+    for c in p.pointer.clicks {
+        let i = (c.t * 60.0 + 0.5).to_u64()
+        assert gap(cell(rows, i, 4), c.x) < 0.0001 && gap(cell(rows, i, 5), c.y) < 0.0001
+        assert cell(rows, i, 8) >= 0.0 && cell(rows, i, 8) < 0.05
+        assert cell(rows, i, 9) == c.x && cell(rows, i, 6) > 1.4
+    }
+    assert cell(rows, 0, 8) == -1.0 && cell(rows, 90, 7) == 2.0
+}
+
+test "two clicks a moment apart are both exact" {
+    let p = busy(5.0)
+    p.clicks.clear()
+    p.clicks.push(Move { t: 2.0, x: 0.3, y: 0.3 })
+    p.clicks.push(Move { t: 2.05, x: 0.6, y: 0.6 })
+    let q = new(info(5.0), move p)
+    let rows = q.bake(60, 1920, 1080)
+    assert gap(cell(rows, 120, 4), 0.3) < 0.0001 && gap(cell(rows, 123, 4), 0.6) < 0.0001
+}
+
+test "a resting pointer fades away, unless that is switched off" {
+    let p = Pointer {}
+    p.moves.push(Move { t: 0.0, x: 0.2, y: 0.2 })
+    p.moves.push(Move { t: 6.0, x: 0.7, y: 0.7 })
+    let q = new(info(8.0), move p)
+    let rows = q.bake(60, 1920, 1080)
+    assert cell(rows, 0, 6) == 1.5 && cell(rows, 180, 6) == 0.0 && cell(rows, 360, 6) > 1.4
+    q.edit.pointer.hide_still = false
+    let rows = q.bake(60, 1920, 1080)
+    assert cell(rows, 180, 6) == 1.5
+}
+
+test "30 and 60 frames a second show the same motion" {
+    let p = new(info(30.0), busy(30.0))
+    p.split(8.0)
+    p.split(13.0)
+    p.delete_part(1)
+    let slow = p.bake(30, 1920, 1080)
+    let fast = p.bake(60, 1920, 1080)
+    assert slow.len() / ROW * 2 == fast.len() / ROW
+    for i in 0..slow.len() / ROW {
+        for column in 0..18u64 { assert gap(cell(slow, i, column), cell(fast, i * 2, column)) < 0.0001 }
+    }
+}
+
+test "one zoom hands over to the next without zooming out" {
+    let p = still(10.0)
+    let _ = p.add_zoom(1.0)
+    let _ = p.add_zoom(4.0)
+    p.edit.zooms[0].follow = false
+    p.edit.zooms[1].follow = false
+    p.edit.zooms[1].x = 0.9
+    let rows = p.bake(60, 1920, 1080)
+    for i in 180..300u64 { assert cell(rows, i, 1) > 1.89 }
+}
+
+test "with no pointer data there is no pointer, and one frame still works" {
+    let p = still(0.0)
+    assert p.frames(60) == 1
+    let rows = p.bake(60, 1920, 1080)
+    assert rows.len() == ROW && cell(rows, 0, 1) == 1.0 && cell(rows, 0, 6) == 0.0 && cell(rows, 0, 11) == 1.0
+}
+
+test "the camera sits in its corner and can be hidden" {
+    let p = still(2.0)
+    let rows = p.bake(60, 1920, 1080)
+    assert cell(rows, 0, 12) > 0.8 && cell(rows, 0, 13) > 0.75 && cell(rows, 0, 17) == 1.0
+    p.edit.camera.corner = 0
+    let rows = p.bake(60, 1920, 1080)
+    assert cell(rows, 0, 12) < 0.2 && cell(rows, 0, 13) < 0.25
+    p.edit.camera.hidden = true
+    let rows = p.bake(60, 1920, 1080)
+    assert cell(rows, 0, 17) == 0.0
+}
+
+test "cropping keeps the view inside the crop" {
+    let p = new(info(20.0), busy(20.0))
+    p.edit.look.crop = Crop { left: 0.2, top: 0.1, right: 0.1, bottom: 0.0 }
+    let rows = p.bake(30, 1920, 1080)
+    for i in 0..p.frames(30) {
+        let z = cell(rows, i, 1)
+        assert cell(rows, i, 2) - 0.35 / z >= 0.1999 && cell(rows, i, 2) + 0.35 / z <= 0.9001
+        assert cell(rows, i, 3) - 0.45 / z >= 0.0999
+    }
+}
+
+test "the film has even sides in every shape" {
+    let p = still(2.0)
+    assert p.size(1080) == (1920, 1080)
+    p.edit.look.shape = .Tall
+    assert p.size(1080) == (1080, 1920)
+    p.edit.look.shape = .Classic
+    assert p.size(2160) == (2880, 2160)
+    p.edit.look.shape = .Original
+    p.edit.look.padding = 0.0
+    assert p.size(1080) == (1728, 1080)
+    assert p.look_json(1728, 1080, 30).contains("\"cuts\":[[0") && p.look_json(1728, 1080, 30).contains("\"fps\":30")
+}
+
+priv fn long_project() -> Project { new(info(600.0), busy(600.0)) }
+
+pub fn bench_bake_ten_minutes(mut b: std.perf.Bencher) -> u64 {
+    let p = long_project()
+    let n: u64 = 0
+    while b.step() { n += p.bake(60, 1920, 1080).len() }
+    n
+}

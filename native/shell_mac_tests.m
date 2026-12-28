@@ -61,6 +61,24 @@ int main(void) {
         cbw_shell_allow_sleep();
         CHECK(g_awake == kIOPMNullAssertionID);
 
+        // The menu offers to stop only while recording, and the icon says which of the two states wins.
+        NSMenuItem *stop = [g_menu itemAtIndex:0];
+        CHECK([stop.title isEqualToString:@"Stop recording"] && stop.hidden && [g_menu itemAtIndex:1].hidden);
+        CHECK(![g_menu itemAtIndex:2].hidden && g_item.button.image.template);
+        cbw_shell_recording(1);
+        CHECK(!stop.hidden && ![g_menu itemAtIndex:1].hidden && !g_item.button.image.template);
+        CHECK([g_item.button.toolTip containsString:@"recording"]);
+        CHECK(cbw_shell_stay_awake(0) == 1 && [g_item.button.toolTip containsString:@"recording"]);
+        cbw_shell_recording(0);
+        CHECK(stop.hidden && g_item.button.image.template && [g_item.button.toolTip containsString:@"awake"]);
+        cbw_shell_recording(1);
+        cbw_shell_allow_sleep();
+        CHECK([g_item.button.toolTip containsString:@"recording"]);
+        cbw_shell_recording(0);
+        CHECK([g_item.button.toolTip isEqualToString:@"Complete Blood Work"] && g_item.button.image != nil);
+        [g_menu performActionForItemAtIndex:0];
+        CHECK(cbw_shell_next_event() == CBW_EV_STOP_RECORDING);
+
         NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
         [board setString:@"old" forType:NSPasteboardTypeString];
         CHECK(copy_secret_to(board, @"s3cret"));

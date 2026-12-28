@@ -8,6 +8,7 @@
 static int g_pipe[2] = {-1, -1};
 static NSStatusItem *g_item;
 static NSMenu *g_menu;
+static BOOL g_recording;
 static id g_target;
 static NSData *g_drop;
 static IOPMAssertionID g_awake = kIOPMNullAssertionID;
@@ -99,8 +100,17 @@ static void catch_quit_and_reopen(void) {
     }
 }
 
-static void set_icon(NSString *symbol, NSString *tip) {
-    g_item.button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
+// A recording matters more than staying awake.
+static void show_icon(void) {
+    BOOL awake = g_awake != kIOPMNullAssertionID;
+    NSString *symbol = g_recording ? @"record.circle.fill" : awake ? @"cup.and.saucer.fill" : @"drop.fill";
+    NSString *tip = g_recording ? @"Complete Blood Work: recording. Click to stop."
+        : awake ? @"Complete Blood Work: keeping your Mac awake" : @"Complete Blood Work";
+    NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
+    // Other icons follow the menu bar's own color; this one stays red.
+    if (g_recording) image = [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor, NSColor.systemRedColor]]];
+    image.template = !g_recording;
+    g_item.button.image = image;
     g_item.button.toolTip = tip;
 }
 
@@ -121,6 +131,8 @@ int32_t cbw_shell_start(void) {
 
     g_target = [CbwMenuTarget new];
     g_menu = [NSMenu new];
+    add_menu_item(@"Stop recording", CBW_EV_STOP_RECORDING);
+    [g_menu addItem:NSMenuItem.separatorItem];
     add_menu_item(@"Open Complete Blood Work", CBW_EV_OPEN);
     add_menu_item(@"Settings…", CBW_EV_SETTINGS);
     [g_menu addItem:NSMenuItem.separatorItem];
@@ -128,13 +140,19 @@ int32_t cbw_shell_start(void) {
 
     g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     NSStatusBarButton *button = g_item.button;
-    set_icon(@"drop.fill", @"Complete Blood Work");
+    cbw_shell_recording(g_recording);
     button.target = g_target;
     button.action = @selector(iconClicked:);
     [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
     [button addSubview:[[CbwDropView alloc] initWithFrame:button.bounds]];
     catch_quit_and_reopen();
     return g_pipe[0];
+}
+
+void cbw_shell_recording(uint32_t on) {
+    g_recording = on != 0;
+    for (int i = 0; i < 2 && i < g_menu.numberOfItems; i++) [g_menu itemAtIndex:i].hidden = !g_recording;
+    show_icon();
 }
 
 uint64_t cbw_shell_accept_drops(void) {
@@ -172,14 +190,14 @@ uint32_t cbw_shell_stay_awake(uint64_t seconds) {
     if (result != kIOReturnSuccess) return 0;
     cbw_shell_allow_sleep();
     g_awake = next;
-    set_icon(@"cup.and.saucer.fill", @"Complete Blood Work: keeping your Mac awake");
+    show_icon();
     return 1;
 }
 
 void cbw_shell_allow_sleep(void) {
     if (g_awake != kIOPMNullAssertionID) IOPMAssertionRelease(g_awake);
     g_awake = kIOPMNullAssertionID;
-    set_icon(@"drop.fill", @"Complete Blood Work");
+    show_icon();
 }
 
 static BOOL copy_secret_to(NSPasteboard *board, NSString *string) {

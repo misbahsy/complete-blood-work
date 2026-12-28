@@ -4,7 +4,7 @@ namespace complete_blood_work.app
 
 /// The app's windows: the main one, and one per screen while picking what to capture.
 @derive(Copy, Eq, Show)
-pub enum Win { Main, Picker(u64) }
+pub enum Win { Main, Picker(u64), Bar }
 
 @derive(Copy, Eq, Show)
 pub enum Page {
@@ -16,6 +16,7 @@ pub enum Page {
 
 pub struct Todo {
     pub raise: bool = false
+    pub quit: bool = false
     pub save: bool = false
     pub password: bool = false
     pub qr: bool = false
@@ -28,6 +29,7 @@ pub struct Todo {
     pub shots: Vec<ShotJob> = []
     pub pictures: Vec<PictureJob> = []
     pub pdfs: Vec<PdfJob> = []
+    pub recorder: Vec<RecorderJob> = []
 }
 
 pub struct State {
@@ -59,6 +61,7 @@ pub struct State {
     pub shots: Shots = Shots {}
     pub pictures: Pictures = Pictures {}
     pub pdfs: Pdfs = Pdfs {}
+    pub recorder: Recorder = Recorder {}
     pub todo: Todo = Todo {}
 }
 
@@ -69,10 +72,14 @@ pub fn State.new(prefs: complete_blood_work.settings.Settings) -> State {
 pub enum Msg {
     Native
     Toggle
+    /// The menu bar icon was clicked.
+    MenuBar
     Open
     Hide
     Escape
     Quit
+    /// Quitting has waited long enough.
+    GiveUp
     Changed { w: f32, h: f32, focused: bool }
     Dragging(bool)
     Show(Page)
@@ -106,6 +113,7 @@ pub enum Msg {
     Shots(ShotMsg)
     Pictures(PictureMsg)
     Pdfs(PdfMsg)
+    Recorder(RecorderMsg)
 }
 
 pub fn search_id() -> ui.Id { ui.key("root").child("content").child("search").child("input") }
@@ -134,6 +142,7 @@ priv fn show(mut s: State, mut cmds: ui.Cmds<Msg>) {
 priv fn go(mut s: State, page: Page) {
     s.page = page
     s.notice = ""
+    if page == .Tool(.ScreenRecorder) { s.todo.recorder.push(.Refresh) } else { halt(mut s) }
     if page == .Tool(.Screenshot) { open_dropped(mut s, .Edit) }
     if page == .Tool(.CopyText) { open_dropped(mut s, .Read) }
     if page == .Tool(.Images) && !s.files.is_empty() {
@@ -188,7 +197,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Native => {}
         .Toggle => if s.visible && s.focused { s.visible = false } else { show(mut s, mut cmds) }
         .Open => show(mut s, mut cmds)
-        .Hide => s.visible = false
+        .Hide => {
+            halt(mut s)
+            s.visible = false
+        }
         .Escape => {
             if s.shots.found.is_some() || s.shots.waiting > 0 {
                 update_shots(mut s, .Cancel, mut cmds)
@@ -211,11 +223,20 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.visible = false
             }
         }
-        .Quit => cmds.quit()
+        .Quit => quit(mut s)
+        .GiveUp => s.todo.quit = true
+        .MenuBar => match s.recorder.phase {
+            // Like macOS's own screen recording, its icon stops it.
+            .Starting | .Recording => update_recorder(mut s, .Stop, mut cmds)
+            _ => update(mut s, .Toggle, mut cmds)
+        }
         .Changed { w, h, focused } => {
+            // Coming back from System Settings, permissions may have changed.
+            if focused && !s.focused && s.page == .Tool(.ScreenRecorder) { s.todo.recorder.push(.Refresh) }
             s.focused = focused
             // The picture is drawn for the size it is shown at.
             if s.window != (ui.app.Size { w, h }) && s.shots.editor.is_some() { s.todo.shots.push(.Render) }
+            if s.window != (ui.app.Size { w, h }) && s.recorder.editor.is_some() { s.todo.recorder.push(.Draw) }
             s.window = ui.app.Size { w, h }
             if !s.pdfs.doc.pages.is_empty() { pdfs_refresh(mut s) }
             if s.page == .Tool(.Images) { update_pictures(mut s, .Resized, mut cmds) }
@@ -223,6 +244,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Shots(m) => update_shots(mut s, move m, mut cmds)
         .Pictures(m) => update_pictures(mut s, move m, mut cmds)
         .Pdfs(m) => update_pdfs(mut s, move m, mut cmds)
+        .Recorder(m) => update_recorder(mut s, move m, mut cmds)
         .Dragging(on) => s.dragging = on
         .Show(page) => {
             go(mut s, page)

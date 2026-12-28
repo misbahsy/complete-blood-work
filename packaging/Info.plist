@@ -24,6 +24,10 @@
 	<string>15.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Your voice is added to recordings you make. It stays on this Mac.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Your camera picture is added to recordings you make. It stays on this Mac.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>

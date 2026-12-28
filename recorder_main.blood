@@ -1,0 +1,180 @@
+namespace complete_blood_work
+
+priv fn recordings_folder() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}/Movies/Complete Blood Work" }
+
+priv fn read_info(folder: str) -> Option<complete_blood_work.recording.Info> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text("$folder/info.json")
+    let .Some(json) = text else { return .None }
+    let info = try std.json.decode<complete_blood_work.recording.Info>(json)
+    info.ok()
+}
+
+/// Earlier recordings, newest first.
+priv fn recordings(base: str) -> Vec<complete_blood_work.app.RecItem> needs { std.sys.Fs } {
+    let out: Vec<complete_blood_work.app.RecItem> = []
+    let listed = try std.sys.Fs.list(base)
+    let .Ok(entries) = listed else { return move out }
+    let names: Vec<str> = []
+    for entry in entries { if entry.kind == .Dir && entry.name.ends_with(".cbwrec") { names.push(entry.name.clone()) } }
+    names.sort()
+    let i = names.len()
+    while i > 0 {
+        i -= 1
+        let folder = "$base/${names[i]}"
+        let .Some(info) = read_info(folder) else { continue }
+        out.push(complete_blood_work.app.RecItem { name: complete_blood_work.app.friendly_name(folder), folder, seconds: info.seconds })
+    }
+    out
+}
+
+/// A file name in `folder` that is not taken: "name.ext", "name 2.ext" and so on.
+priv fn free_path(folder: str, name: str, ext: str) -> str needs { std.sys.Fs } {
+    let path = "$folder/$name.$ext"
+    let n: u64 = 2
+    while (try std.sys.Fs.exists(path)).ok() ?? false {
+        path = "$folder/$name $n.$ext"
+        n += 1
+    }
+    path
+}
+
+priv fn send(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, move msg: complete_blood_work.app.RecorderMsg) needs { ui.WindowHost } {
+    let _ = r.send(mut s, complete_blood_work.app.Win.Main, .Recorder(msg)) { mut s, move msg, mut cmds =>
+        complete_blood_work.app.update(mut s, move msg, mut cmds)
+    }
+    r.wake_now()
+}
+
+/// Hands the drawing code the look and every frame at this size and frame rate.
+priv fn set_studio(project: complete_blood_work.recording.Project, w: u64, h: u64, fps: u64) -> bool needs { complete_blood_work.native.Studio } {
+    complete_blood_work.native.Studio.set(project.look_json(w, h, fps), project.bake(fps, w, h)) == 1
+}
+
+priv fn preview_height(s: complete_blood_work.app.State, e: complete_blood_work.app.Editing) -> u64 {
+    let (_, h) = complete_blood_work.app.preview_size(s, e)
+    (h * 2.0).to_u64()
+}
+
+/// Does the recording work that the app asked for in this turn.
+pub fn do_recorder(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, jobs: [complete_blood_work.app.RecorderJob]) needs { complete_blood_work.native.Record, complete_blood_work.native.Studio, complete_blood_work.native.Shots, ui.desktop.Host, ui.WindowHost, ui.MacUnsafeHost, std.sys.Host } {
+    let base = recordings_folder()
+    for job in jobs {
+        match job {
+            .Refresh => {
+                send(mut r, mut s, .Allowed(complete_blood_work.native.Record.allowed()))
+                complete_blood_work.native.Record.list_devices()
+                send(mut r, mut s, .Library(recordings(base)))
+            }
+            .Ask(what) => complete_blood_work.native.Record.ask(what)
+            .Privacy(what) => complete_blood_work.native.Record.open_privacy_settings(what)
+            .Start(setup) => {
+                let made = try std.sys.Fs.make_dir_all(base)
+                if made.is_err() {
+                    send(mut r, mut s, .Record("{\"kind\":\"failed\",\"why\":\"Your Movies folder could not be written to.\"}"))
+                } else {
+                    let full = setup.clone()
+                    full.folder = base.clone()
+                    complete_blood_work.native.Record.start(std.json.encode(full))
+                }
+            }
+            .Pause(on) => complete_blood_work.native.Record.pause(if on { 1 } else { 0 })
+            .Stop => complete_blood_work.native.Record.stop()
+            .Discard => complete_blood_work.native.Record.discard()
+            .Poll => {
+                send(mut r, mut s, .Heard { elapsed: complete_blood_work.native.Record.elapsed(), level: complete_blood_work.native.Record.level() })
+                r.invalidate(complete_blood_work.app.Win.Bar)
+            }
+            .Open(folder) => {
+                let saved: Option<str> = try std.sys.Fs.read_text("$folder/edit.json")
+                // An edit that cannot be read is not the same as none: it must not be replaced.
+                s.recorder.saved = if saved.is_none() && ((try std.sys.Fs.exists("$folder/edit.json")).ok() ?? false) { .Some("") } else { saved }
+                complete_blood_work.native.Studio.open(folder)
+            }
+            .Close(strip) => {
+                if strip is .Some(image) { let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => w.release_image(image) } }
+                complete_blood_work.native.Studio.close()
+            }
+            .Draw => if s.recorder.editor is .Some(e) {
+                if e.output is .Running(_) { continue }
+                let (w, h) = e.project.size(1080)
+                if !set_studio(e.project, w, h, complete_blood_work.app.PREVIEW_FPS) {
+                    s.notice = "This recording could not be drawn. Close it and open it again."
+                } else if !e.playing {
+                    complete_blood_work.native.Studio.show(complete_blood_work.app.playhead_frame(e), preview_height(s, e))
+                }
+                r.invalidate(complete_blood_work.app.Win.Main)
+            }
+            .Show(frame) => if s.recorder.editor is .Some(e) { complete_blood_work.native.Studio.show(frame, preview_height(s, e)) }
+            .Play(frame) => if s.recorder.editor is .Some(e) { complete_blood_work.native.Studio.play(frame, preview_height(s, e)) }
+            .Halt => complete_blood_work.native.Studio.pause()
+            .Position => {
+                let frame = complete_blood_work.native.Studio.position()
+                let picture = complete_blood_work.native.Studio.frame()
+                if picture != 0 && s.recorder.editor.is_some() && complete_blood_work.app.preview_slot() is .Some(slot) {
+                    let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => let _ = w.bind_external(slot, .PixelBuffer, picture, true) }
+                    send(mut r, mut s, .Shown(frame))
+                    r.invalidate(complete_blood_work.app.Win.Main)
+                }
+            }
+            .Strip(pictures) => complete_blood_work.native.Studio.make_strip(pictures, 88)
+            .TakeStrip { w, h } => {
+                let pixels = Vec.filled<u8>(w * h * 4, 0)
+                if complete_blood_work.native.Studio.take_strip(mut pixels) == pixels.len() && !pixels.is_empty() {
+                    let image: Option<ui.ImageId> = .None
+                    let _ = r.with_window(complete_blood_work.app.Win.Main) { mut win => image = .Some(win.upload_image(pixels, w, h)) }
+                    if image is .Some(made) { send(mut r, mut s, .Strip(made)) }
+                }
+            }
+            .Peaks => {
+                let peaks = Vec.filled<f32>(1200, 0.0)
+                let n = complete_blood_work.native.Studio.peaks(mut peaks)
+                send(mut r, mut s, .Peaks(peaks.slice(0, std.num.min<u64>(n, peaks.len()))))
+            }
+            .Save { folder, json } => {
+                let saved = try std.sys.Fs.write_atomic("$folder/edit.json", std.bytes.of_str(json))
+                if saved.is_err() {
+                    s.notice = "Your changes could not be saved. Check that the disk is not full."
+                    r.invalidate(complete_blood_work.app.Win.Main)
+                } else {
+                    send(mut r, mut s, .Saved)
+                }
+            }
+            .SetAside(folder) => {
+                let _ = try std.sys.Fs.rename("$folder/edit.json", free_path(folder, "edit (kept)", "json"))
+            }
+            .ChooseWallpaper => {
+                let picked = try ui.desktop.open_files(ui.desktop.OpenFileOptions { allowed_extensions: ["png", "jpg", "jpeg", "heic", "tiff"] })
+                if picked is .Ok(.Some(paths)) && !paths.is_empty() { send(mut r, mut s, .Wallpaper(paths[0].clone())) }
+            }
+            .ChooseExport => if s.recorder.editor is .Some(e) {
+                let ext = if e.format == 2 { "gif" } else { "mp4" }
+                let name = "${complete_blood_work.app.friendly_name(e.folder).replace(":", ".")}.$ext"
+                let picked = try ui.desktop.save_file(ui.desktop.SaveFileOptions { default_name: .Some(name), allowed_extensions: [ext.clone()] })
+                if picked is .Ok(.Some(path)) { send(mut r, mut s, .ExportTo(path.clone())) }
+                if picked is .Err(_) { s.notice = "The film could not be saved there. Try another folder." }
+            }
+            .Export { path, kind } => if s.recorder.editor is .Some(e) {
+                let (w, h, fps) = complete_blood_work.app.export_shape(e)
+                if set_studio(e.project, w, h, fps) {
+                    complete_blood_work.native.Studio.export(path, kind)
+                } else {
+                    send(mut r, mut s, .Studio("{\"kind\":\"failed\",\"why\":\"The film could not be prepared.\"}"))
+                }
+            }
+            .CancelExport => complete_blood_work.native.Studio.cancel_export()
+            .Reveal(path) => {
+                let shown = try ui.desktop.reveal_file(path)
+                if shown.is_err() { s.notice = "Finder could not show that. It may have been moved." }
+            }
+            .Trash(folder) => {
+                let command = std.sys.command("/usr/bin/trash")
+                command.args.push(folder.clone())
+                let done: Option<std.sys.Output> = try std.sys.Process.run(command)
+                if done.is_none() {
+                    s.notice = "That recording could not be moved to the Trash."
+                    r.invalidate(complete_blood_work.app.Win.Main)
+                }
+            }
+        }
+    }
+}

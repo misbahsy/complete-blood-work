@@ -62,7 +62,7 @@ cp build/icon/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 # macOS has no `timeout`; the alarm stops codesign if a keychain prompt blocks it.
 status=0
 perl -e 'alarm shift; exec @ARGV' 60 \
-    codesign --force --options runtime --timestamp=none --sign "$identity" "$app" || status=$?
+    codesign --force --options runtime --timestamp=none --entitlements packaging/entitlements.plist --sign "$identity" "$app" || status=$?
 [ "$status" != 142 ] || die "codesign did not finish in 60s. A keychain prompt may be waiting on screen."
 [ "$status" = 0 ] || die "codesign failed (exit $status)"
 codesign --verify --strict "$app"
