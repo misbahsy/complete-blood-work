@@ -1,4 +1,4 @@
-/// Hashes, random IDs, signed tokens and clock times.
+/// Hashes, random IDs and signed tokens.
 namespace complete_blood_work.tools.code
 
 priv const SAMPLE_JWT: str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
@@ -15,10 +15,10 @@ priv fn token_specs() -> Vec<complete_blood_work.kit.Spec> {
     ]), "Make the IDs")
     [
         hash.clone()
-        hash.variant("sha256", "SHA-256 hash", "The fingerprint most sites use to check a text", [("show", "SHA-256")])
-        hash.variant("sha1", "SHA-1 hash", "The older SHA-1 fingerprint, for old systems", [("show", "SHA-1")])
-        hash.variant("sha512", "SHA-512 hash", "The longest SHA-2 fingerprint of a text", [("show", "SHA-512")])
-        hash.variant("md5", "MD5 hash", "The old MD5 fingerprint; fine for checks, not for safety", [("show", "MD5")])
+        hash.variant("sha256-hash", "SHA-256 hash", "The fingerprint most sites use to check a text", [("show", "SHA-256")])
+        hash.variant("sha1-hash", "SHA-1 hash", "The older SHA-1 fingerprint, for old systems", [("show", "SHA-1")])
+        hash.variant("sha512-hash", "SHA-512 hash", "The longest SHA-2 fingerprint of a text", [("show", "SHA-512")])
+        hash.variant("md5-hash", "MD5 hash", "The old MD5 fingerprint; fine for checks, not for safety", [("show", "MD5")])
         tool("hmac", "HMAC signature", "signature", "Sign a message with a shared secret key", "webhook sha256 sha1 sha512 authentication", [
             complete_blood_work.kit.area("text", "Message", "The quick brown fox jumps over the lazy dog")
             complete_blood_work.kit.line("key", "Secret key", "key")
@@ -46,9 +46,6 @@ priv fn token_specs() -> Vec<complete_blood_work.kit.Spec> {
             complete_blood_work.kit.switch("base64", "The secret is Base64")
             complete_blood_work.kit.number("minutes", "Expires after (minutes)").maybe()
         ]), "Sign the token")
-        tool("timestamp", "Unix timestamp converter", "clock.arrow.circlepath", "Turn a Unix time into a date, or a date into Unix time", "epoch iso 8601 utc date time", [
-            complete_blood_work.kit.line("when", "Time or date", "now")
-        ])
     ]
 }
 
@@ -187,10 +184,6 @@ priv fn from_local(civil: i64) -> i64 needs { std.sys.Clock } {
     civil - offset_at(std.time.Timestamp { ns: first * 1000000000 })
 }
 
-priv fn date_words(d: std.time.Date) -> str {
-    "${std.time.weekday_long(std.time.weekday(d))}, ${d.day.to_u64()} ${std.time.month_long(d.month)} ${d.year}"
-}
-
 priv fn ago(seconds: i64) -> str {
     let later = seconds > 0
     let s = (if seconds < 0 { -seconds } else { seconds }).to_u64()
@@ -202,76 +195,6 @@ priv fn ago(seconds: i64) -> str {
         else { (s / 31557600, "years") }
     let count = complete_blood_work.kit.pretty(n.to_f64())
     if later { "in $count $unit" } else { "$count $unit ago" }
-}
-
-/// Seconds, milliseconds, microseconds or nanoseconds, told apart by size.
-priv fn unix_number(text: str) -> Option<i64> {
-    let .Ok(x) = try std.num.parse_f64(text) else { return .None }
-    let size = std.f64.abs(x)
-    if !(size < 9.2e18) { return .None }
-    let whole: Option<i64> = try std.num.parse_i64(text)
-    if whole is .Some(n) {
-        let scale: i64 = if size < 1.0e11 { 1000000000 } else if size < 1.0e14 { 1000000 } else if size < 1.0e17 { 1000 } else { 1 }
-        let limit: i64 = 9200000000000000000 / scale
-        if n > limit || n < -limit { return .None }
-        return .Some(n * scale)
-    }
-    if size >= 9.2e9 { return .None }
-    .Some((x * 1.0e9).to_i64())
-}
-
-/// "2026-07-04 18:30", taken as this Mac's time.
-priv fn local_date(text: str) -> Option<i64> needs { std.sys.Clock } {
-    let parts = std.text.split_whitespace(text.replace("T", " "))
-    if parts.is_empty() || parts.len() > 2 { return .None }
-    let .Ok(date) = try std.time.parse_date(parts[0]) else { return .None }
-    if date.year < 1700 || date.year > 2250 { return .None }
-    let seconds: u64 = 0
-    if parts.len() == 2 {
-        let clock = std.text.split(parts[1], ":")
-        if clock.len() < 2 || clock.len() > 3 { return .None }
-        let limits: [u64; 3] = [23, 59, 59]
-        for i in 0..3 {
-            let v: u64 = 0
-            if i < clock.len() {
-                let got: Option<u64> = try std.num.parse_u64(clock[i])
-                let .Some(n) = got else { return .None }
-                if n > limits[i] { return .None }
-                v = n
-            }
-            seconds = seconds * 60 + v
-        }
-    }
-    .Some(from_local(std.time.days_from_civil(date) * 86400 + seconds.to_i64()) * 1000000000)
-}
-
-priv fn timestamp(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Clock } fails { complete_blood_work.kit.Problem } {
-    let written = a.get("when").trim().clone()
-    let now = std.sys.Clock.wall()
-    let ns: Option<i64> = .None
-    if std.text.lower(written) == "now" { ns = .Some(now.ns) }
-    else if unix_number(written) is .Some(n) { ns = .Some(n) }
-    else {
-        match try std.time.parse_rfc3339(written) {
-            .Ok(t) => ns = .Some(t.ns)
-            .Err(_) => ns = local_date(written)
-        }
-    }
-    let .Some(at_ns) = ns else { fail bad("when", "Write \"now\", a Unix time such as 1700000000, or a date such as 2026-07-04 18:30.") }
-    let at = std.time.Timestamp { ns: at_ns }
-    let seconds = std.i64.div_floor(at_ns, 1000000000)
-    let offset = offset_at(at)
-    let here = std.time.at_offset(at, offset)
-    let utc = std.time.utc(at)
-    let out = complete_blood_work.kit.answer("$seconds")
-    out.row("Unix time (seconds)", "$seconds")
-    out.row("Milliseconds", "${std.i64.div_floor(at_ns, 1000000)}")
-    out.row("UTC", std.time.format_rfc3339(at))
-    out.row("This Mac's time", "${clock_text(here)} (${zone_text(offset)})")
-    out.row("Day", date_words(here.date))
-    out.row("UTC date", date_words(utc.date))
-    out.row("From now", ago(seconds - std.i64.div_floor(now.ns, 1000000000)))
-    out
 }
 
 /// A token part: Base64URL without padding.

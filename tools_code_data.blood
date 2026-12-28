@@ -5,10 +5,6 @@ priv fn data_specs() -> Vec<complete_blood_work.kit.Spec> {
     let yaml_tool = tool("yaml-format", "YAML formatter", "list.bullet.indent", "Check a YAML file and lay it out neatly", "validate pretty print yml lint", [
         complete_blood_work.kit.area("text", "YAML", "name:   demo\nsteps: [build, test]\nenv:\n    DEBUG: true")
     ])
-    let convert = tool("yaml-json", "YAML and JSON converter", "arrow.left.arrow.right", "Turn YAML into JSON, or JSON into YAML", "convert yml", [
-        complete_blood_work.kit.choice("direction", "Direction", ["YAML to JSON", "JSON to YAML"])
-        complete_blood_work.kit.area("text", "Text", "name: demo\nports:\n  - 80\n  - 443\n")
-    ])
     let insert = tool("sql-insert", "SQL INSERT generator", "cylinder.split.1x2", "Turn a CSV or JSON table into SQL that fills a database", "insert statements import create table", [
         complete_blood_work.kit.area("text", "CSV or JSON", "id,name,joined\n1,Ada,2024-01-05\n2,O'Brien,")
         complete_blood_work.kit.choice("from", "The data is", ["Either", "CSV", "JSON"])
@@ -26,9 +22,6 @@ priv fn data_specs() -> Vec<complete_blood_work.kit.Spec> {
     ]), "Make the data")
     [
         yaml_tool
-        convert.clone()
-        convert.variant("yaml-to-json", "YAML to JSON", "Turn YAML into JSON", [("direction", "YAML to JSON")])
-        sample(convert.variant("json-to-yaml", "JSON to YAML", "Turn JSON into YAML", [("direction", "JSON to YAML")]), "text", "[\n  {\"id\": 1, \"name\": \"Ada\"},\n  {\"id\": 2, \"name\": \"Grace\"}\n]")
         insert.clone()
         insert.variant("csv-to-sql", "CSV to SQL", "Turn a CSV table into SQL INSERT statements", [("from", "CSV")])
         sample(insert.variant("json-to-sql", "JSON to SQL", "Turn a list of JSON objects into SQL INSERT statements", [("from", "JSON")]), "text", "[\n  {\"id\": 1, \"name\": \"Ada\"},\n  {\"id\": 2, \"name\": \"Grace\"}\n]")
@@ -96,168 +89,6 @@ priv fn json_number_text(s: str) -> bool {
         .Ok(v) => v.is_number()
         .Err(_) => false
     }
-}
-
-priv fn yaml_scalar(doc: yaml.Doc, id: yaml.NodeId) -> std.json.Value fails { complete_blood_work.kit.Problem } {
-    let raw = doc.as_str(id) ?? ""
-    let tag = match doc.tag(id) {
-        .Some(t) => std.text.from_utf8_lossy(t)
-        .None => ""
-    }
-    if !(doc.scalar_style(id) is .Plain) || tag.ends_with(":str") || tag == "!" { return .Str { value: raw } }
-    if raw == "" || raw == "~" || raw == "null" || raw == "Null" || raw == "NULL" { return .Null }
-    if raw == "true" || raw == "True" || raw == "TRUE" { return .Bool { value: true } }
-    if raw == "false" || raw == "False" || raw == "FALSE" { return .Bool { value: false } }
-    let low = std.text.lower(raw)
-    if low == ".nan" || low == ".inf" || low == "+.inf" || low == "-.inf" { fail bad("text", "JSON has no way to write $raw.") }
-    // Numbers JSON can hold are copied digit for digit, so none loses precision.
-    if json_number_text(raw) { return .Number { value: std.json.Number { text: raw } } }
-    if raw.starts_with("0x") || raw.starts_with("0o") {
-        let base: u32 = if raw.starts_with("0x") { 16 } else { 8 }
-        if number_in(raw[2..raw.len()].clone(), base) is .Some(n) { return std.json.Value.from_u64(n.to_u64()) }
-    }
-    let number = if raw.starts_with("+") { raw[1..raw.len()].clone() } else { raw.clone() }
-    if number.starts_with(".") { number = "0$number" }
-    if number.ends_with(".") { number = number[0..number.len() - 1].clone() }
-    if number != raw && !number.is_empty() && json_number_text(number) { return .Number { value: std.json.Number { text: number } } }
-    .Str { value: raw }
-}
-
-priv fn yaml_value(doc: yaml.Doc, id: yaml.NodeId, depth: u64, mut left: u64) -> std.json.Value fails { complete_blood_work.kit.Problem } {
-    if depth > 100 || left == 0 { fail bad("text", "This document nests or repeats too much to convert.") }
-    left -= 1
-    match doc.kind(id) {
-        .Alias => {
-            let .Some(target) = doc.resolve(id) else { fail bad("text", "An alias points at nothing.") }
-            yaml_value(doc, target, depth + 1, mut left)?
-        }
-        .Scalar => yaml_scalar(doc, id)?
-        .Seq => {
-            let items: Vec<std.json.Value> = []
-            let child = doc.first_child(id)
-            for _i in 0..doc.child_count(id) {
-                let .Some(c) = child else { break }
-                items.push(yaml_value(doc, c, depth + 1, mut left)?)
-                child = doc.next_sibling(c)
-            }
-            list_value(move items)
-        }
-        _ => {
-            let object = std.json.object()
-            let child = doc.first_child(id)
-            for _i in 0..doc.pair_count(id) {
-                let .Some(k) = child else { break }
-                let .Some(v) = doc.next_sibling(k) else { break }
-                let key = yaml_value(doc, k, depth + 1, mut left)?
-                let name = key.as_str() ?? key.encode()
-                object.push(name, yaml_value(doc, v, depth + 1, mut left)?)
-                child = doc.next_sibling(v)
-            }
-            object.finish()
-        }
-    }
-}
-
-priv fn list_value(move items: Vec<std.json.Value>) -> std.json.Value {
-    let text = "[${std.text.join([v.encode() for v in items], ",")}]"
-    (try std.json.Value.parse(text)).ok() ?? .Null
-}
-
-/// Whether YAML reads `s` back as this same text without quotes.
-priv fn plain_safe(s: str) -> bool {
-    if s.is_empty() || !(std.text.is_ascii_alpha(s.byte(0)) || s.byte(0) == '_' || s.byte(0) >= 128) || s.ends_with(" ") { return false }
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        if !(std.text.is_ascii_alnum(b) || b >= 128 || b == ' ' || b == '_' || b == '-' || b == '.' || b == '/') { return false }
-    }
-    // Other YAML readers treat these words as true, false or nothing.
-    !" true false null yes no on off y n ".contains(" ${std.text.lower(s)} ") && !s.contains("\u{2028}") && !s.contains("\u{2029}") && !s.contains("\u{85}") && !s.contains("\u{feff}")
-}
-
-priv fn yaml_word(s: str) -> str {
-    if plain_safe(s) { return s.clone() }
-    let quoted: std.json.Value = .Str { value: s.clone() }
-    quoted.encode().replace("\u{7f}", "\\x7F").replace("\u{85}", "\\N").replace("\u{2028}", "\\L").replace("\u{2029}", "\\P").replace("\u{feff}", "\\uFEFF")
-}
-
-priv fn yaml_flat(v: std.json.Value) -> Option<str> {
-    match v {
-        .Str { value } => .Some(yaml_word(value))
-        .List { .. } => if v.len() == 0 { .Some("[]") } else { .None }
-        .Object { .. } => if v.len() == 0 { .Some("{}") } else { .None }
-        .Number { value } => .Some(yaml_number(value.text))
-        _ => .Some(v.encode())
-    }
-}
-
-/// Older YAML readers only see 1e3 as a number when written 1.0e+3.
-priv fn yaml_number(t: str) -> str {
-    let s = std.text.lower(t)
-    let .Ok(e) = try s.find("e") else { return t.clone() }
-    let head = s[0..e].clone()
-    let tail = s[e + 1..s.len()].clone()
-    let point = if head.contains(".") { "" } else { ".0" }
-    let sign = if tail.starts_with("+") || tail.starts_with("-") { "" } else { "+" }
-    "$head${point}e$sign$tail"
-}
-
-priv fn yaml_lines(v: std.json.Value, depth: u64, mut lines: Vec<str>) {
-    if yaml_flat(v) is .Some(word) {
-        lines.push("${indent(depth)}$word")
-        return
-    }
-    match v {
-        .Object { keys, values } => {
-            for i in 0..keys.len() {
-                let name = yaml_word(keys[i])
-                if yaml_flat(values[i]) is .Some(word) { lines.push("${indent(depth)}$name: $word") }
-                else {
-                    lines.push("${indent(depth)}$name:")
-                    yaml_lines(values[i], depth + 1, mut lines)
-                }
-            }
-        }
-        .List { items } => {
-            for k in 0..items.len() {
-                let item: view std.json.Value = items[k]
-                if yaml_flat(item) is .Some(word) {
-                    lines.push("${indent(depth)}- $word")
-                    continue
-                }
-                let from = lines.len()
-                yaml_lines(item, depth + 1, mut lines)
-                if from < lines.len() {
-                    // Put the dash where the first line's last two spaces of indent were.
-                    let first = lines[from].clone()
-                    let lead = (depth + 1) * 2
-                    lines[from] = "${indent(depth)}- ${first[lead..first.len()]}"
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-priv fn yaml_json(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
-    let t = a.get("text")
-    if a.get("direction") == "JSON to YAML" {
-        let .Ok(value) = try std.json.Value.parse(t) else { fail bad("text", "That is not valid JSON.") }
-        let lines: Vec<str> = []
-        yaml_lines(value, 0, mut lines)
-        return complete_blood_work.kit.text(std.text.join(lines, "\n"))
-    }
-    let doc = yaml_doc(t)?
-    let values: Vec<std.json.Value> = []
-    let left: u64 = 200000
-    for i in 0..doc.doc_count() {
-        if doc.doc_root(i) is .Some(root) { values.push(yaml_value(doc, root, 0, mut left)?) }
-    }
-    if values.is_empty() { return complete_blood_work.kit.text("null") }
-    let several = values.len() > 1
-    let whole = if several { list_value(move values) } else { values[0].clone() }
-    let out = complete_blood_work.kit.text(pretty_json(whole))
-    if several { out.note = "The file holds several documents, so they are listed together." }
-    out
 }
 
 // ---- SQL from tables

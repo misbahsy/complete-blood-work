@@ -75,10 +75,10 @@ test "Unicode escapes, code points, ROT13 and Morse" {
 // Expected values from python3 hashlib and hmac.
 test "hashes and HMACs match published vectors" {
     provide { std.sys.Host } {
-        assert enc("md5", "abc") == "900150983cd24fb0d6963f7d28e17f72"
-        assert enc("sha1", "abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
-        assert enc("sha256", "abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        assert enc("sha512", "abc") == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        assert enc("md5-hash", "abc") == "900150983cd24fb0d6963f7d28e17f72"
+        assert enc("sha1-hash", "abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+        assert enc("sha256-hash", "abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        assert enc("sha512-hash", "abc") == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
         assert enc("hash-text", "abc").contains("SHA-384: cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7")
         assert said("hmac", []).starts_with("f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\n")
         assert said("hmac", [("algorithm", "SHA-1")]).starts_with("de7c9b85b8b78aa6bc8a7a36f70a90701c9db4d9\n")
@@ -114,17 +114,6 @@ test "tokens are read, checked and signed, and never silently trusted" {
         let made = said("jwt-sign", [("payload", "{\"sub\": \"1234567890\", \"name\": \"John Doe\", \"iat\": 1516239022}"), ("secret", "your-256-bit-secret")])
         assert made == "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
         assert said("jwt-sign", [("payload", "[1]"), ("secret", "k")]) == "error: payload"
-    }
-}
-
-test "times are read as seconds, milliseconds or dates" {
-    provide { std.sys.Host } {
-        assert said("timestamp", [("when", "1700000000")]).contains("UTC: 2023-11-14T22:13:20Z")
-        assert said("timestamp", [("when", "1700000000123")]).starts_with("1700000000\n")
-        assert said("timestamp", [("when", "2023-11-14T17:13:20-05:00")]).starts_with("1700000000\n")
-        assert said("timestamp", [("when", "-1")]).contains("1969-12-31T23:59:59Z")
-        assert said("timestamp", [("when", "2026-07-04 18:30")]).contains("This Mac's time: 2026-07-04 18:30:00")
-        assert said("timestamp", [("when", "2026-13-04")]) == "error: when" && said("timestamp", [("when", "9e99")]) == "error: when"
     }
 }
 
@@ -223,18 +212,11 @@ test "XML is checked, and only space between elements is changed" {
     }
 }
 
-test "YAML and JSON convert both ways without changing values" {
+test "YAML is laid out only when it keeps its meaning" {
     provide { std.sys.Host } {
-        let y = "a: 010\nb: '5'\nc: 12345678901234567890\nd: no\ne: ~\nf: 0x1F\ng: |\n  two\n  lines\nh: &x [1, 2]\ni: *x\nj: !!str 7\n"
-        assert said("yaml-to-json", [("text", y)]) == "{\n  \"a\": \"010\",\n  \"b\": \"5\",\n  \"c\": 12345678901234567890,\n  \"d\": \"no\",\n  \"e\": null,\n  \"f\": 31,\n  \"g\": \"two\\nlines\\n\",\n  \"h\": [\n    1,\n    2\n  ],\n  \"i\": [\n    1,\n    2\n  ],\n  \"j\": \"7\"\n}"
-        let j = "{\"name\":\"a: b\",\"on\":\"yes\",\"n\":\"12\",\"list\":[{\"x\":1,\"y\":[]},[true,null]],\"empty\":{},\"multi\":\"l1\\nl2\"}"
-        let back = said("json-to-yaml", [("text", j.clone())])
-        assert back == "name: \"a: b\"\n\"on\": \"yes\"\n\"n\": \"12\"\nlist:\n  - x: 1\n    \"y\": []\n  - - true\n    - null\nempty: {}\nmulti: \"l1\\nl2\""
-        assert said("yaml-to-json", [("text", back)]).replace("\n", "").replace(" ", "") == j.replace(" ", "")
         assert enc("yaml-format", "a: 1\n  b: 2") == "error: text" && enc("yaml-format", "a: 1\na: 2") == "error: text"
         assert said("yaml-format", [("text", "a:    1 # keep")]).contains("a:    1 # keep")
         assert said("yaml-format", []) == "Valid YAML\nname: demo\nsteps:\n  - build\n  - test\nenv:\n  DEBUG: true\n"
-        assert said("yaml-to-json", [("text", "x: .nan")]) == "error: text"
     }
 }
 
@@ -388,12 +370,6 @@ test "every tool that follows the keyboard opens with a working example" {
                 assert !answer.starts_with("error:") && !answer.is_empty()
             }
         }
-    }
-}
-
-test "exponent numbers stay numbers for older YAML readers" {
-    provide { std.sys.Host } {
-        assert said("json-to-yaml", [("text", "[1e3,1.5E-2,7]")]) == "- 1.0e+3\n- 1.5e-2\n- 7"
     }
 }
 

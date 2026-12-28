@@ -34,7 +34,6 @@ priv fn work(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
         "nano-id" => nano_id(a)?
         "jwt-decode" => jwt_decode(a)?
         "jwt-sign" => jwt_sign(a)?
-        "timestamp" => timestamp(a)?
         "regex-test" => regex_test(a)?
         "regex-extract" => regex_extract(a)?
         "regex-replace" => regex_replace(a)?
@@ -49,7 +48,6 @@ priv fn work(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
         "css-format" => css(a, false)?
         "css-minify" => css(a, true)?
         "yaml-format" => yaml_format(a)?
-        "yaml-json" => yaml_json(a)?
         "sql-insert" => sql_insert(a)?
         "sql-in" => sql_in(a)?
         "mock-data" => mock_data(a)?
