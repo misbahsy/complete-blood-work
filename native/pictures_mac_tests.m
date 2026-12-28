@@ -175,7 +175,14 @@ static NSDictionary *next_result(double seconds) {
     }
     NSMutableData *data = [NSMutableData dataWithLength:cbw_pictures_result_len()];
     CHECK(cbw_pictures_take_result(data.mutableBytes, data.length) == data.length);
-    return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSDictionary *result = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    // The app reads these as true or false, never as 1 or 0.
+    for (NSString *key in @[@"small", @"ok", @"capped", @"avif", @"location"]) {
+        for (NSDictionary *d in [@[result] arrayByAddingObjectsFromArray:result[@"items"] ?: @[]]) {
+            CHECK(!d[key] || CFGetTypeID((__bridge CFTypeRef)d[key]) == CFBooleanGetTypeID());
+        }
+    }
+    return result;
 }
 
 static NSDictionary *added(NSArray<NSString *> *paths) {
@@ -471,11 +478,11 @@ static void test_names_and_sizes(void) {
     CHECK([saved(jpg, @{@"dir": chosen}) isEqual:[chosen stringByAppendingPathComponent:@"Beach-small.jpg"]]);
     chmod(readonly.fileSystemRepresentation, 0500);
     r = make_one(jpg, @{@"dir": readonly});
-    CHECK([r[@"problem"] containsString:@"can’t be written"] && ![r[@"path"] length]);
+    CHECK([r[@"problem"] containsString:@"Can’t save there"] && ![r[@"path"] length]);
     chmod(readonly.fileSystemRepresentation, 0700);
     CHECK([g_files contentsOfDirectoryAtPath:readonly error:nil].count == 0);
     r = make_one(jpg, @{@"dir": in_dir(@"gone")});
-    CHECK([r[@"problem"] containsString:@"no longer there"]);
+    CHECK([r[@"problem"] containsString:@"is gone"]);
     NSString *longName = [@"" stringByPaddingToLength:250 withString:@"n" startingAtIndex:0];
     NSString *lng = [dir stringByAppendingPathComponent:[longName stringByAppendingString:@".jpg"]];
     CHECK([g_files copyItemAtPath:jpg toPath:lng error:nil]);

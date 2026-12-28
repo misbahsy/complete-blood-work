@@ -1,0 +1,60 @@
+namespace complete_blood_work.pictures
+
+test "sizes read like Finder's" {
+    assert bytes_text(0) == "0 bytes" && bytes_text(999) == "999 bytes"
+    assert bytes_text(1000) == "1 KB" && bytes_text(640_400) == "640 KB" && bytes_text(999_499) == "999 KB"
+    assert bytes_text(999_500) == "1 MB" && bytes_text(2_340_000) == "2.3 MB" && bytes_text(42_000_000) == "42 MB"
+    assert bytes_text(152_600_000) == "153 MB" && bytes_text(1_500_000_000) == "1.5 GB"
+}
+
+test "a change in size says which way it went" {
+    assert change_text(1000, 280) == "72% smaller" && change_text(1000, 1) == "99% smaller"
+    assert change_text(1000, 1120) == "12% bigger" && change_text(1000, 9000) == "9× bigger"
+    assert change_text(100000, 99999) == "about the same size" && change_text(0, 5) == ""
+    assert short_change(1000, 280) == "−72%" && short_change(1000, 1120) == "+12%"
+}
+
+test "the summary counts what was made and what was not" {
+    assert summary(Tally { copies: 18, before: 60_000_000, after: 18_000_000 }) == "Saved 42 MB across 18 pictures"
+    assert summary(Tally { copies: 1, before: 10, after: 20, failed: 2 }) == "Made 1 copy · 2 could not be done"
+    assert summary(Tally { small: 3 }) == "3 already small"
+}
+
+test "a typed size is used only when it makes sense" {
+    let o = Options { size: 4, custom: " 800 " }
+    assert o.longest() == 800 && !o.bad_size()
+    for bad in ["", "abc", "4", "-5", "99999999"] {
+        o.custom = bad.clone()
+        assert o.longest() == 0 && o.bad_size()
+    }
+    assert Options { size: 2 }.longest() == 1920
+}
+
+test "the request carries the settings" {
+    let o = Options { format: 3, quality: 0, size: 1, limit: 2, cutout: true }
+    let text = std.json.encode(job(o, 7, "/a \"b\".jpg", 3))
+    let back = std.json.decode<Job>(text)?
+    assert back.id == 7 && back.path == "/a \"b\".jpg" && back.format == "heic" && back.quality == 0.5
+    assert back.longest == 2560 && back.limit == 1000000 && back.cutout && back.strip && back.turns == 3
+}
+
+test "replies from the native code are read" {
+    let r = std.json.decode<Reply>(r#"{"kind":"added","items":[{"path":"/a.jpg","name":"a.jpg","w":40,"h":20,"bytes":9,"location":true,"problem":""}],"skipped":2,"capped":false,"avif":true}"#)?
+    assert r.items.len() == 1 && r.items[0].location && r.skipped == 2
+    let r = std.json.decode<Reply>(r#"{"kind":"made","id":3,"batch":1,"bytes":100,"made":40,"w":4,"h":2,"small":false,"path":"/a-small.jpg","problem":"","note":""}"#)?
+    assert r.id == 3 && r.made == 40 && r.path == "/a-small.jpg"
+}
+
+test "only the rows on screen are drawn, and scrolling stops at the ends" {
+    assert rows(2000, 50.0, 300.0, 0.0) == (0, 8) && rows(2000, 50.0, 300.0, 1010.0) == (20, 28)
+    assert rows(3, 50.0, 300.0, 0.0) == (0, 3)
+    assert clamp_scroll(3, 50.0, 300.0, 40.0) == 0.0 && clamp_scroll(10, 50.0, 300.0, 900.0) == 200.0
+    assert clamp_scroll(10, 50.0, 300.0, -5.0) == 0.0
+}
+
+test "long names keep their start and their ending" {
+    assert short_name("Beach.jpg", 30) == "Beach.jpg"
+    let s = short_name("a very long holiday photo name from the summer.heic", 24)
+    assert s.starts_with("a very long") && s.ends_with(".heic") && s.len() < 30
+    assert short_name("ééééééééééééééé", 10).starts_with("é")
+}

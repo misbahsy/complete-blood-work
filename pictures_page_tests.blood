@@ -1,0 +1,161 @@
+namespace complete_blood_work.app
+
+priv fn tell(mut s: State, move msg: PictureMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Pictures(move msg), mut cmds)
+}
+
+priv fn asked(mut s: State) -> Vec<PictureJob> { std.mem.replace(mut s.todo.pictures, []) }
+
+priv fn listed(path: str, problem: str) -> str {
+    let w: u64 = if problem.is_empty() { 400 } else { 0 }
+    let parts = std.text.split(path, "/")
+    std.json.encode(complete_blood_work.pictures.Found { path: path.clone(), name: parts[parts.len() - 1].clone(), w, h: w, bytes: 1000, problem: problem.clone() })
+}
+
+priv fn added_reply(move items: Vec<str>) -> str { "{\"kind\":\"added\",\"items\":[${std.text.join(items, ",")}],\"skipped\":0,\"capped\":false,\"avif\":true}" }
+
+/// Two good pictures and one that cannot be opened.
+priv fn holiday() -> State {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    s.page = .Tool(.Images)
+    tell(mut s, .Result(added_reply([listed("/p/a.jpg", ""), listed("/p/b.png", ""), listed("/p/c.jpg", "Damaged.")])))
+    let _ = asked(mut s)
+    s
+}
+
+priv fn copied(id: u64, batch: u64, path: str, small: bool, problem: str) -> str {
+    let size: u64 = if path.is_empty() { 0 } else { 400 }
+    "{\"kind\":\"made\",\"id\":$id,\"batch\":$batch,\"bytes\":1000,\"made\":$size,\"small\":$small,\"path\":\"$path\",\"problem\":\"$problem\"}"
+}
+
+priv fn made_requests(jobs: [PictureJob]) -> Vec<complete_blood_work.pictures.Job> {
+    let out: Vec<complete_blood_work.pictures.Job> = []
+    for job in jobs {
+        if job is .Make(list) { for text in list { let r: Result<complete_blood_work.pictures.Job, std.json.Bad> = try std.json.decode<complete_blood_work.pictures.Job>(text); if r is .Ok(j) { out.push(move j) } } }
+    }
+    out
+}
+
+test "pictures are listed once each and thumbnails are asked for" {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    tell(mut s, .Result(added_reply([listed("/p/a.jpg", ""), listed("/p/b.png", "")])))
+    assert asked(mut s).len() == 2 && s.pictures.items.len() == 2
+    tell(mut s, .Result(added_reply([listed("/p/a.jpg", "")])))
+    assert s.pictures.items.len() == 2 && s.pictures.message == "Already in the list." && asked(mut s).is_empty()
+    tell(mut s, .Remove(1))
+    assert s.pictures.items.len() == 1 && s.pictures.items[0].found.path == "/p/b.png"
+    tell(mut s, .Clear)
+    assert s.pictures.items.is_empty()
+}
+
+test "the list never grows past its most" {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    let many: Vec<str> = []
+    for i in 0..complete_blood_work.pictures.MOST + 3 { many.push(listed("/p/$i.jpg", "")) }
+    tell(mut s, .Result(added_reply(move many)))
+    assert s.pictures.items.len() == complete_blood_work.pictures.MOST && s.pictures.message.starts_with("Only the first")
+    // Only what is on screen gets a thumbnail.
+    assert asked(mut s).len() < 20
+    tell(mut s, .Scroll(100000.0))
+    assert asked(mut s).len() < 20
+}
+
+test "a folder dropped on the page is looked through" {
+    let s = holiday()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Files(["/Users/me/Holiday"]), mut cmds)
+    assert s.page == .Tool(.Images) && asked(mut s) == [PictureJob.Add(["/Users/me/Holiday"])] && s.pictures.adding == 1
+}
+
+test "making copies sends each good picture with the settings, and counts the results" {
+    let s = holiday()
+    tell(mut s, .Format(1))
+    tell(mut s, .Quality(0))
+    tell(mut s, .Folder("/out"))
+    tell(mut s, .Make)
+    let sent = made_requests(asked(mut s))
+    assert sent.len() == 2 && sent[0].path == "/p/a.jpg" && sent[0].format == "jpeg" && sent[0].quality == 0.5 && sent[0].dir == "/out" && sent[0].strip
+    assert running(s.pictures)
+    tell(mut s, .Make)
+    assert asked(mut s).is_empty()
+    tell(mut s, .Result("{\"kind\":\"started\",\"id\":1,\"batch\":1}"))
+    assert s.pictures.items[0].progress == .Working
+    tell(mut s, .Result(copied(1, 1, "/out/a-small.jpg", false, "")))
+    tell(mut s, .Result(copied(2, 1, "", true, "")))
+    assert !running(s.pictures)
+    let t = tally(s.pictures)
+    assert t.copies == 1 && t.before == 1000 && t.after == 400 && t.small == 1 && t.failed == 1
+    tell(mut s, .Reveal)
+    assert asked(mut s) == [PictureJob.Reveal("/out/a-small.jpg")]
+}
+
+test "cancel stops the rest, and a copy already saved still counts" {
+    let s = holiday()
+    tell(mut s, .Make)
+    let _ = asked(mut s)
+    tell(mut s, .Cancel)
+    assert asked(mut s) == [PictureJob.Cancel] && !running(s.pictures) && s.pictures.stopped
+    tell(mut s, .Result("{\"kind\":\"started\",\"id\":2,\"batch\":1}"))
+    assert s.pictures.items[1].progress == .Ready
+    tell(mut s, .Result(copied(1, 1, "/p/a-small.jpg", false, "")))
+    assert tally(s.pictures).copies == 1
+    tell(mut s, .Make)
+    tell(mut s, .Result(copied(2, 1, "/p/b-small.png", false, "")))
+    assert s.pictures.items[1].progress == .Waiting
+}
+
+test "a size that cannot be read makes nothing" {
+    let s = holiday()
+    tell(mut s, .Size(4))
+    tell(mut s, .Custom("big"))
+    tell(mut s, .Make)
+    assert asked(mut s).is_empty() && !s.pictures.message.is_empty()
+}
+
+priv fn preview_seq(jobs: [PictureJob]) -> Option<u64> {
+    for job in jobs {
+        if job is .Preview(text) {
+            let r: Result<complete_blood_work.pictures.Job, std.json.Bad> = try std.json.decode<complete_blood_work.pictures.Job>(text)
+            if r is .Ok(j) { return .Some(j.seq) }
+        }
+    }
+    .None
+}
+
+priv fn previewed(seq: u64) -> str { "{\"kind\":\"preview\",\"id\":1,\"seq\":$seq,\"bytes\":1000,\"made\":500,\"w\":400,\"h\":400}" }
+
+test "the preview waits for changes to stop and drops late answers" {
+    let s = holiday()
+    tell(mut s, .Open(1))
+    let first = preview_seq(asked(mut s)) ?? 0
+    tell(mut s, .Quality(0))
+    tell(mut s, .Quality(2))
+    tell(mut s, .Debounced(first + 1))
+    assert asked(mut s).is_empty()
+    tell(mut s, .Debounced(first + 2))
+    assert preview_seq(asked(mut s)) == .Some(first + 2)
+    tell(mut s, .Result(previewed(first)))
+    assert asked(mut s).is_empty()
+    tell(mut s, .Result(previewed(first + 2)))
+    assert asked(mut s) == [PictureJob.TakePreview(1)]
+    if std.mem.replace(mut s.pictures.look, .None) is .Some(look) {
+        assert look.made == 500 && !look.loading
+        s.pictures.look = .Some(move look)
+    }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Escape, mut cmds)
+    assert s.pictures.look.is_none() && s.page == .Tool(.Images)
+}
+
+test "turning a picture changes what is made of it" {
+    let s = holiday()
+    tell(mut s, .Open(1))
+    tell(mut s, .Turn(3))
+    tell(mut s, .Turn(3))
+    assert s.pictures.items[0].turns == 2
+    tell(mut s, .Close)
+    let _ = asked(mut s)
+    tell(mut s, .Make)
+    assert made_requests(asked(mut s))[0].turns == 2
+}

@@ -1,5 +1,58 @@
 namespace complete_blood_work
 
 /// Does the work on pictures that the app asked for in this turn.
-pub fn do_pictures(mut _r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut _s: complete_blood_work.app.State, _jobs: [complete_blood_work.app.PictureJob]) needs { complete_blood_work.native.Pictures, ui.desktop.Host, ui.WindowHost } {
+pub fn do_pictures(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, jobs: [complete_blood_work.app.PictureJob]) needs { complete_blood_work.native.Pictures, ui.desktop.Host, ui.WindowHost } {
+    for job in jobs {
+        match job {
+            .Add(paths) => complete_blood_work.native.Pictures.add(std.text.join(paths, "\0"))
+            .Choose => {
+                let picked = try ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_directories: true, allows_multiple: true, prompt: .Some("Add") })
+                if picked is .Ok(.Some(paths)) && !paths.is_empty() { tell_pictures(mut r, mut s, .Add(paths)) }
+            }
+            .ChooseFolder => {
+                let picked = try ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_files: false, can_choose_directories: true, prompt: .Some("Save here") })
+                if picked is .Ok(.Some(paths)) && !paths.is_empty() { tell_pictures(mut r, mut s, .Folder(paths[0].clone())) }
+            }
+            .Thumb(request) => complete_blood_work.native.Pictures.thumb(request)
+            .TakeThumb(id) => if upload(mut r, id * 4) is .Some(thumb) { tell_pictures(mut r, mut s, .Thumbed { id, thumb }) }
+            .Preview(request) => complete_blood_work.native.Pictures.preview(request)
+            .TakePreview(id) => {
+                let before = upload(mut r, id * 4 + 1)
+                let after = upload(mut r, id * 4 + 2)
+                let size: (f32, f32) = match before { .Some(t) => (t.w, t.h), .None => (0.0, 0.0) }
+                tell_pictures(mut r, mut s, .Previewed { id, before: image_of(before), after: image_of(after), w: size.0, h: size.1 })
+            }
+            .Make(requests) => for request in requests { complete_blood_work.native.Pictures.make(request) }
+            .Cancel => complete_blood_work.native.Pictures.cancel()
+            .Reveal(paths) => complete_blood_work.native.Pictures.reveal(paths)
+            .Release(image) => { let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => w.release_image(image) } }
+        }
+    }
+    r.wake_now()
+}
+
+priv fn image_of(t: Option<complete_blood_work.app.Thumb>) -> Option<ui.ImageId> {
+    match t { .Some(thumb) => .Some(thumb.image), .None => .None }
+}
+
+/// Puts the pixels that wait under `key` on the screen's side.
+priv fn upload(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, key: u64) -> Option<complete_blood_work.app.Thumb> needs { complete_blood_work.native.Pictures, ui.WindowHost } {
+    let size = complete_blood_work.native.Pictures.pixels_size(key)
+    let (w, h) = (size >> 32, size & 0xffffffff)
+    if w == 0 || h == 0 { return .None }
+    let pixels = Vec.filled<u8>(w * h * 4, 0)
+    if complete_blood_work.native.Pictures.take_pixels(key, mut pixels) == 0 { return .None }
+    let image: ui.ImageId = ui.ImageId.none()
+    let _ = r.with_window(complete_blood_work.app.Win.Main) { mut win => image = win.upload_image(pixels, w, h) }
+    if image.is_none() { return .None }
+    .Some(complete_blood_work.app.Thumb { image, w: w.to_f32(), h: h.to_f32() })
+}
+
+priv fn tell_pictures(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, move msg: complete_blood_work.app.PictureMsg) needs { complete_blood_work.native.Pictures, ui.desktop.Host, ui.WindowHost } {
+    let _ = r.send(mut s, complete_blood_work.app.Win.Main, .Pictures(move msg)) { mut s, move msg, mut cmds =>
+        complete_blood_work.app.update(mut s, move msg, mut cmds)
+    }
+    // What the message asked for would otherwise wait for the next event.
+    let more = std.mem.replace(mut s.todo.pictures, [])
+    if !more.is_empty() { do_pictures(mut r, mut s, more) }
 }

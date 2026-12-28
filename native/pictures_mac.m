@@ -101,7 +101,7 @@ static uint64_t file_size(NSString *path) {
 - (void)dealloc { if (source) CFRelease(source); }
 @end
 
-static NSString *const kDamaged = @"This picture can’t be opened. It may be damaged or not fully downloaded.";
+static NSString *const kDamaged = @"Damaged, or not fully downloaded.";
 
 // A JPEG is whole when its picture data has an end marker. Markers inside the headers, such as an
 // embedded thumbnail's, do not count.
@@ -159,7 +159,7 @@ static BOOL cut_short(NSString *path, NSString *type) {
 static CbwPicture *open_picture(NSString *path) {
     CbwPicture *p = [CbwPicture new];
     if (access(path.fileSystemRepresentation, R_OK) != 0) {
-        p->problem = errno == ENOENT ? @"This picture is no longer there." : @"Your Mac won’t let this app open this picture.";
+        p->problem = errno == ENOENT ? @"This picture is no longer there." : @"This app isn’t allowed to open it.";
         return p;
     }
     p->source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], (__bridge CFDictionaryRef)@{(id)kCGImageSourceShouldCache: @NO});
@@ -175,7 +175,7 @@ static CbwPicture *open_picture(NSString *path) {
     p->height = orientation >= 5 ? w : h;
     if (!w || !h) p->problem = kDamaged;
     else if (CGImageSourceGetStatusAtIndex(p->source, p->index) != kCGImageStatusComplete || cut_short(path, p->type)) p->problem = kDamaged;
-    else if (count > 1) p->problem = [p->type isEqualToString:@"public.tiff"] ? @"This file has several pages, so it was left alone." : @"This is an animation, so it was left alone.";
+    else if (count > 1) p->problem = [p->type isEqualToString:@"public.tiff"] ? @"Has several pages, so it was left alone." : @"An animation, so it was left alone.";
     return p;
 }
 
@@ -271,7 +271,7 @@ static CGImageRef cut_out(CGImageRef image, NSString **problem) CF_RETURNS_RETAI
     // Only the mask is taken from Vision: its own cut-out picture clips wide colors.
     CVPixelBufferRef mask = found.allInstances.count ? [found generateScaledMaskForImageForInstances:found.allInstances fromRequestHandler:handler error:&error] : NULL;
     if (!mask) {
-        *problem = @"No clear subject was found, so the background was left alone.";
+        *problem = @"No clear subject to cut out.";
         return NULL;
     }
     CGColorSpaceRef space = space_for(image);
@@ -358,7 +358,7 @@ static CGImageRef prepared(CbwPicture *p, NSDictionary *job, size_t longest, NSS
         CGImageRelease(image);
         image = next;
     }
-    if (!image && !*problem) *problem = @"There was not enough memory for this picture.";
+    if (!image && !*problem) *problem = @"Not enough memory for this picture.";
     return image;
 }
 
@@ -402,7 +402,7 @@ static CbwCopy *convert(CbwPicture *p, NSString *path, NSDictionary *job) {
             CGImageRef next = flatten(image);
             CGImageRelease(image);
             image = next;
-            if (!image) { copy->problem = @"There was not enough memory for this picture."; return copy; }
+            if (!image) { copy->problem = @"Not enough memory for this picture."; return copy; }
         }
         copy->width = CGImageGetWidth(image);
         copy->height = CGImageGetHeight(image);
@@ -420,14 +420,14 @@ static CbwCopy *convert(CbwPicture *p, NSString *path, NSDictionary *job) {
             data = best ?: encode(image, type, 0.5, kept);
         }
         CGImageRelease(image);
-        if (!data) { copy->problem = @"This picture could not be turned into that file type."; return copy; }
+        if (!data) { copy->problem = @"Can’t be turned into that type."; return copy; }
         copy->data = data;
         if (!limit || data.length <= limit) break;
 
         size_t now = MAX(copy->width, copy->height);
         longest = (size_t)(now * MIN(0.9, sqrt((double)limit / data.length) * 0.95));
         if (round >= 8 || longest < 64) {
-            copy->problem = @"This picture can’t be made that small. Try a bigger limit.";
+            copy->problem = @"Can’t be made that small.";
             return copy;
         }
     }
@@ -441,9 +441,9 @@ static CbwCopy *convert(CbwPicture *p, NSString *path, NSDictionary *job) {
 // Saving
 
 static NSString *save_problem(int code) {
-    if (code == EACCES || code == EPERM || code == EROFS) return @"That folder can’t be written to. Choose another folder to save in.";
+    if (code == EACCES || code == EPERM || code == EROFS) return @"Can’t save there. Choose another folder.";
     if (code == ENOSPC || code == EDQUOT) return @"The disk is full.";
-    if (code == ENOENT || code == ENOTDIR) return @"The folder to save in is no longer there.";
+    if (code == ENOENT || code == ENOTDIR) return @"The folder to save in is gone.";
     return @"The copy could not be saved.";
 }
 
@@ -541,7 +541,7 @@ static void add_paths(NSArray<NSString *> *paths) {
     }
     NSMutableArray *items = [NSMutableArray array];
     for (NSString *path in found) { @autoreleasepool { [items addObject:item_of(path)]; } }
-    finish(@{@"kind": @"added", @"items": items, @"skipped": @(skipped), @"capped": @(capped)}, nil);
+    finish(@{@"kind": @"added", @"items": items, @"skipped": @(skipped), @"capped": @(capped), @"avif": @((BOOL)can_write(@"public.avif"))}, nil);
 }
 
 static dispatch_queue_t add_queue(void) {
@@ -610,7 +610,7 @@ void cbw_pictures_thumb(const uint8_t *bytes, uint64_t len) {
                     CGImageRelease(upright);
                 }
             }
-            finish(@{@"kind": @"thumb", @"id": @(item), @"ok": @(pixels != nil)}, pixels);
+            finish(@{@"kind": @"thumb", @"id": @(item), @"ok": @((BOOL)(pixels != nil))}, pixels);
         }
     }];
 }
@@ -729,7 +729,7 @@ static void make(NSDictionary *job, uint64_t generation) {
     result[@"made"] = @(saved ? copy->data.length : 0);
     result[@"w"] = @(copy->width);
     result[@"h"] = @(copy->height);
-    result[@"small"] = @(copy->already_small && !problem);
+    result[@"small"] = @((BOOL)(copy->already_small && !problem));
     result[@"path"] = saved ?: @"";
     result[@"problem"] = problem ?: @"";
     result[@"note"] = copy->note ?: @"";

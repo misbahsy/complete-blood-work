@@ -136,7 +136,10 @@ priv fn go(mut s: State, page: Page) {
     s.notice = ""
     if page == .Tool(.Screenshot) { open_dropped(mut s, .Edit) }
     if page == .Tool(.CopyText) { open_dropped(mut s, .Read) }
-    if page == .Tool(.Images) && !s.files.is_empty() { s.todo.pictures.push(.Add(std.mem.replace(mut s.files, []))) }
+    if page == .Tool(.Images) && !s.files.is_empty() {
+        s.pictures.adding += 1
+        s.todo.pictures.push(.Add(std.mem.replace(mut s.files, [])))
+    }
     if page == .Tool(.Pdf) && !s.files.is_empty() { s.todo.pdfs.push(.Add(std.mem.replace(mut s.files, []))) }
     if page == .Tool(.Passwords) && s.password.is_empty() { s.todo.password = true }
 }
@@ -171,6 +174,14 @@ priv fn press_return(mut s: State) {
     }
 }
 
+priv fn may_hold_pictures(files: [str]) -> bool {
+    for path in files {
+        let kind = complete_blood_work.catalog.file_kind(path)
+        if kind != .Image && kind != .Other { return false }
+    }
+    true
+}
+
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Native => {}
@@ -183,6 +194,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 return
             }
             s.notice = ""
+            if s.page == .Tool(.Images) && s.pictures.look.is_some() {
+                update_pictures(mut s, .Close, mut cmds)
+                return
+            }
             if s.page is .Tool(id) && complete_blood_work.catalog.is_quick(id) {
                 s.page = .Quick
             } else if s.page != .Home {
@@ -200,6 +215,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // The picture is drawn for the size it is shown at.
             if s.window != (ui.app.Size { w, h }) && s.shots.editor.is_some() { s.todo.shots.push(.Render) }
             s.window = ui.app.Size { w, h }
+            if s.page == .Tool(.Images) { update_pictures(mut s, .Resized, mut cmds) }
         }
         .Shots(m) => update_shots(mut s, move m, mut cmds)
         .Pictures(m) => update_pictures(mut s, move m, mut cmds)
@@ -218,6 +234,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.dragging = false
             if files.is_empty() { return }
             let here = s.page
+            // Image tools looks inside folders itself. Folders have no kind of their own.
+            if here == .Tool(.Images) && may_hold_pictures(files) {
+                update_pictures(mut s, .Add(files), mut cmds)
+                show(mut s, mut cmds)
+                return
+            }
             set_query(mut s, "")
             s.files = files
             s.page = .Home

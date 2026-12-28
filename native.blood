@@ -37,6 +37,14 @@ pub extern service Shots {
 pub extern service Pictures {
     fn result_len() -> u64 = "cbw_pictures_result_len"
     fn take_result(mut out: [u8]) -> u64 = "cbw_pictures_take_result"
+    fn add(paths: [u8]) = "cbw_pictures_add"
+    fn thumb(job: [u8]) = "cbw_pictures_thumb"
+    fn preview(job: [u8]) = "cbw_pictures_preview"
+    fn make(job: [u8]) = "cbw_pictures_make"
+    fn cancel() = "cbw_pictures_cancel"
+    fn pixels_size(key: u64) -> u64 = "cbw_pictures_pixels_size"
+    fn take_pixels(key: u64, mut out: [u8]) -> u64 = "cbw_pictures_take_pixels"
+    fn reveal(paths: [u8]) = "cbw_pictures_reveal"
 }
 
 /// Work on PDF files. Slow work ends with one `PDFS` event per result.
