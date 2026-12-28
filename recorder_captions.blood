@@ -1,0 +1,364 @@
+/// The captions tab of the recording editor: making them from the sound, correcting them, their
+/// look and the subtitle file.
+namespace complete_blood_work.app
+
+priv const PAGE: u64 = 30
+
+@derive(Eq, Show, std.Json)
+pub struct Language { pub id: str, pub name: str }
+
+/// What `cbw_captions_start` takes.
+@derive(Eq, Show, std.Json)
+pub struct CaptionSetup { pub folder: str, pub language: str, pub system: bool }
+
+/// Work for `main`.
+@derive(Eq, Show)
+pub enum CaptionJob {
+    Languages
+    Start(CaptionSetup)
+    Cancel
+    Privacy
+    /// Ask where the subtitle file goes; the name is a suggestion.
+    Choose(str)
+    Save { path: str, text: str }
+}
+
+pub enum CaptionMsg {
+    /// What the captions code reports, as JSON.
+    Result(str)
+    Make
+    Cancel
+    LanguageMenu
+    Language(u64)
+    /// 0 your voice, 1 the Mac's sound.
+    Source(u64)
+    View(u64)
+    Pick(u64)
+    Text(u64, str)
+    Delete(u64)
+    Page(u64)
+    Show
+    Size(u64)
+    Place(u64)
+    Behind
+    Save
+    /// Next to the film that was just saved.
+    SaveBeside(str)
+    SaveTo(str)
+    Privacy
+}
+
+/// What the tab of one open recording is doing.
+pub struct Captioning {
+    /// How far along the listening is, while it runs.
+    pub busy: Option<f64> = .None
+    pub error: str = ""
+    /// macOS refused, which System Settings can change.
+    pub denied: bool = false
+    pub picked: Option<u64> = .None
+    pub page: u64 = 0
+    /// 0 the lines, 1 their look.
+    pub view: u64 = 0
+    pub system: bool = false
+    /// What was saved last.
+    pub saved: str = ""
+}
+
+@derive(std.Json)
+priv struct CaptionEvent {
+    kind: str
+    folder: str = ""
+    why: str = ""
+    problem: str = ""
+    path: str = ""
+    done: f64 = 0.0
+    words: Vec<complete_blood_work.recording.Caption> = []
+    languages: Vec<Language> = []
+}
+
+priv fn caption_job(mut s: State, move j: CaptionJob) { s.todo.recorder.push(.Captions(j)) }
+
+priv fn flash(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    s.toast = text.clone()
+    s.toasts += 1
+    cmds.after(std.time.millis(4000), .ToastDone(s.toasts))
+}
+
+priv fn last_name(path: str) -> str {
+    let parts = std.text.split(path, "/")
+    parts[parts.len() - 1].clone()
+}
+
+/// Whether the Mac's sound is what gets heard: asked for, or the only sound there is.
+priv fn hears_system(e: Editing) -> bool {
+    e.project.info.system && (e.captions.system || !e.project.info.mic)
+}
+
+/// The line spoken at the playhead.
+priv fn line_now(e: Editing) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..e.project.edit.captions.len() {
+        if e.project.edit.captions[i].from <= e.at + 0.0005 && e.at < e.project.edit.captions[i].to { found = .Some(i) }
+    }
+    found
+}
+
+priv fn caption_event(mut s: State, json: str, mut cmds: ui.Cmds<Msg>) {
+    let decoded = try std.json.decode<CaptionEvent>(json)
+    let .Ok(event) = decoded else { return }
+    if event.kind == "languages" {
+        s.recorder.languages = .Some(event.languages.clone())
+        s.recorder.language = 0
+        return
+    }
+    let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else { return }
+    if event.kind == "saved" {
+        e.captions.saved = last_name(event.path)
+        flash(mut s, "Subtitles saved as ${e.captions.saved}", mut cmds)
+    } else if event.kind == "unsaved" {
+        flash(mut s, event.why, mut cmds)
+    } else if e.captions.busy.is_some() && e.folder == event.folder {
+        // Answers for a job that was stopped, or for another recording, are old news.
+        if event.kind == "progress" {
+            e.captions.busy = .Some(event.done)
+        } else if event.kind == "failed" {
+            e.captions.busy = .None
+            e.captions.error = event.why.clone()
+            e.captions.denied = event.problem == "denied"
+        } else if event.kind == "done" {
+            e.captions.busy = .None
+            let lines = complete_blood_work.recording.caption_lines(event.words, e.project.info.seconds)
+            if lines.is_empty() {
+                e.captions.error = "No speech was found in this recording."
+            } else {
+                e.project.set_captions(move lines)
+                e.project.edit.caption_look.show = true
+                e.captions.picked = .None
+                e.captions.page = 0
+                e.captions.view = 0
+                edited(mut s, mut e, mut cmds)
+            }
+        }
+    }
+    s.recorder.editor = .Some(move e)
+}
+
+priv fn caption_change(mut s: State, mut e: Editing, move msg: CaptionMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Make => {
+            let .Some(languages) = s.recorder.languages.clone() else { return }
+            if e.captions.busy.is_some() || s.recorder.language >= languages.len() { return }
+            e.captions.error = ""
+            e.captions.denied = false
+            e.captions.busy = .Some(0.0)
+            caption_job(mut s, .Start(CaptionSetup { folder: e.folder.clone(), language: languages[s.recorder.language].id.clone(), system: hears_system(e) }))
+        }
+        .Cancel => if e.captions.busy.is_some() {
+            e.captions.busy = .None
+            caption_job(mut s, .Cancel)
+        }
+        .LanguageMenu => s.recorder.language_menu = !s.recorder.language_menu
+        .Language(i) => {
+            s.recorder.language = i
+            s.recorder.language_menu = false
+        }
+        .Source(i) => e.captions.system = i == 1
+        .View(i) => e.captions.view = i
+        .Page(i) => e.captions.page = i
+        .Pick(i) => if i < e.project.edit.captions.len() {
+            e.captions.picked = .Some(i)
+            e.project.settle()
+            let line = e.project.edit.captions[i].clone()
+            let from = if e.project.caption_shown(i) is .Some(shown) { shown.from } else { line.from }
+            seek(mut s, mut e, from + 0.001)
+        }
+        .Text(i, text) => {
+            e.project.set_caption_text(i, text)
+            edited(mut s, mut e, mut cmds)
+        }
+        .Delete(i) => if i < e.project.edit.captions.len() {
+            e.project.delete_caption(i)
+            e.captions.picked = .None
+            edited(mut s, mut e, mut cmds)
+        }
+        .Show => {
+            e.project.remember("")
+            e.project.edit.caption_look.show = !e.project.edit.caption_look.show
+            edited(mut s, mut e, mut cmds)
+        }
+        .Size(i) => {
+            e.project.remember("")
+            e.project.edit.caption_look.size = i
+            edited(mut s, mut e, mut cmds)
+        }
+        .Place(i) => {
+            e.project.remember("")
+            e.project.edit.caption_look.top = i == 1
+            edited(mut s, mut e, mut cmds)
+        }
+        .Behind => {
+            e.project.remember("")
+            e.project.edit.caption_look.back = !e.project.edit.caption_look.back
+            edited(mut s, mut e, mut cmds)
+        }
+        .Save => caption_job(mut s, .Choose("${friendly_name(e.folder).replace(":", ".")}.srt"))
+        .SaveTo(path) => caption_job(mut s, .Save { path, text: e.project.srt() })
+        .SaveBeside(film) => {
+            let parts = std.text.split(film, ".")
+            let stem = std.text.join(parts.slice(0, parts.len() - 1), ".")
+            caption_job(mut s, .Save { path: "$stem.srt", text: e.project.srt() })
+        }
+        _ => {}
+    }
+}
+
+pub fn update_captions(mut s: State, move msg: CaptionMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Result(json) => caption_event(mut s, json, mut cmds)
+        .Privacy => caption_job(mut s, .Privacy)
+        rest => {
+            let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else { return }
+            // Nothing changes while a film is being written.
+            if !(e.output is .Running(_)) || rest is .Cancel { caption_change(mut s, mut e, move rest, mut cmds) }
+            s.recorder.editor = .Some(move e)
+        }
+    }
+}
+
+// ---- The tab ----
+
+priv fn captions_tab(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    if e.captions.busy is .Some(done) {
+        note("Listening to your recording on this Mac…", t, mut v)
+        ui.kit.progress_bar(mut v, "bar", done.to_f32(), width, theme(s))
+        note(percent(done.to_f32()), t, mut v)
+        ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Captions(.Cancel)))
+        v.spacer("rest", .Fill, .Fill)
+        return
+    }
+    if e.project.edit.captions.is_empty() {
+        v.scroll("make", ui.Box { h: .Fill, gap: 8.0 }) { mut v => make_captions(s, e, width, t, mut v) }
+        return
+    }
+    ui.kit.segments(mut v, "view", ["Lines", "Look"], e.captions.view, width, theme(s)) { i => Msg.Recorder(.Captions(.View(i))) }
+    if e.captions.view == 0 {
+        v.scroll("lines", ui.Box { h: .Fill, gap: 4.0 }) { mut v => caption_list(s, e, t, mut v) }
+    } else {
+        v.scroll("look", ui.Box { h: .Fill, gap: 8.0 }) { mut v => caption_style(s, e, width, t, mut v) }
+    }
+    ui.kit.button(mut v, "srt", "Save as subtitles file", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Captions(.Save)))
+}
+
+/// What it takes to make captions, or to make them again.
+priv fn make_captions(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let problem = ink(mut v, t.text, 12.0, ui.FACE_MEDIUM)
+    let make: Msg = .Recorder(.Captions(.Make))
+    if !e.captions.error.is_empty() {
+        v.text("problem", e.captions.error, problem)
+        v.describe_live_polite()
+        if e.captions.denied {
+            ui.kit.button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, theme(s), .Recorder(.Captions(.Privacy)))
+        }
+    }
+    if !e.project.info.mic && !e.project.info.system {
+        note("This recording has no sound, so there is nothing to make captions from.", t, mut v)
+        return
+    }
+    if e.project.edit.captions.is_empty() && e.captions.error.is_empty() {
+        note("Captions are the spoken words shown on your film. Your Mac listens and writes them itself.", t, mut v)
+    }
+    let .Some(languages) = s.recorder.languages.clone() else {
+        note("Looking for languages…", t, mut v)
+        return
+    }
+    if languages.is_empty() {
+        note("This Mac has no language it can hear without the internet yet. Add one under System Settings > Keyboard > Dictation.", t, mut v)
+        return
+    }
+    note("Spoken language", t, mut v)
+    let names: Vec<str> = []
+    for l in languages { names.push(l.name.clone()) }
+    ui.kit.select(mut v, "language", "Language", names, .Some(s.recorder.language), s.recorder.language_menu, theme(s), .Recorder(.Captions(.LanguageMenu))) { i => Msg.Recorder(.Captions(.Language(i))) }
+    if e.project.info.mic && e.project.info.system {
+        note("Listen to", t, mut v)
+        ui.kit.segments(mut v, "source", ["Your voice", "Mac sound"], if e.captions.system { 1 } else { 0 }, width, theme(s)) { i => Msg.Recorder(.Captions(.Source(i))) }
+    }
+    let label = if e.project.edit.captions.is_empty() { "Make captions" } else { "Make them again" }
+    let kind: ui.kit.ButtonKind = if e.project.edit.captions.is_empty() { .Primary } else { .Secondary }
+    ui.kit.button(mut v, "make", label, ui.kit.ButtonStyle { size: .Sm, kind, fill: true }, theme(s), move make)
+}
+
+priv fn caption_list(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
+    let n = e.project.edit.captions.len()
+    let now = line_now(e)
+    let pages = (n + PAGE - 1) / PAGE
+    // While playing, the page with the line being spoken.
+    let page = if e.playing && now.is_some() { (now ?? 0) / PAGE } else { std.num.min<u64>(e.captions.page, pages - 1) }
+    let time = ink(mut v, t.muted, 11.0, ui.FACE_MONO)
+    let text = ink(mut v, t.text, 12.0, ui.FACE_REGULAR)
+    let gone = ink(mut v, t.subtle, 12.0, ui.FACE_REGULAR)
+    let plain = v.style(ui.Style { hover_bg: .Some(t.text.with_alpha(0.06)), radius: 7.0, pad: ui.Insets.xy(7.0, 5.0) })
+    let lit = v.style(ui.Style { bg: .Some(t.accent.with_alpha(0.18)), radius: 7.0, pad: ui.Insets.xy(7.0, 5.0) })
+    let chosen = v.style(ui.Style { border: .Some(t.accent), border_w: 1.0, radius: 7.0, pad: ui.Insets.all(6.0) })
+    for i in (page * PAGE)..std.num.min<u64>(n, (page + 1) * PAGE) {
+        let line = e.project.edit.captions[i].clone()
+        let cut = e.project.caption_shown(i).is_none() && !line.text.trim().is_empty()
+        let at = if cut { "Cut out" } else { clock(e.project.film_at(line.from)) }
+        if e.captions.picked == .Some(i) {
+            v.col_ix(i, ui.Box { gap: 5.0, style: chosen }) { mut v =>
+                v.text("time", at, time)
+                caption_field(i, line.text, t, mut v)
+                ui.kit.button(mut v, "delete", "Delete this line", ui.kit.ButtonStyle { size: .Sm, kind: .Danger, fill: true }, theme(s), .Recorder(.Captions(.Delete(i))))
+            }
+        } else {
+            v.col_ix(i, ui.Box { gap: 1.0, style: if now == .Some(i) { lit } else { plain } }) { mut v =>
+                v.on_click(.Recorder(.Captions(.Pick(i))))
+                v.describe(ui.SELECTABLE, "")
+                v.text("time", at, time)
+                v.text("words", if line.text.trim().is_empty() { "(empty)" } else { line.text }, if cut { gone } else { text })
+            }
+        }
+    }
+    if pages > 1 {
+        v.row("pages", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "earlier", "‹", ui.kit.ButtonStyle { size: .Sm, disabled: page == 0 }, theme(s), .Recorder(.Captions(.Page(if page == 0 { 0 } else { page - 1 }))))
+            v.spacer("left", .Fill, .Fixed(1.0))
+            v.text("page", "Page ${page + 1} of $pages", time)
+            v.spacer("right", .Fill, .Fixed(1.0))
+            ui.kit.button(mut v, "later", "›", ui.kit.ButtonStyle { size: .Sm, disabled: page + 1 >= pages }, theme(s), .Recorder(.Captions(.Page(page + 1))))
+        }
+    }
+}
+
+priv fn caption_field(i: u64, value: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let id = v.scope_id().child("text")
+    let st = v.style(ui.Style {
+        bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(7.0, 6.0)
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.text), focus_for: id
+    })
+    v.field("text", "Caption text", value, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: st }) { move words => Msg.Recorder(.Captions(.Text(i, move words))) }
+}
+
+priv fn caption_style(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let look = e.project.edit.caption_look
+    let name = ink(mut v, t.text, 12.0, ui.FACE_MEDIUM)
+    v.row("show", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(.Recorder(.Captions(.Show)))
+        v.describe_switch(look.show)
+        v.text("name", "Show captions", name)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        check(look.show, t, mut v)
+    }
+    note("Size", t, mut v)
+    ui.kit.segments(mut v, "size", ["Small", "Medium", "Large"], look.size, width, theme(s)) { i => Msg.Recorder(.Captions(.Size(i))) }
+    note("Position", t, mut v)
+    ui.kit.segments(mut v, "place", ["Bottom", "Top"], if look.top { 1 } else { 0 }, width, theme(s)) { i => Msg.Recorder(.Captions(.Place(i))) }
+    v.row("behind", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(.Recorder(.Captions(.Behind)))
+        v.describe_switch(look.back)
+        v.text("name", "Dark box behind", name)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        check(look.back, t, mut v)
+    }
+    make_captions(s, e, width, t, mut v)
+}
