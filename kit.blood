@@ -227,8 +227,12 @@ pub fn prepare(s: Spec, given: [(str, str)]) -> Args fails { Problem } {
         for g in given { if g.0 == f.key { value = g.1.clone() } }
         if value.trim().is_empty() && !f.optional && f.kind != .Switch { fail wrong(f.key, "${f.label} is still empty.") }
         match f.kind {
-            .Number => if !value.trim().is_empty() && (try std.num.parse_f64(tidy_number(value))).ok().is_none() {
-                fail wrong(f.key, "${f.label} has to be a number.")
+            .Number => {
+                value = tidy_number(value)
+                if !value.is_empty() {
+                    let n = (try std.num.parse_f64(value)).ok() ?? 1.0 / 0.0
+                    if !(n > -1.0e300 && n < 1.0e300) { fail wrong(f.key, "${f.label} has to be a number.") }
+                }
             }
             .Switch => {
                 let said = std.text.lower(value.trim())

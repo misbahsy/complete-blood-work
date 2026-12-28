@@ -71,3 +71,13 @@ test "a folder name cannot run as a command when the text is pasted" {
     assert complete_blood_work.cli.claude_command(odd).contains(" -- $safe mcp")
     assert complete_blood_work.cli.skill(odd).contains("CBW=$safe\n")
 }
+
+test "a tool gets the same number that was checked" {
+    let s = Spec { id: "x", name: "X", group: .Numbers, icon: "x", summary: "x", keywords: "", fields: [number("n", "Number", "1")] }
+    let .Ok(a) = try prepare(s, [("n", " 1,234.5 ")]) else { assert false; return }
+    assert a.get("n") == "1234.5"
+    for odd in ["nan", "inf", "-infinity", "1e999"] {
+        let bad = try prepare(s, [("n", odd.clone())])
+        assert bad.is_err()
+    }
+}
