@@ -364,15 +364,14 @@ test "the reference lists can be searched" {
 
 test "every tool that follows the keyboard opens with a working example" {
     provide { std.sys.Host } {
+        let broken: Vec<str> = []
         for s in specs() {
-            if s.go.is_empty() {
-                let answer = said(s.id.clone(), [])
-                assert !answer.starts_with("error:") && !answer.is_empty()
-            }
+            let answer = if s.go.is_empty() { said(s.id.clone(), []) } else { "runs on a button" }
+            if answer.starts_with("error:") || answer.is_empty() { broken.push(s.id.clone()) }
         }
+        assert std.text.join(broken, " ") == ""
     }
 }
-
 test "unusual characters are refused or kept, never a crash" {
     provide { std.sys.Host } {
         assert said("chmod", [("mode", "👋1.2.3@")]) == "error: mode"
