@@ -397,7 +397,8 @@ priv fn picked(mut s: State, move target: Target, mut cmds: ui.Cmds<Msg>) {
 priv fn stop(mut s: State) {
     match s.recorder.phase {
         .Counting(_) => s.recorder.phase = .Ready
-        .Recording => {
+        // Before the first picture the capture code answers with a "failed" that says so.
+        .Starting | .Recording => {
             s.recorder.phase = .Saving
             s.recorder.ask_discard = false
             job(mut s, .Stop)
@@ -428,9 +429,6 @@ priv fn record_event(mut s: State, json: str, mut cmds: ui.Cmds<Msg>) {
     } else if event.kind == "started" {
         if s.recorder.phase == .Starting {
             s.recorder.phase = .Recording
-        } else {
-            // Cancelled while it was starting.
-            job(mut s, .Discard)
         }
     } else if event.kind == "saved" {
         s.recorder.phase = .Ready
@@ -559,6 +557,13 @@ priv fn flip(mut e: Editing, f: Flag) {
     }
 }
 
+/// Moves the playhead to where zoom `i` is fully in, so that changing it can be seen.
+priv fn show_zoom(mut s: State, mut e: Editing, i: u64) {
+    let z = e.project.edit.zooms[i]
+    if e.at >= z.from + 0.8 && e.at < z.to { return }
+    seek(mut s, mut e, std.num.min<f64>(z.from + 1.2, (z.from + z.to) / 2.0))
+}
+
 /// A press on the timeline.
 priv fn press(mut s: State, mut e: Editing, lane: Lane, at: f64, slop: f64, twice: bool, mut cmds: ui.Cmds<Msg>) {
     e.drags += 1
@@ -570,6 +575,7 @@ priv fn press(mut s: State, mut e: Editing, lane: Lane, at: f64, slop: f64, twic
             e.picked = .Zoom(i)
             e.tab = .Zoom
             let edge = std.num.min<f64>(slop, (z.to - z.from) / 3.0)
+            show_zoom(mut s, mut e, i)
             e.drag = if at < z.from + edge { .SizeZoom { i, left: true } } else if at > z.to - edge { .SizeZoom { i, left: false } } else { .MoveZoom { i, grip: at - z.from } }
             return
         }
@@ -582,6 +588,7 @@ priv fn press(mut s: State, mut e: Editing, lane: Lane, at: f64, slop: f64, twic
                 e.tab = .Zoom
                 e.drag = .None
                 changed(mut s, mut e, mut cmds)
+                show_zoom(mut s, mut e, i)
             }
         }
         return
@@ -657,6 +664,8 @@ priv fn edit_message(mut s: State, mut e: Editing, move msg: RecorderMsg, mut cm
         .Up => {
             e.drag = .None
             e.project.settle()
+            // A drag held still outlasts the pause that saves.
+            if e.unsaved { cmds.after(std.time.millis(600), .Recorder(.Settle(e.changes))) }
         }
         .Split => {
             let before = e.project.edit.parts.len()
@@ -688,6 +697,7 @@ priv fn edit_message(mut s: State, mut e: Editing, move msg: RecorderMsg, mut cm
             e.picked = .Zoom(i)
             e.tab = .Zoom
             changed(mut s, mut e, mut cmds)
+            show_zoom(mut s, mut e, i)
         }
         .AutoZooms => {
             e.project.zoom_on_clicks()
@@ -957,13 +967,25 @@ priv fn record_choice(key: str, icon: str, title: str, sub: str, t: ui.Theme, mu
     }
 }
 
+/// A label with its switch, clickable as one.
+priv fn setup_switch(label: str, on: bool, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let name = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+    v.row("switch", ui.Box { w: .Fixed(170.0), h: .Fixed(36.0), gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        v.text("name", label, name)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        check(on, t, mut v)
+    }
+}
+
 priv fn source(s: State, key: str, label: str, on: bool, devices: [Device], chosen: u64, which: u32, t: ui.Theme, mut v: ui.View<Msg>, move flip: Msg, pick: fn(u64) -> RecorderMsg) {
-    v.row(key, ui.Box { gap: 12.0 }) { mut v =>
-        v.col("switch", ui.Box { w: .Fixed(210.0) }) { mut v => ui.kit.switch(mut v, "on", label, on, move flip, theme(s)) }
+    v.row(key, ui.Box { gap: 20.0 }) { mut v =>
+        setup_switch(label, on, t, mut v, move flip)
         if on && !devices.is_empty() {
             let names: Vec<str> = []
             for d in devices { names.push(d.name.clone()) }
-            v.col("device", ui.Box { pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 4.0, specified: true } }) { mut v =>
+            v.col("device", ui.Box { w: .Fixed(300.0), pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 1.0, specified: true } }) { mut v =>
                 ui.kit.select(mut v, "which", "Default", names, .Some(chosen), s.recorder.menu == which, theme(s), .Recorder(.Menu(which))) { i => Msg.Recorder(pick(i)) }
             }
         }
@@ -975,12 +997,12 @@ priv fn use_camera(i: u64) -> RecorderMsg { .UseCamera(i) }
 
 priv fn sources(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
-    let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 13.0, pad: ui.Insets.all(8.0) })
+    let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 13.0, pad: ui.Insets.xy(16.0, 8.0) })
     v.col("sources", ui.Box { style: box }) { mut v =>
         source(s, "mic", "Microphone", s.recorder.mic_on, s.recorder.mics, s.recorder.mic, 1, t, mut v, .Recorder(.Microphone), use_mic)
         source(s, "camera", "Camera", s.recorder.camera_on, s.recorder.cameras, s.recorder.camera, 2, t, mut v, .Recorder(.Camera), use_camera)
-        v.row("system", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-            v.col("switch", ui.Box { w: .Fixed(210.0) }) { mut v => ui.kit.switch(mut v, "on", "Mac sound", s.recorder.sound_on, .Recorder(.MacSound), theme(s)) }
+        v.row("system", ui.Box { gap: 20.0, align: .Center }) { mut v =>
+            setup_switch("Mac sound", s.recorder.sound_on, t, mut v, .Recorder(.MacSound))
             v.text("what", "Music, videos and other sounds your Mac plays", small)
         }
     }
@@ -988,8 +1010,8 @@ priv fn sources(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     for i in 0..RECORD_WAITS.len() { if RECORD_WAITS[i] == s.recorder.wait { at = i } }
     v.row("wait", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         v.text("label", "Countdown", small)
-        ui.kit.segments(mut v, "seconds", ["None", "3 seconds", "5 seconds"], at, 270.0, theme(s)) { i => Msg.Recorder(.Wait(RECORD_WAITS[i])) }
-        v.text("hint", if s.recorder.hotkey { "Control + Option + 5 starts and stops" } else { "" }, small)
+        ui.kit.segments(mut v, "seconds", ["None", "3 seconds", "5 seconds"], at, 250.0, theme(s)) { i => Msg.Recorder(.Wait(RECORD_WAITS[i])) }
+        v.text("hint", if s.recorder.hotkey { "or press Control + Option + 5" } else { "" }, small)
     }
 }
 
@@ -1062,7 +1084,11 @@ pub fn draw_bar(s: State, mut v: ui.View<Msg>) {
                 v.spacer("gap", .Fill, .Fixed(1.0))
                 ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Stop))
             }
-            .Starting => v.text("wait", "Starting…", text)
+            .Starting => {
+                v.text("wait", "Starting…", text)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Stop))
+            }
             .Saving => v.text("wait", "Saving your recording…", text)
             .Recording => if s.recorder.ask_discard {
                 v.text("sure", "Throw this recording away?", text)

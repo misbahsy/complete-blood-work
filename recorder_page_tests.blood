@@ -106,6 +106,18 @@ priv fn pick_area_again(mut s: State) {
     pick_area(mut s)
 }
 
+test "a start that never shows a picture can be cancelled" {
+    let s = fresh()
+    pick_area(mut s)
+    s.recorder.phase = .Starting
+    s.todo = Todo {}
+    tell(mut s, .Stop)
+    tell(mut s, .Record("{\"kind\":\"started\"}"))
+    assert s.recorder.phase == .Saving && s.todo.recorder == [RecorderJob.Stop]
+    tell(mut s, .Record("{\"kind\":\"failed\",\"why\":\"Stopped before anything was recorded.\"}"))
+    assert s.recorder.phase == .Ready && s.visible && s.notice == "Stopped before anything was recorded."
+}
+
 test "a permission is asked for only when its switch is turned on" {
     let s = fresh()
     tell(mut s, .Allowed(1 | 8 | 16))
@@ -225,5 +237,14 @@ test "the editor fits the smallest window" {
     if s.recorder.editor is .Some(e) {
         let (w, h) = preview_size(s, e)
         assert w > 300.0 && w <= 338.0 && h > 160.0
+    }
+}
+
+test "export opens its choices" {
+    let s = editing()
+    tell(mut s, .ExportOpen)
+    if s.recorder.editor is .Some(e) {
+        assert e.output == .Choosing
+        assert e.output != .Closed
     }
 }

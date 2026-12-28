@@ -203,6 +203,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Quit => cmds.quit()
         .Changed { w, h, focused } => {
+            // Coming back from System Settings, permissions may have changed.
+            if focused && !s.focused && s.page == .Tool(.ScreenRecorder) { s.todo.recorder.push(.Refresh) }
             s.focused = focused
             // The picture is drawn for the size it is shown at.
             if s.window != (ui.app.Size { w, h }) && s.shots.editor.is_some() { s.todo.shots.push(.Render) }
