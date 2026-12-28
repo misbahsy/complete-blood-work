@@ -416,7 +416,8 @@ static uint64_t g_peak;
 
 static dispatch_source_t watch_memory(void) {
     g_peak = footprint();
-    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(0, 0));
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                 dispatch_queue_create("memory", DISPATCH_QUEUE_SERIAL)); // One writer of g_peak
     dispatch_source_set_timer(t, DISPATCH_TIME_NOW, NSEC_PER_SEC / 20, 0);
     dispatch_source_set_event_handler(t, ^{ g_peak = MAX(g_peak, footprint()); });
     dispatch_resume(t);
