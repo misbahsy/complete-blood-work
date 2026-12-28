@@ -1,0 +1,73 @@
+namespace complete_blood_work.tools.code
+
+priv fn ran(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host } fails { complete_blood_work.kit.Problem } {
+    for s in specs() {
+        if s.id == id {
+            let a = complete_blood_work.kit.prepare(s, given)?
+            return work(if s.of.is_empty() { s.id.clone() } else { s.of.clone() }, a)?
+        }
+    }
+    fail complete_blood_work.kit.problem("No such tool: $id")
+}
+
+/// The plain text of what a tool answers, or "error: field" when it refuses.
+priv fn said(id: str, given: [(str, str)]) -> str needs { std.sys.Host } {
+    match try ran(id, given) {
+        .Ok(o) => o.plain()
+        .Err(e) => "error: ${e.field}"
+    }
+}
+
+priv fn enc(id: str, text: str) -> str needs { std.sys.Host } { said(id, [("text", text.clone())]) }
+
+test "Base64 and Base32 match the RFC 4648 vectors, both ways" {
+    provide { std.sys.Host } {
+    assert enc("base64-encode", "foobar") == "Zm9vYmFy" && enc("base64-encode", "fooba") == "Zm9vYmE=" && enc("base64-encode", "f") == "Zg=="
+    assert enc("base64-decode", "Zm9vYmE=") == "fooba" && enc("base64-decode", "Zm9v\nYmE") == "fooba"
+    assert said("base64-encode", [("text", "é>?"), ("alphabet", "URL safe")]) == "w6k-Pw"
+    assert enc("base64-decode", "w6k-Pw") == "é>?" && enc("base64-decode", "w6k+Pw==") == "é>?"
+    assert enc("base64-decode", "Zg===") == "error: text" && enc("base64-decode", "Z") == "error: text"
+    assert enc("base64-decode", "/w==") == "ff"
+    assert enc("base32-encode", "foobar") == "MZXW6YTBOI======" && enc("base32-encode", "fo") == "MZXQ===="
+    assert enc("base32-decode", "mzxw 6ytb oi") == "foobar" && enc("base32-decode", "1") == "error: text"
+    }
+}
+
+test "web addresses and HTML are escaped and read back" {
+    provide { std.sys.Host } {
+    assert enc("url-encode", "a b&c=é/~") == "a%20b%26c%3Dé/~".replace("é", "%C3%A9").replace("/", "%2F")
+    assert said("url-encode", [("text", "https://x.test/a b?q=é&r=1"), ("style", "A whole address")]) == "https://x.test/a%20b?q=%C3%A9&r=1"
+    assert said("url-encode", [("text", "a b+c"), ("style", "Form data (space is +)")]) == "a+b%2Bc"
+    assert enc("url-decode", "%E2%82%AC+100%25 %zz %") == "€+100% %zz %"
+    assert enc("html-encode", "<a href=\"x\">'&'</a>") == "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
+    assert said("html-encode", [("text", "é👋"), ("all", "yes")]) == "&#xE9;&#x1F44B;"
+    assert enc("html-decode", "&amp;lt; &#x27;&#39; &euro;&nbsp;&#150; &bogus; & &#0;") == "&lt; '' €\u{a0}– &bogus; & \u{fffd}"
+    assert enc("html-decode", "&eacute;&Omega;&omega;&hearts;&frac12;&trade;&rarr;&yuml;&Yuml;") == "éΩω♥½™→ÿŸ"
+    }
+}
+
+test "text becomes bytes in four bases and back" {
+    provide { std.sys.Host } {
+    assert enc("hex-encode", "Hi€") == "48 69 e2 82 ac" && enc("hex-decode", "0x48 0x69") == "Hi" && enc("hex-decode", "4869e282AC") == "Hi€"
+    assert enc("text-to-binary", "Hi") == "01001000 01101001" && enc("binary-to-text", "0100100001101001") == "Hi"
+    assert enc("ascii-codes", "AB") == "65 66" && enc("text-to-octal", "A") == "101"
+    assert said("text-bytes", [("direction", "Decode"), ("as", "Decimal"), ("text", "72, 105")]) == "Hi"
+    assert enc("hex-decode", "abc") == "error: text" && enc("hex-decode", "zz") == "error: text"
+    assert said("text-bytes", [("direction", "Decode"), ("as", "Decimal"), ("text", "300")]) == "error: text"
+    }
+}
+
+test "Unicode escapes, code points, ROT13 and Morse" {
+    provide { std.sys.Host } {
+    assert enc("unicode-escape", "A é👋") == "A \\u00E9\\uD83D\\uDC4B"
+    assert said("unicode-escape", [("direction", "Decode"), ("text", "\\u00e9\\uD83D\\uDC4B\\u{1F600}\\x41\\n\\q\\u12")]) == "é👋😀A\n\\q\\u12"
+    assert enc("code-points", "aé👋") == "U+0061 U+00E9 U+1F44B"
+    assert said("code-points", [("text", "x")]) == "U+0078"
+    assert said("unicode-escape", [("direction", "Decode"), ("style", "U+ code points"), ("text", "U+0048U+0069 U+1F44B")]) == "Hi👋"
+    assert enc("unicode-inspector", "€").contains("U+20AC") && enc("unicode-inspector", "€").contains("UTF-8 E2 82 AC")
+    assert enc("rot13", "Hello, World! é") == "Uryyb, Jbeyq! é"
+    assert enc("text-to-morse", "SOS 73") == "... --- ... / --... ...--"
+    assert enc("morse-to-text", "... --- ... / --... ...--") == "SOS 73"
+    assert enc("morse-to-text", "·−/.........") == "A ?"
+    }
+}

@@ -1,9 +1,37 @@
+/// Tools for programmers. Each file beside this one holds a family of them.
 namespace complete_blood_work.tools.code
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let out = encode_specs()
+    out
+}
 
-pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } { work(id, a)? }
+
+/// None of these need the Mac's frameworks, which also lets tests run them.
+priv fn work(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host } fails { complete_blood_work.kit.Problem } {
     match id {
+        "base64" => base64(a)?
+        "base32" => base32(a)?
+        "url-coder" => url_code(a)
+        "html-entities" => html_code(a)
+        "text-bytes" => text_bytes(a)?
+        "unicode-escape" => unicode_escape(a)
+        "unicode-inspector" => inspect(a)
+        "rot13" => rot13(a)
+        "morse" => morse(a)
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }
+
+priv fn tool(id: str, name: str, icon: str, summary: str, keywords: str, fields: [complete_blood_work.kit.Field]) -> complete_blood_work.kit.Spec {
+    complete_blood_work.kit.Spec {
+        id: id.clone(), name: name.clone(), group: .Code, icon: icon.clone(), summary: summary.clone(), keywords: keywords.clone()
+        fields: [f.clone() for f in fields]
+    }
+}
+
+/// The same tool, run by a button instead of on every change.
+priv fn button(move s: complete_blood_work.kit.Spec, go: str) -> complete_blood_work.kit.Spec { s.go = go.clone(); s }
+
+priv fn bad(field: str, message: str) -> complete_blood_work.kit.Problem { complete_blood_work.kit.wrong(field, message) }

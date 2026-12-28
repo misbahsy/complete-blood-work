@@ -1,0 +1,506 @@
+/// Turning text into other alphabets and back.
+namespace complete_blood_work.tools.code
+
+priv fn encode_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let b64 = tool("base64", "Base64 converter", "arrow.left.arrow.right.square", "Turn text into Base64, or Base64 back into text", "encode decode b64", [
+        complete_blood_work.kit.choice("direction", "Direction", ["Encode", "Decode"])
+        complete_blood_work.kit.area("text", "Text", "Hello, world!")
+        complete_blood_work.kit.choice("alphabet", "Alphabet", ["Standard", "URL safe"])
+        complete_blood_work.kit.switch("wrap", "Wrap lines at 76 letters")
+    ])
+    let b32 = tool("base32", "Base32 converter", "textformat.123", "Turn text into Base32, or back, as used by login codes", "encode decode rfc 4648 totp", [
+        direction(), complete_blood_work.kit.area("text", "Text", "Hello, world!")
+    ])
+    let url = tool("url-coder", "URL encoder and decoder", "link", "Make text safe to put in a web address, or read it back", "percent encode decode uri %20", [
+        direction()
+        complete_blood_work.kit.area("text", "Text", "café & crème")
+        complete_blood_work.kit.choice("style", "What is it", ["One part, such as a value", "A whole address", "Form data (space is +)"])
+    ])
+    let html = tool("html-entities", "HTML entities converter", "chevron.left.slash.chevron.right", "Escape text for a web page, or turn &amp; back into characters", "encode decode escape unescape", [
+        direction()
+        complete_blood_work.kit.area("text", "Text", "<p>Fish & chips</p>")
+        complete_blood_work.kit.switch("all", "Also escape letters like é and symbols")
+    ])
+    let bytes = tool("text-bytes", "Text to numbers", "01.square", "Show text as hex, binary, decimal or octal bytes, or read them back", "ascii utf-8 encode decode", [
+        direction()
+        complete_blood_work.kit.area("text", "Text", "Hi!")
+        complete_blood_work.kit.choice("as", "Numbers", ["Hex", "Binary", "Decimal", "Octal"])
+    ])
+    let uni = tool("unicode-escape", "Unicode escape converter", "character.cursor.ibeam", "Turn text into \\u escapes or U+ code points, and back", "codepoint utf-16 javascript json", [
+        direction()
+        complete_blood_work.kit.area("text", "Text", "Héllo 👋")
+        complete_blood_work.kit.choice("style", "Style", ["\\u escapes", "U+ code points"])
+    ])
+    let morse = tool("morse", "Morse code translator", "dot.radiowaves.left.and.right", "Turn words into dots and dashes, or back into words", "encode decode cw sos", [
+        direction(), complete_blood_work.kit.area("text", "Text", "SOS help")
+    ])
+    [
+        b64.clone()
+        b64.variant("base64-encode", "Base64 encode", "Turn text into Base64", [("direction", "Encode")])
+        b64.variant("base64-decode", "Base64 decode", "Turn Base64 back into text", [("direction", "Decode")])
+        b64.variant("base64url-encode", "Base64URL encode", "Base64 that is safe in web addresses", [("direction", "Encode"), ("alphabet", "URL safe"), ("wrap", "no")])
+        b32.clone()
+        b32.variant("base32-encode", "Base32 encode", "Turn text into Base32", [("direction", "Encode")])
+        b32.variant("base32-decode", "Base32 decode", "Turn Base32 back into text", [("direction", "Decode")])
+        url.clone()
+        url.variant("url-encode", "URL encode", "Make text safe to put in a web address", [("direction", "Encode")])
+        url.variant("url-decode", "URL decode", "Read a web address with %20 and friends in it", [("direction", "Decode")])
+        html.clone()
+        html.variant("html-encode", "HTML escape", "Escape text so a web page shows it as written", [("direction", "Encode")])
+        html.variant("html-decode", "HTML unescape", "Turn &amp; and &#x27; back into characters", [("direction", "Decode")])
+        bytes.clone()
+        bytes.variant("hex-encode", "Text to hex", "Show text as hexadecimal bytes", [("direction", "Encode"), ("as", "Hex")])
+        bytes.variant("hex-decode", "Hex to text", "Read hexadecimal bytes as text", [("direction", "Decode"), ("as", "Hex")])
+        bytes.variant("text-to-binary", "Text to binary", "Show text as ones and zeros", [("direction", "Encode"), ("as", "Binary")])
+        bytes.variant("binary-to-text", "Binary to text", "Read ones and zeros as text", [("direction", "Decode"), ("as", "Binary")])
+        bytes.variant("ascii-codes", "Text to ASCII codes", "Show each character as its byte number", [("direction", "Encode"), ("as", "Decimal")])
+        bytes.variant("text-to-octal", "Text to octal", "Show text as base 8 bytes", [("direction", "Encode"), ("as", "Octal")])
+        uni.clone()
+        uni.variant("code-points", "Unicode code points", "Show the U+ number of every character", [("direction", "Encode"), ("style", "U+ code points")])
+        tool("unicode-inspector", "Unicode character inspector", "magnifyingglass.circle", "See what every character in a text really is", "codepoint utf-8 utf-16 invisible hidden", [
+            complete_blood_work.kit.area("text", "Text", "a€👋")
+        ])
+        tool("rot13", "ROT13", "arrow.triangle.2.circlepath", "Shift every letter 13 places; do it twice to undo it", "caesar cipher rotate", [
+            complete_blood_work.kit.area("text", "Text", "Hello, world!")
+        ])
+        morse.clone()
+        morse.variant("text-to-morse", "Text to Morse", "Write words as dots and dashes", [("direction", "Encode")])
+        morse.variant("morse-to-text", "Morse to text", "Read dots and dashes as words", [("direction", "Decode")])
+    ]
+}
+
+priv fn direction() -> complete_blood_work.kit.Field { complete_blood_work.kit.choice("direction", "Direction", ["Encode", "Decode"]) }
+
+/// Decoded bytes as text, or as hex when they are not text.
+priv fn shown(bytes: [u8]) -> complete_blood_work.kit.Out {
+    match try std.text.from_utf8_slice(bytes) {
+        .Ok(t) => complete_blood_work.kit.text(t)
+        .Err(_) => complete_blood_work.kit.text(std.enc.hex_str(bytes)).noted("The result is not text (perhaps a picture or other file), so it is shown as hex.")
+    }
+}
+
+priv fn squeezed(text: str) -> str { std.text.join(std.text.split_whitespace(text), "") }
+
+priv fn base64(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let url = a.get("alphabet") == "URL safe"
+    if a.get("direction") == "Encode" {
+        let t = a.get("text")
+        let code = std.enc.base64_str(t, if url { .UrlNoPad } else { .Standard })
+        if a.on("wrap") {
+            let lines: Vec<str> = []
+            loop (at: u64 = 0) {
+                if at >= code.len() { break }
+                let end = std.num.min(at + 76, code.len())
+                lines.push(code[at..end].clone())
+                continue(end)
+            }
+            code = std.text.join(lines, "\n")
+        }
+        return complete_blood_work.kit.text(code)
+    }
+    let code = squeezed(a.get("text"))
+    // Take either alphabet, with or without padding, as long as it is not mixed.
+    let end = code.len()
+    while end > 0 && code.byte(end - 1) == '=' { end -= 1 }
+    if code.len() - end > 2 { fail bad("text", "That is not Base64: it has too many = signs.") }
+    let body = code[0..end].clone().replace("-", "+").replace("_", "/")
+    let .Ok(bytes) = try std.enc.base64_decode_vec(body, .StandardNoPad) else {
+        fail bad("text", "That is not Base64. Check for missing or extra characters.")
+    }
+    shown(bytes)
+}
+
+priv fn base32(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    if a.get("direction") == "Encode" {
+        let t = a.get("text")
+        return complete_blood_work.kit.text(std.enc.base32_str(t, .Standard))
+    }
+    let code = std.text.upper(squeezed(a.get("text")))
+    let end = code.len()
+    while end > 0 && code.byte(end - 1) == '=' { end -= 1 }
+    let body = code[0..end].clone()
+    let .Ok(bytes) = try std.enc.base32_decode_vec(body, .StandardNoPad) else {
+        fail bad("text", "That is not Base32. It uses the letters A to Z and the digits 2 to 7.")
+    }
+    shown(bytes)
+}
+
+priv fn keeps(b: u8, extra: str) -> bool {
+    if std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '~' { return true }
+    for i in 0..extra.len() { if extra.byte(i) == b { return true } }
+    false
+}
+
+priv fn percent(text: str, extra: str, plus: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if keeps(b, extra) { out.push_byte(b) }
+        else if plus && b == ' ' { out.push_byte('+') }
+        else {
+            out.push_byte('%')
+            out.push_byte("0123456789ABCDEF".byte((b >> 4).to_u64()))
+            out.push_byte("0123456789ABCDEF".byte((b & 15).to_u64()))
+        }
+    }
+    (try out.to_str()).ok() ?? ""
+}
+
+/// Percent-decodes; anything that is not %XX stays as written.
+priv fn unpercent(text: str, plus: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    loop (i: u64 = 0) {
+        if i >= text.len() { break }
+        let b = text.byte(i)
+        if b == '%' && i + 2 < text.len() {
+            if hex_digit(text.byte(i + 1)) is .Some(h) && hex_digit(text.byte(i + 2)) is .Some(l) {
+                out.push((h * 16 + l).to_u8())
+                continue(i + 3)
+            }
+        }
+        out.push(if plus && b == '+' { ' ' } else { b })
+        continue(i + 1)
+    }
+    out
+}
+
+priv fn hex_digit(b: u8) -> Option<u32> {
+    if b >= '0' && b <= '9' { .Some((b - '0').to_u32()) }
+    else if b >= 'a' && b <= 'f' { .Some((b - 'a').to_u32() + 10) }
+    else if b >= 'A' && b <= 'F' { .Some((b - 'A').to_u32() + 10) }
+    else { .None }
+}
+
+priv fn url_code(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let t = a.get("text")
+    let style = a.get("style")
+    let form = style == "Form data (space is +)"
+    if a.get("direction") == "Decode" { return shown(unpercent(t, form)) }
+    let extra = if style == "A whole address" { ":/?#[]@!$$&'()*+,;=%" } else if form { "*" } else { "" }
+    complete_blood_work.kit.text(percent(t, extra, form))
+}
+
+priv fn html_code(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let t = a.get("text")
+    if a.get("direction") == "Encode" {
+        let out = ""
+        let all = a.on("all")
+        for c in t.chars() {
+            if c == '&' { out.push("&amp;") }
+            else if c == '<' { out.push("&lt;") }
+            else if c == '>' { out.push("&gt;") }
+            else if c == '"' { out.push("&quot;") }
+            else if c == '\'' { out.push("&#39;") }
+            else if all && c > 126 { out.push("&#x${upper_hex(c.to_u64(), 1)};") }
+            else { out.push(one(c)) }
+        }
+        return complete_blood_work.kit.text(out)
+    }
+    let (decoded, unknown) = unentity(t)
+    let out = complete_blood_work.kit.text(decoded)
+    if unknown { out.noted("Some rarely used names were not recognised and were left as written.") } else { out }
+}
+
+/// One character as text.
+priv fn one(c: u32) -> str {
+    let out = ""
+    std.text.push_char(mut out, std.text.Char(c))
+    out
+}
+
+priv fn upper_hex(n: u64, width: u64) -> str {
+    let out = ""
+    let left = n
+    while left > 0 || out.len() < width {
+        let d = left % 16
+        out = "${"0123456789ABCDEF"[d..d + 1]}$out"
+        left /= 16
+    }
+    out
+}
+
+priv const ENTITY_NAMES: str = "amp lt gt quot apos nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml OElig oelig Scaron scaron Yuml fnof circ tilde Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho Sigma Tau Upsilon Phi Chi Psi Omega alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigmaf sigma tau upsilon phi chi psi omega ensp emsp thinsp zwnj zwj lrm rlm ndash mdash lsquo rsquo sbquo ldquo rdquo bdquo dagger Dagger bull hellip permil prime Prime lsaquo rsaquo oline frasl euro trade larr uarr rarr darr harr lArr uArr rArr dArr hArr forall part exist empty nabla isin notin ni prod sum minus lowast radic prop infin ang and or cap cup int there4 sim cong asymp ne equiv le ge sub sup nsub sube supe oplus otimes perp sdot lceil rceil lfloor rfloor loz spades clubs hearts diams check star"
+
+priv const ENTITY_CODES: str = "38 60 62 34 39 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 338 339 352 353 376 402 710 732 913 914 915 916 917 918 919 920 921 922 923 924 925 926 927 928 929 931 932 933 934 935 936 937 945 946 947 948 949 950 951 952 953 954 955 956 957 958 959 960 961 962 963 964 965 966 967 968 969 8194 8195 8201 8204 8205 8206 8207 8211 8212 8216 8217 8218 8220 8221 8222 8224 8225 8226 8230 8240 8242 8243 8249 8250 8254 8260 8364 8482 8592 8593 8594 8595 8596 8656 8657 8658 8659 8660 8704 8706 8707 8709 8711 8712 8713 8715 8719 8721 8722 8727 8730 8733 8734 8736 8743 8744 8745 8746 8747 8756 8764 8773 8776 8800 8801 8804 8805 8834 8835 8836 8838 8839 8853 8855 8869 8901 8968 8969 8970 8971 9674 9824 9827 9829 9830 10003 9734"
+
+/// What browsers read for &#128; to &#159;, which are not characters of their own.
+priv const WINDOWS_1252: [u32; 32] = [8364, 129, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 141, 381, 143, 144, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 157, 382, 376]
+
+priv fn number_in(digits: str, base: u32) -> Option<u32> {
+    if digits.is_empty() || digits.len() > 8 { return .None }
+    let n: u64 = 0
+    for i in 0..digits.len() {
+        let .Some(d) = hex_digit(digits.byte(i)) else { return .None }
+        if d >= base { return .None }
+        n = n * base.to_u64() + d.to_u64()
+    }
+    if n > 0xffffffff { .None } else { .Some(n.to_u32()) }
+}
+
+priv fn unentity(t: str) -> (str, bool) {
+    let names = std.text.split_whitespace(ENTITY_NAMES)
+    let codes = std.text.split_whitespace(ENTITY_CODES)
+    let out = std.bytes.Bytes.new()
+    let unknown = false
+    loop (i: u64 = 0) {
+        if i >= t.len() { break }
+        if t.byte(i) == '&' {
+            let end = i + 1
+            while end < t.len() && end - i < 34 && (std.text.is_ascii_alnum(t.byte(end)) || t.byte(end) == '#') { end += 1 }
+            if end < t.len() && t.byte(end) == ';' && end > i + 1 {
+                let name = t[i + 1..end].clone()
+                let code: Option<u32> = .None
+                if name.starts_with("#x") || name.starts_with("#X") { code = number_in(name[2..name.len()].clone(), 16) }
+                else if name.starts_with("#") { code = number_in(name[1..name.len()].clone(), 10) }
+                else {
+                    for k in 0..names.len() {
+                        if names[k] == name { code = number_in(codes[k], 10); break }
+                    }
+                    if code.is_none() { unknown = true }
+                }
+                if code is .Some(c) {
+                    let real = if c >= 128 && c < 160 { WINDOWS_1252[(c - 128).to_u64()] }
+                        else if c == 0 || c > 0x10ffff || (c >= 0xd800 && c < 0xe000) { 0xfffd }
+                        else { c }
+                    out.push_str(one(real))
+                    continue(end + 1)
+                }
+            }
+        }
+        out.push_byte(t.byte(i))
+        continue(i + 1)
+    }
+    ((try out.to_str()).ok() ?? "", unknown)
+}
+
+priv fn in_base(n: u64, base: u64, width: u64) -> str {
+    let out = ""
+    let left = n
+    while left > 0 || out.len() < width {
+        let d = left % base
+        out = "${"0123456789abcdef"[d..d + 1]}$out"
+        left /= base
+    }
+    out
+}
+
+priv fn text_bytes(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let kind = a.get("as")
+    let base: u64 = if kind == "Hex" { 16 } else if kind == "Binary" { 2 } else if kind == "Decimal" { 10 } else { 8 }
+    let width: u64 = if base == 16 { 2 } else if base == 2 { 8 } else if base == 10 { 1 } else { 3 }
+    let t = a.get("text")
+    if a.get("direction") == "Encode" {
+        let parts: Vec<str> = []
+        for i in 0..t.len() { parts.push(in_base(t.byte(i).to_u64(), base, width)) }
+        return complete_blood_work.kit.text(std.text.join(parts, " "))
+    }
+    let clean = t.replace(",", " ").replace(":", " ")
+    let bytes: Vec<u8> = []
+    for word in std.text.split_whitespace(clean) {
+        let w = std.text.lower(word)
+        if base == 16 && w.starts_with("0x") { w = w[2..w.len()].clone() }
+        if base == 2 && w.starts_with("0b") { w = w[2..w.len()].clone() }
+        if base == 8 && w.starts_with("0o") { w = w[2..w.len()].clone() }
+        // Hex and binary may be written with no spaces at all.
+        let step: u64 = if base == 16 || base == 2 { width } else { w.len() }
+        if step == 0 || w.len() % step != 0 { fail bad("text", "\"$word\" is not a whole number of bytes. Each byte takes $width ${if base == 2 { "digits" } else { "hex digits" }}.") }
+        for k in 0..w.len() / step {
+            let piece = w[k * step..(k + 1) * step].clone()
+            let .Some(n) = number_in(piece, base.to_u32()) else { fail bad("text", "\"$piece\" is not a ${std.text.lower(kind)} number.") }
+            if n > 255 { fail bad("text", "$piece is too big for one byte.") }
+            bytes.push(n.to_u8())
+        }
+    }
+    shown(bytes)
+}
+
+priv fn unicode_escape(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let t = a.get("text")
+    let points = a.get("style") == "U+ code points"
+    if a.get("direction") == "Encode" {
+        if points { return complete_blood_work.kit.text(std.text.join(["U+${upper_hex(c.to_u64(), 4)}" for c in t.chars()], " ")) }
+        let out = ""
+        for c in t.chars() {
+            if c >= 32 && c < 127 { out.push(one(c)) }
+            else if c < 0x10000 { out.push("\\u${upper_hex(c.to_u64(), 4)}") }
+            else {
+                let v = (c - 0x10000).to_u64()
+                out.push("\\u${upper_hex(0xd800 + (v >> 10), 4)}\\u${upper_hex(0xdc00 + (v & 1023), 4)}")
+            }
+        }
+        return complete_blood_work.kit.text(out)
+    }
+    complete_blood_work.kit.text(if points { from_points(t) } else { unescape(t) })
+}
+
+priv fn scalar(c: u32) -> u32 { if c > 0x10ffff || (c >= 0xd800 && c < 0xe000) { 0xfffd } else { c } }
+
+/// Words like U+00E9 become characters; other words stay.
+priv fn from_points(t: str) -> str {
+    let out = ""
+    let words = std.text.split_whitespace(t.replace(",", " ").replace("U+", " U+").replace("u+", " u+"))
+    for w in words {
+        let code: Option<u32> = if w.starts_with("U+") || w.starts_with("u+") { number_in(w[2..w.len()].clone(), 16) } else { .None }
+        match code {
+            .Some(c) => out.push(one(scalar(c)))
+            .None => out.push(w)
+        }
+    }
+    out
+}
+
+/// Reads \uXXXX, \u{...}, \UXXXXXXXX, \xXX, \n, \t, \r, \\ and \"; anything else stays.
+priv fn unescape(t: str) -> str {
+    let out = std.bytes.Bytes.new()
+    loop (i: u64 = 0) {
+        if i >= t.len() { break }
+        if t.byte(i) != '\\' || i + 1 >= t.len() {
+            out.push_byte(t.byte(i))
+            continue(i + 1)
+        }
+        let n = t.byte(i + 1)
+        if n == 'n' { out.push_byte('\n'); continue(i + 2) }
+        if n == 't' { out.push_byte('\t'); continue(i + 2) }
+        if n == 'r' { out.push_byte('\r'); continue(i + 2) }
+        if n == '\\' || n == '"' || n == '\'' || n == '/' { out.push_byte(n); continue(i + 2) }
+        if n == 'u' && i + 2 < t.len() && t.byte(i + 2) == '{' {
+            let end = i + 3
+            while end < t.len() && t.byte(end) != '}' { end += 1 }
+            if end < t.len() {
+                if number_at(t, i + 3, end - i - 3) is .Some(c) { out.push_str(one(scalar(c))); continue(end + 1) }
+            }
+        }
+        let width: u64 = if n == 'u' { 4 } else if n == 'U' { 8 } else if n == 'x' { 2 } else { 0 }
+        if width > 0 && number_at(t, i + 2, width) is .Some(c) {
+            let next = i + 2 + width
+            if c >= 0xd800 && c < 0xdc00 && next + 6 <= t.len() && t.byte(next) == '\\' && t.byte(next + 1) == 'u' {
+                if number_at(t, next + 2, 4) is .Some(low) && low >= 0xdc00 && low < 0xe000 {
+                    out.push_str(one(0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00)))
+                    continue(next + 6)
+                }
+            }
+            out.push_str(one(scalar(c)))
+            continue(next)
+        }
+        out.push_byte('\\')
+        continue(i + 1)
+    }
+    (try out.to_str()).ok() ?? ""
+}
+
+/// The hex number in `width` bytes from `at`, if they are all there and all hex.
+priv fn number_at(t: str, at: u64, width: u64) -> Option<u32> {
+    if width == 0 || width > 8 || at + width > t.len() { return .None }
+    let n: u64 = 0
+    for i in at..at + width {
+        let .Some(d) = hex_digit(t.byte(i)) else { return .None }
+        n = n * 16 + d.to_u64()
+    }
+    .Some(n.to_u32())
+}
+
+priv fn kind_of(c: u32) -> str {
+    if c == 32 { "space" }
+    else if c < 32 || (c >= 127 && c < 160) { "control character" }
+    else if c == 160 { "no-break space (invisible)" }
+    else if (c >= 0x2000 && c <= 0x200a) || c == 0x202f || c == 0x205f || c == 0x3000 { "unusual space (invisible)" }
+    else if (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x2069) || c == 0xfeff || c == 0xad { "invisible formatting mark" }
+    else if c >= '0' && c <= '9' { "digit" }
+    else if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { "Latin letter" }
+    else if c < 128 { "punctuation or symbol" }
+    else if (c >= 0xc0 && c <= 0x24f && c != 0xd7 && c != 0xf7) { "Latin letter with a mark or variant" }
+    else if c >= 0x300 && c <= 0x36f { "combining accent" }
+    else if c >= 0x370 && c <= 0x3ff { "Greek" }
+    else if c >= 0x400 && c <= 0x52f { "Cyrillic" }
+    else if c >= 0x590 && c <= 0x5ff { "Hebrew" }
+    else if c >= 0x600 && c <= 0x6ff { "Arabic" }
+    else if c >= 0x2010 && c <= 0x206f { "punctuation" }
+    else if c >= 0x20a0 && c <= 0x20cf { "currency sign" }
+    else if c >= 0x2190 && c <= 0x2bff { "arrow, math or symbol" }
+    else if (c >= 0x3040 && c <= 0x30ff) { "Japanese kana" }
+    else if (c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf) { "Chinese character" }
+    else if c >= 0xac00 && c <= 0xd7af { "Korean syllable" }
+    else if c >= 0xfe00 && c <= 0xfe0f { "style selector (invisible)" }
+    else if c >= 0xe000 && c <= 0xf8ff { "private use" }
+    else if c >= 0x1f300 && c <= 0x1faff { "emoji or picture" }
+    else if c >= 0x1d400 && c <= 0x1d7ff { "styled math letter" }
+    else { "other" }
+}
+
+priv fn inspect(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let t = a.get("text")
+    let out = complete_blood_work.kit.Out {}
+    let count: u64 = 0
+    let bytes: u64 = t.len()
+    for c in t.chars() {
+        count += 1
+        if count > 200 { continue }
+        let glyph = one(c)
+        let utf8 = std.text.join([upper_hex(glyph.byte(i).to_u64(), 2) for i in 0..glyph.len()], " ")
+        let utf16 = if c < 0x10000 { upper_hex(c.to_u64(), 4) } else {
+            let v = (c - 0x10000).to_u64()
+            "${upper_hex(0xd800 + (v >> 10), 4)} ${upper_hex(0xdc00 + (v & 1023), 4)}"
+        }
+        let what = kind_of(c)
+        let face = if what == "control character" || what.contains("invisible") || c == 32 { "␣" } else { glyph }
+        out.row("$face  U+${upper_hex(c.to_u64(), 4)}", "$what · decimal ${c.to_u64()} · UTF-8 $utf8 · UTF-16 $utf16")
+    }
+    out.answer = "$count ${if count == 1 { "character" } else { "characters" }}, $bytes ${if bytes == 1 { "byte" } else { "bytes" }}"
+    if count > 200 { out.note = "Only the first 200 characters are listed." }
+    out
+}
+
+priv fn rot13(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let out = ""
+    for c in a.get("text").chars() {
+        let code: u32 = c
+        let r: u32 = if (c >= 'a' && c <= 'm') || (c >= 'A' && c <= 'M') { code + 13 }
+            else if (c >= 'n' && c <= 'z') || (c >= 'N' && c <= 'Z') { code - 13 }
+            else { code }
+        out.push(one(r))
+    }
+    complete_blood_work.kit.text(out)
+}
+
+priv const MORSE_LETTERS: str = "a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9 . , ? ' ! / ( ) & : ; = + - _ \" $$ @"
+priv const MORSE_CODES: str = ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. ----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----. .-.-.- --..-- ..--.. .----. -.-.-- -..-. -.--. -.--.- .-... ---... -.-.-. -...- .-.-. -....- ..--.- .-..-. ...-..- .--.-."
+
+priv fn morse(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let letters = std.text.split_whitespace(MORSE_LETTERS)
+    let codes = std.text.split_whitespace(MORSE_CODES)
+    let t = a.get("text")
+    let skipped = false
+    let result = ""
+    if a.get("direction") == "Encode" {
+        let words: Vec<str> = []
+        for word in std.text.split_whitespace(t) {
+            let parts: Vec<str> = []
+            for c in std.text.lower(word).chars() {
+                let letter = one(c)
+                let found = false
+                for i in 0..letters.len() { if letters[i] == letter { parts.push(codes[i].clone()); found = true; break } }
+                if !found { skipped = true }
+            }
+            if !parts.is_empty() { words.push(std.text.join(parts, " ")) }
+        }
+        result = std.text.join(words, " / ")
+    } else {
+        let clean = t.replace("·", ".").replace("•", ".").replace("−", "-").replace("—", "-").replace("–", "-").replace("_", "-").replace("|", "/").replace("/", " / ").replace("\n", " / ")
+        let words: Vec<str> = []
+        let word = ""
+        for code in std.text.split_whitespace(clean) {
+            if code == "/" {
+                if !word.is_empty() { words.push(word.clone()) }
+                word = ""
+                continue
+            }
+            let found = false
+            for i in 0..codes.len() { if codes[i] == code { word.push(letters[i]); found = true; break } }
+            if !found { word.push("?"); skipped = true }
+        }
+        if !word.is_empty() { words.push(word) }
+        result = std.text.upper(std.text.join(words, " "))
+    }
+    let out = complete_blood_work.kit.text(result)
+    if skipped { out.noted(if a.get("direction") == "Encode" { "Characters that Morse code cannot write were left out." } else { "Groups that are not Morse code are shown as ?." }) } else { out }
+}
