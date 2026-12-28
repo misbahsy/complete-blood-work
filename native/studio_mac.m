@@ -111,6 +111,8 @@ static CVPixelBufferRef new_buffer(CVPixelBufferPoolRef pool) {
 @property double w, h, scale, seconds;
 @property NSURL *screen, *camera;
 @property NSArray<NSURL *> *sounds;          // mic, system; the files may be missing
+@property NSArray<AVURLAsset *> *soundAssets; // Keeps the tracks below alive
+@property NSArray *soundTracks;              // AVAssetTrack or NSNull, in the same order
 @property NSData *screenTimes, *cameraTimes; // double seconds of each frame, sorted
 @property NSData *peaks;                     // float, one per 10 ms
 @property NSArray<CBWCursor *> *cursors;     // By shape number
@@ -138,31 +140,41 @@ static AVURLAsset *asset_at(NSURL *url) {
     return [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
 }
 
-// The time of every frame, without decoding any. `end` gets the time the last one ends.
+// The time of every frame, from the file's own tables where it can, so that an hour opens quickly.
+// `end` gets the time the last one ends.
 static NSData *frame_times(NSURL *url, double *end) {
     AVURLAsset *asset = asset_at(url);
     AVAssetTrack *track = first_track(asset, AVMediaTypeVideo);
     if (!track) return nil;
-    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
-    AVAssetReaderTrackOutput *out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
-    out.alwaysCopiesSampleData = NO;
-    if (!reader || ![reader canAddOutput:out]) return nil;
-    [reader addOutput:out];
-    if (![reader startReading]) return nil;
     NSMutableData *times = [NSMutableData data];
-    double last = 0;
-    for (;;) @autoreleasepool {
-        CMSampleBufferRef s = [out copyNextSampleBuffer];
-        if (!s) break;
-        for (CMItemCount i = 0, n = CMSampleBufferGetNumSamples(s); i < n; i++) {
-            CMSampleTimingInfo info;
-            if (CMSampleBufferGetSampleTimingInfo(s, i, &info) != noErr || !CMTIME_IS_NUMERIC(info.presentationTimeStamp)) continue;
-            double t = CMTimeGetSeconds(info.presentationTimeStamp);
-            double d = CMTIME_IS_NUMERIC(info.duration) ? CMTimeGetSeconds(info.duration) : 0;
-            [times appendBytes:&t length:sizeof t];
-            last = MAX(last, t + d);
+    __block double last = 0;
+    void (^note)(CMTime, CMTime) = ^(CMTime at, CMTime length) {
+        if (!CMTIME_IS_NUMERIC(at)) return;
+        double t = CMTimeGetSeconds(at);
+        if (!(t > -1 && t < 1e6)) return;
+        [times appendBytes:&t length:sizeof t];
+        last = MAX(last, t + (CMTIME_IS_NUMERIC(length) ? CMTimeGetSeconds(length) : 0));
+    };
+    AVSampleCursor *cursor = track.canProvideSampleCursors ? [track makeSampleCursorAtFirstSampleInDecodeOrder] : nil;
+    if (cursor) {
+        do note(cursor.presentationTimeStamp, cursor.currentSampleDuration);
+        while ([cursor stepInDecodeOrderByCount:1] == 1);
+    } else {
+        AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+        AVAssetReaderTrackOutput *out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
+        out.alwaysCopiesSampleData = NO;
+        if (!reader || ![reader canAddOutput:out]) return nil;
+        [reader addOutput:out];
+        if (![reader startReading]) return nil;
+        for (;;) @autoreleasepool {
+            CMSampleBufferRef s = [out copyNextSampleBuffer];
+            if (!s) break;
+            for (CMItemCount i = 0, n = CMSampleBufferGetNumSamples(s); i < n; i++) {
+                CMSampleTimingInfo info;
+                if (CMSampleBufferGetSampleTimingInfo(s, i, &info) == noErr) note(info.presentationTimeStamp, info.duration);
+            }
+            CFRelease(s);
         }
-        CFRelease(s);
     }
     if (!times.length) return nil;
     qsort(times.mutableBytes, times.length / sizeof(double), sizeof(double), by_time);
@@ -170,7 +182,8 @@ static NSData *frame_times(NSURL *url, double *end) {
     return times;
 }
 
-// PCM of a sound file as mono floats, handed over in pieces.
+// PCM of a sound file as floats, two channels side by side, handed over in pieces. Counts and places are in pairs.
+// Not mixed down to one channel, which would make everything 3 dB louder.
 static void read_samples(NSURL *url, double rate, void (^piece)(const float *samples, size_t count, size_t start)) {
     AVURLAsset *asset = asset_at(url);
     AVAssetTrack *track = first_track(asset, AVMediaTypeAudio);
@@ -178,7 +191,7 @@ static void read_samples(NSURL *url, double rate, void (^piece)(const float *sam
     if (!reader) return;
     AVAssetReaderTrackOutput *out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:@{
         AVFormatIDKey: @(kAudioFormatLinearPCM), AVLinearPCMBitDepthKey: @32, AVLinearPCMIsFloatKey: @YES,
-        AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO, AVNumberOfChannelsKey: @1, AVSampleRateKey: @(rate)}];
+        AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO, AVNumberOfChannelsKey: @2, AVSampleRateKey: @(rate)}];
     out.alwaysCopiesSampleData = NO;
     if (![reader canAddOutput:out]) return;
     [reader addOutput:out];
@@ -188,11 +201,11 @@ static void read_samples(NSURL *url, double rate, void (^piece)(const float *sam
         if (!s) break;
         CMBlockBufferRef block = CMSampleBufferGetDataBuffer(s);
         size_t bytes = block ? CMBlockBufferGetDataLength(block) : 0;
-        if (bytes) {
+        double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
+        if (bytes && t >= -1 && t < 1e6) {
             NSMutableData *data = [NSMutableData dataWithLength:bytes];
-            CMBlockBufferCopyDataBytes(block, 0, bytes, data.mutableBytes);
-            double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
-            piece(data.bytes, bytes / sizeof(float), (size_t)llround(MAX(0, t) * rate));
+            if (data && CMBlockBufferCopyDataBytes(block, 0, bytes, data.mutableBytes) == noErr)
+                piece(data.bytes, bytes / (2 * sizeof(float)), (size_t)llround(MAX(0, t) * rate));
         }
         CFRelease(s);
     }
@@ -208,7 +221,7 @@ static NSData *sound_peaks(NSArray<NSURL *> *sounds, double seconds) {
         read_samples(url, 8000, ^(const float *s, size_t n, size_t start) {
             for (size_t i = 0; i < n; i++) {
                 size_t b = (start + i) / 80;
-                float v = fabsf(s[i]);
+                float v = MAX(fabsf(s[i * 2]), fabsf(s[i * 2 + 1]));
                 if (b < buckets && v > p[b]) p[b] = MIN(v, 1.0f);
             }
         });
@@ -311,9 +324,9 @@ static CBWDoc *parse_doc(NSData *json, const float *frames, uint64_t floats) {
     doc.h = (size_t)h;
     NSArray *back = d[@"back"], *crop = d[@"crop"], *cuts = d[@"cuts"];
     if (![back isKindOfClass:NSArray.class] || back.count != 2 || ![cuts isKindOfClass:NSArray.class]) return nil;
-    doc.back0 = (uint32_t)num(back[0], 0);
-    doc.back1 = (uint32_t)num(back[1], 0);
-    doc.click = (uint32_t)num(d[@"click_color"], 0xffffff);
+    doc.back0 = (uint32_t)clampd(num(back[0], 0), 0, 0xffffff);
+    doc.back1 = (uint32_t)clampd(num(back[1], 0), 0, 0xffffff);
+    doc.click = (uint32_t)clampd(num(d[@"click_color"], 0xffffff), 0, 0xffffff);
     doc.wallpaper = [d[@"wallpaper"] isKindOfClass:NSString.class] ? d[@"wallpaper"] : @"";
     doc.pad = clampd(num(d[@"pad"], 0), 0, 0.3);
     doc.corner = clampd(num(d[@"corner"], 0), 0, 0.1);
@@ -330,7 +343,7 @@ static CBWDoc *parse_doc(NSData *json, const float *frames, uint64_t floats) {
     for (NSArray *cut in cuts) {
         if (![cut isKindOfClass:NSArray.class] || cut.count != 2) return nil;
         double from = num(cut[0], -1), to = num(cut[1], -1);
-        if (from < previous - 1e-6 || to <= from) return nil;
+        if (from < previous - 1e-6 || to <= from || to > 1e6) return nil;
         previous = to;
     }
     doc.cuts = cuts;
@@ -544,8 +557,14 @@ static CIImage *blurred(CIImage *screen, Layout l, CBWDoc *doc, NSUInteger index
         travel = MAX(travel, hypot(b.ox + px * b.sx - a.ox - px * a.sx, b.oy + py * b.sy - a.oy - py * a.sy) * k);
     }
     if (travel < 2) return nil;
+    // Very fast moves are held to a length that still has enough steps to look smooth.
+    double most = 0.022 * l.w;
+    if (travel > most) {
+        k *= most / travel;
+        travel = most;
+    }
     CGRect card = CGRectMake(l.card.origin.x, l.h - CGRectGetMaxY(l.card), l.card.size.width, l.card.size.height);
-    int n = (int)clampd(ceil(travel / 3), 4, 16);
+    int n = (int)clampd(ceil(travel / 1.6), 4, 24);
     CIImage *sum = nil;
     for (int i = 0; i < n; i++) {
         double t = ((i + 0.5) / n - 0.5) * k;
@@ -688,7 +707,7 @@ static CIImage *ring_image(uint32_t color) {
     CIImage *scene = masked(inner, _mask, _shadowed);
 
     double size = row[6];
-    long shape = lroundf(row[7]);
+    long shape = row[7] > 0 && row[7] < 7 ? lroundf(row[7]) : 0;
     CBWCursor *cursor = rec.cursors[shape >= 0 && shape < 7 ? shape : 0];
     double px = m.ox + row[4] * sw * m.sx, py = m.oy + row[5] * sh * m.sy;
     // A pointer whose tip is out of the card is not shown; its body may hang over the edge.
@@ -782,39 +801,46 @@ static CIImage *ring_image(uint32_t color) {
 
 #pragma mark - Sound
 
+static const double FADE = 0.008; // At every cut, so that there is no click
+
+static CMTimeRange cut_range(NSArray<NSNumber *> *cut) {
+    return CMTimeRangeMake(CMTimeMakeWithSeconds(cut[0].doubleValue, 48000),
+                           CMTimeMakeWithSeconds(cut[1].doubleValue - cut[0].doubleValue, 48000));
+}
+
 // The kept parts of mic and system joined together, for playing and for export. Nil without any sound.
-static AVMutableComposition *soundtrack(CBWRec *rec, CBWDoc *doc, AVMutableAudioMix **mix) {
+// `ramps` asks the mix to fade at the cuts, which is only roughly done; export fades the samples itself.
+static AVMutableComposition *soundtrack(CBWRec *rec, CBWDoc *doc, BOOL ramps, AVMutableAudioMix **mix) {
     AVMutableComposition *all = [AVMutableComposition composition];
     NSMutableArray *levels = [NSMutableArray array];
-    const double fade = 0.008;
     for (NSUInteger source = 0; source < 2; source++) {
         double volume = source ? doc.system : doc.mic;
-        NSURL *url = rec.sounds[source];
-        if (volume <= 0 || ![NSFileManager.defaultManager fileExistsAtPath:url.path]) continue;
-        AVURLAsset *asset = asset_at(url);
-        AVAssetTrack *track = first_track(asset, AVMediaTypeAudio);
-        if (!track) continue;
+        AVAssetTrack *track = rec.soundTracks[source];
+        if (volume <= 0 || (id)track == NSNull.null) continue;
         CMTimeRange whole = track.timeRange;
         // A volume above 1 is a second copy on top, which mixes the same everywhere.
         for (double left = volume; left > 0.001; left -= 1) {
             AVMutableCompositionTrack *into = [all addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
             AVMutableAudioMixInputParameters *level = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:into];
             float gain = (float)MIN(left, 1);
-            double at = 0;
+            CMTime at = CMTimeMake(0, 48000); // Counted in whole samples, so that the fades of two cuts never overlap
             for (NSArray<NSNumber *> *cut in doc.cuts) {
-                double from = cut[0].doubleValue, length = cut[1].doubleValue - from;
-                CMTimeRange wanted = CMTimeRangeMake(CMTimeMakeWithSeconds(from, 48000), CMTimeMakeWithSeconds(length, 48000));
+                CMTimeRange wanted = cut_range(cut);
                 CMTimeRange have = CMTimeRangeGetIntersection(wanted, whole);
                 if (CMTimeGetSeconds(have.duration) > 0.001) {
-                    CMTime start = CMTimeAdd(CMTimeMakeWithSeconds(at, 48000), CMTimeSubtract(have.start, wanted.start));
+                    CMTime start = CMTimeAdd(at, CMTimeSubtract(have.start, wanted.start));
                     [into insertTimeRange:have ofTrack:track atTime:start error:nil];
-                    double edge = MIN(fade, CMTimeGetSeconds(have.duration) / 2);
+                    double edge = MIN(FADE, CMTimeGetSeconds(have.duration) / 2);
                     CMTime e = CMTimeMakeWithSeconds(edge, 48000);
-                    [level setVolumeRampFromStartVolume:0 toEndVolume:gain timeRange:CMTimeRangeMake(start, e)];
-                    [level setVolumeRampFromStartVolume:gain toEndVolume:0
-                        timeRange:CMTimeRangeMake(CMTimeSubtract(CMTimeAdd(start, have.duration), e), e)];
+                    if (ramps) {
+                        [level setVolumeRampFromStartVolume:0 toEndVolume:gain timeRange:CMTimeRangeMake(start, e)];
+                        [level setVolumeRampFromStartVolume:gain toEndVolume:0
+                            timeRange:CMTimeRangeMake(CMTimeSubtract(CMTimeAdd(start, have.duration), e), e)];
+                    } else {
+                        [level setVolume:gain atTime:start];
+                    }
                 }
-                at += length;
+                at = CMTimeAdd(at, wanted.duration);
             }
             [levels addObject:level];
         }
@@ -830,8 +856,9 @@ static AVMutableComposition *soundtrack(CBWRec *rec, CBWDoc *doc, AVMutableAudio
 
 static CBWRec *g_rec;           // Main thread
 static uint64_t g_opening;      // Main thread: counts open and close, so late results are dropped
-static NSLock *g_lock;          // Guards the six below
+static NSLock *g_lock;          // Guards the seven below
 static CBWDoc *g_doc;
+static CBWRec *g_want_rec;      // Whose still is waiting
 static uint64_t g_session;      // Changes when the recording changes
 static BOOL g_want_still, g_draw_queued;
 static uint64_t g_want_frame, g_want_h;
@@ -898,10 +925,11 @@ static BOOL present(CBWRec *rec, CBWDoc *doc, uint64_t session, NSUInteger frame
     return YES;
 }
 
-static void draw_still(CBWRec *rec) {
+static void draw_still(void) {
     @autoreleasepool {
         [g_lock lock];
         BOOL wanted = g_want_still;
+        CBWRec *rec = g_want_rec;
         CBWDoc *doc = g_doc;
         uint64_t session = g_session, frame = g_want_frame, max_h = g_want_h;
         g_want_still = NO;
@@ -919,12 +947,13 @@ void cbw_studio_show(uint64_t frame, uint64_t max_h) {
     // Only one draw waits at a time, and it takes whatever was asked for last.
     [g_lock lock];
     g_want_still = YES;
+    g_want_rec = rec;
     g_want_frame = frame;
     g_want_h = max_h;
     BOOL queue = !g_draw_queued;
     g_draw_queued = YES;
     [g_lock unlock];
-    if (queue) dispatch_async(g_video, ^{ draw_still(rec); });
+    if (queue) dispatch_async(g_video, ^{ draw_still(); });
 }
 
 #pragma mark - Playing
@@ -949,7 +978,7 @@ static void start_clock(CBWRec *rec, CBWDoc *doc, uint64_t session, NSUInteger f
     g_play_h = max_h;
     double from = frame / doc.fps;
     AVMutableAudioMix *mix = nil;
-    AVMutableComposition *sound = soundtrack(rec, doc, &mix);
+    AVMutableComposition *sound = soundtrack(rec, doc, YES, &mix);
     double sound_end = sound ? CMTimeGetSeconds(sound.duration) : 0;
     AVPlayer *player = nil;
     if (sound && from < sound_end - 0.05) {
@@ -1044,10 +1073,28 @@ uint64_t cbw_studio_frame(void) {
 
 #pragma mark - Opening
 
+// Only records of the right shape get through, so that a damaged file costs those records and nothing else.
+static NSArray *records(id list, NSUInteger numbers, BOOL named) {
+    NSMutableArray *good = [NSMutableArray array];
+    if (![list isKindOfClass:NSArray.class]) return good;
+    for (NSArray *one in list) {
+        if (![one isKindOfClass:NSArray.class] || one.count != numbers + named) continue;
+        BOOL ok = !named || [one[numbers] isKindOfClass:NSString.class];
+        for (NSUInteger i = 0; i < numbers; i++) ok = ok && isfinite(num(one[i], NAN));
+        if (ok) [good addObject:one];
+    }
+    return good;
+}
+
+static NSDictionary *checked_pointer(NSDictionary *d) {
+    return @{@"moves": records(d[@"moves"], 3, NO), @"clicks": records(d[@"clicks"], 4, NO), @"shapes": records(d[@"shapes"], 1, YES)};
+}
+
 // The recorder appends the pointer to a log as it goes, and only writes pointer.json at a normal end.
 static NSDictionary *pointer_from_log(NSString *folder) {
     NSData *data = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"pointer.log"]];
     if (!data) return nil;
+    NSSet *known = [NSSet setWithObjects:@"arrow", @"text", @"hand", @"cross", @"resize_h", @"resize_v", @"grab", @"other", nil];
     NSMutableArray *moves = [NSMutableArray array], *clicks = [NSMutableArray array], *shapes = [NSMutableArray array];
     const char *bytes = data.bytes;
     size_t start = 0;
@@ -1061,9 +1108,14 @@ static NSDictionary *pointer_from_log(NSString *folder) {
             double t, x, y;
             int button;
             char name[16];
-            if (sscanf(line, "m %lf %lf %lf", &t, &x, &y) == 3 && isfinite(t + x + y)) [moves addObject:@[@(t), @(x), @(y)]];
-            else if (sscanf(line, "c %lf %lf %lf %d", &t, &x, &y, &button) == 4 && isfinite(t + x + y)) [clicks addObject:@[@(t), @(x), @(y), @(button)]];
-            else if (sscanf(line, "s %lf %15s", &t, name) == 2 && isfinite(t)) [shapes addObject:@[@(t), @(name)]];
+            if (sscanf(line, "m %lf %lf %lf", &t, &x, &y) == 3 && isfinite(t) && isfinite(x) && isfinite(y))
+                [moves addObject:@[@(t), @(x), @(y)]];
+            else if (sscanf(line, "c %lf %lf %lf %d", &t, &x, &y, &button) == 4 && isfinite(t) && isfinite(x) && isfinite(y))
+                [clicks addObject:@[@(t), @(x), @(y), @(button)]];
+            else if (sscanf(line, "s %lf %15s", &t, name) == 2 && isfinite(t)) {
+                NSString *shape = [NSString stringWithUTF8String:name]; // Nil when the bytes are not text
+                [shapes addObject:@[@(t), shape && [known containsObject:shape] ? shape : @"other"]];
+            }
         }
         start = i + 1;
     }
@@ -1073,8 +1125,8 @@ static NSDictionary *pointer_from_log(NSString *folder) {
 static NSDictionary *pointer_of(NSString *folder) {
     NSString *path = [folder stringByAppendingPathComponent:@"pointer.json"];
     NSDictionary *d = read_json(path);
-    if ([d isKindOfClass:NSDictionary.class]) return d;
-    d = pointer_from_log(folder) ?: @{@"moves": @[], @"clicks": @[], @"shapes": @[]};
+    if ([d isKindOfClass:NSDictionary.class]) return checked_pointer(d);
+    d = pointer_from_log(folder) ?: checked_pointer(@{});
     [[NSJSONSerialization dataWithJSONObject:d options:0 error:nil] writeToFile:path options:NSDataWritingWithoutOverwriting error:nil];
     return d;
 }
@@ -1097,10 +1149,11 @@ static CBWRec *load(NSString *folder, NSDictionary **info_out, NSString **why) {
     rec.h = num(info[@"h"], 0);
     rec.scale = clampd(num(info[@"scale"], 1), 0.5, 4);
     rec.seconds = num(info[@"seconds"], 0);
+    if (rec.seconds > 1e6) rec.seconds = 0;
     rec.screen = [NSURL fileURLWithPath:in(@"screen.mov")];
     double end = 0;
     rec.screenTimes = [files fileExistsAtPath:rec.screen.path] ? frame_times(rec.screen, &end) : nil;
-    if (!rec.screenTimes || rec.w < 1 || rec.h < 1) {
+    if (!rec.screenTimes || rec.w < 1 || rec.h < 1 || rec.w > 16384 || rec.h > 16384) {
         *why = @"The screen video of this recording is missing or damaged.";
         return nil;
     }
@@ -1110,11 +1163,20 @@ static CBWRec *load(NSString *folder, NSDictionary **info_out, NSString **why) {
         if (rec.cameraTimes) rec.camera = [NSURL fileURLWithPath:camera];
     }
     rec.sounds = @[[NSURL fileURLWithPath:in(@"mic.mov")], [NSURL fileURLWithPath:in(@"system.mov")]];
+    NSMutableArray *assets = [NSMutableArray array], *tracks = [NSMutableArray array];
+    for (NSURL *url in rec.sounds) {
+        AVURLAsset *asset = asset_at(url);
+        AVAssetTrack *track = [files fileExistsAtPath:url.path] ? first_track(asset, AVMediaTypeAudio) : nil;
+        [assets addObject:asset];
+        [tracks addObject:track ?: (id)NSNull.null];
+    }
+    rec.soundAssets = assets;
+    rec.soundTracks = tracks;
     if (rec.seconds <= 0) { // A crash: the files themselves say how long it is.
-        for (NSURL *url in rec.sounds) {
-            if (![files fileExistsAtPath:url.path]) continue;
-            AVAssetTrack *track = first_track(asset_at(url), AVMediaTypeAudio);
-            if (track) end = MAX(end, CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)));
+        for (AVAssetTrack *track in tracks) {
+            if ((id)track == NSNull.null) continue;
+            double last = CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange));
+            if (last > end && last < 1e6) end = last;
         }
         rec.seconds = end;
         NSMutableDictionary *fixed = [info mutableCopy];
@@ -1134,6 +1196,7 @@ static void forget(void) {
     g_doc = nil;
     g_session++;
     g_want_still = NO;
+    g_want_rec = nil;
     [g_lock unlock];
     CVPixelBufferRelease(g_latest);
     g_latest = NULL;
@@ -1213,6 +1276,7 @@ void cbw_studio_make_strip(uint64_t pictures, uint64_t height) {
             if (w > 32768) return;
             NSMutableData *data = [NSMutableData dataWithLength:w * h * 4];
             CGContextRef c = CGBitmapContextCreate(data.mutableBytes, w, h, 8, w * 4, srgb(), (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+            if (!data || !c) return CGContextRelease(c);
             CGContextSetRGBFillColor(c, 0, 0, 0, 1);
             CGContextFillRect(c, CGRectMake(0, 0, w, h));
             CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
@@ -1256,6 +1320,47 @@ static CBWExport *g_export; // Main thread; nil when none is running
 
 static void progress(double done) { finish(@{@"kind": @"progress", @"done": @(clampd(done, 0, 1))}); }
 
+// A copy of some stereo float sound, faded in and out at the edges of the cuts. `ends` holds where each cut ends, in
+// samples. A copy, because the reader may hand out memory in several pieces or that it still uses. NULL when the
+// sound is not what was asked for, or there is no memory.
+static CMSampleBufferRef new_faded(CMSampleBufferRef s, const int64_t *ends, size_t count, size_t *cut) {
+    CMAudioFormatDescriptionRef format = CMSampleBufferGetFormatDescription(s);
+    const AudioStreamBasicDescription *f = format ? CMAudioFormatDescriptionGetStreamBasicDescription(format) : NULL;
+    CMBlockBufferRef from = CMSampleBufferGetDataBuffer(s);
+    CMItemCount n = CMSampleBufferGetNumSamples(s);
+    CMTime time = CMSampleBufferGetPresentationTimeStamp(s);
+    if (!f || f->mFormatID != kAudioFormatLinearPCM || !(f->mFormatFlags & kAudioFormatFlagIsFloat) ||
+        (f->mFormatFlags & (kAudioFormatFlagIsNonInterleaved | kAudioFormatFlagIsBigEndian)) ||
+        f->mChannelsPerFrame != 2 || f->mBitsPerChannel != 32 || f->mBytesPerFrame != 8 || !from || n <= 0 ||
+        !CMTIME_IS_NUMERIC(time) || !count) return NULL;
+    size_t length = (size_t)n * 8;
+    if (CMBlockBufferGetDataLength(from) != length) return NULL;
+    CMBlockBufferRef own = NULL;
+    char *bytes = NULL;
+    size_t together = 0;
+    if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, length, kCFAllocatorDefault, NULL, 0, length,
+                                           kCMBlockBufferAssureMemoryNowFlag, &own) != noErr) return NULL;
+    if (CMBlockBufferGetDataPointer(own, 0, &together, NULL, &bytes) != noErr || together != length ||
+        CMBlockBufferCopyDataBytes(from, 0, length, bytes) != noErr) {
+        CFRelease(own);
+        return NULL;
+    }
+    float *samples = (float *)bytes;
+    int64_t at = CMTimeConvertScale(time, 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+    double fade = FADE * 48000;
+    for (CMItemCount i = 0; i < n; i++, at++) {
+        while (*cut + 1 < count && at >= ends[*cut]) ++*cut;
+        int64_t start = *cut ? ends[*cut - 1] : 0;
+        double gain = clampd(MIN(at - start + 0.5, ends[*cut] - at - 0.5) / fade, 0, 1);
+        samples[i * 2] *= (float)gain;
+        samples[i * 2 + 1] *= (float)gain;
+    }
+    CMSampleBufferRef result = NULL;
+    if (CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, own, format, n, time, NULL, &result) != noErr) result = NULL;
+    CFRelease(own);
+    return result;
+}
+
 static NSString *why_it_failed(NSError *error, NSString *folder) {
     for (NSError *e = error; e; e = e.userInfo[NSUnderlyingErrorKey]) {
         if (([e.domain isEqual:AVFoundationErrorDomain] && e.code == AVErrorDiskFull) ||
@@ -1297,6 +1402,8 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
             AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2},
         AVVideoCompressionPropertiesKey: @{AVVideoAverageBitRateKey: @(rate), AVVideoMaxKeyFrameIntervalKey: @((int)(doc.fps * 2)),
             AVVideoExpectedSourceFrameRateKey: @(doc.fps),
+            // Without this a 4K film takes longer to write than to watch; at these bit rates text looks the same.
+            (__bridge NSString *)kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality: @YES,
             AVVideoProfileLevelKey: hevc ? (__bridge NSString *)kVTProfileLevel_HEVC_Main_AutoLevel : AVVideoProfileLevelH264HighAutoLevel}};
     if (![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo]) return @"This Mac cannot make a video of that size.";
     AVAssetWriterInput *video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
@@ -1307,17 +1414,16 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
 
     double total = doc.count / doc.fps;
     AVMutableAudioMix *mix = nil;
-    AVMutableComposition *sound = soundtrack(rec, doc, &mix);
+    AVMutableComposition *sound = soundtrack(rec, doc, NO, &mix);
     AVAssetReader *listener = nil;
     AVAssetReaderAudioMixOutput *samples = nil;
     AVAssetWriterInput *audio = nil;
     if (sound) {
         listener = [AVAssetReader assetReaderWithAsset:sound error:&error];
         samples = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:[sound tracksWithMediaType:AVMediaTypeAudio] audioSettings:@{
-            AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @48000, AVNumberOfChannelsKey: @2, AVLinearPCMBitDepthKey: @16,
-            AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO}];
+            AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @48000, AVNumberOfChannelsKey: @2, AVLinearPCMBitDepthKey: @32,
+            AVLinearPCMIsFloatKey: @YES, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO}];
         samples.audioMix = mix;
-        samples.alwaysCopiesSampleData = NO;
         listener.timeRange = CMTimeRangeMake(kCMTimeZero, CMTimeMakeWithSeconds(total, 48000));
         if (!listener || ![listener canAddOutput:samples]) return @"The sound of this recording cannot be read.";
         [listener addOutput:samples];
@@ -1332,6 +1438,14 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
 
     CBWSource *source = [[CBWSource alloc] initWithRec:rec];
     CVPixelBufferPoolRef pool = new_pool(doc.w, doc.h);
+    NSMutableData *ends = [NSMutableData data];
+    int64_t end = 0;
+    for (NSArray<NSNumber *> *cut in doc.cuts) {
+        end += cut_range(cut).duration.value;
+        [ends appendBytes:&end length:sizeof end];
+    }
+    __block size_t at_cut = 0;
+    __block BOOL sound_broke = NO;
     dispatch_group_t group = dispatch_group_create();
     dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
     dispatch_queue_t video_queue = dispatch_queue_create("cbw.studio.export.video", attr);
@@ -1384,7 +1498,13 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
             if (audio_done) return;
             while (audio.readyForMoreMediaData) @autoreleasepool {
                 CMSampleBufferRef s = atomic_load(&job->stop) || atomic_load(&job->cancel) ? NULL : [samples copyNextSampleBuffer];
-                BOOL ok = s && [audio appendSampleBuffer:s];
+                CMSampleBufferRef faded_copy = NULL;
+                if (s && CMSampleBufferGetNumSamples(s)) {
+                    faded_copy = new_faded(s, ends.bytes, ends.length / sizeof(int64_t), &at_cut);
+                    if (!faded_copy) sound_broke = YES;
+                }
+                BOOL ok = s && !sound_broke && (!faded_copy || [audio appendSampleBuffer:faded_copy]);
+                if (faded_copy) CFRelease(faded_copy);
                 if (s) CFRelease(s);
                 if (!ok) {
                     audio_done = YES;
@@ -1407,11 +1527,17 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
     });
     dispatch_sync(audio_queue, ^{ audio_done = YES; });
     CVPixelBufferPoolRelease(pool);
+    // Sound that stops half way must not pass for a finished film.
+    if (listener.status == AVAssetReaderStatusFailed) sound_broke = YES;
     [listener cancelReading];
 
     if (atomic_load(&job->cancel)) {
         [writer cancelWriting];
         return @"";
+    }
+    if (sound_broke) {
+        [writer cancelWriting];
+        return @"The sound of this recording cannot be read.";
     }
     if (writer.status != AVAssetWriterStatusWriting || written < doc.count) {
         NSString *why = why_it_failed(writer.error, folder);
@@ -1425,43 +1551,142 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
     return writer.status == AVAssetWriterStatusCompleted ? nil : why_it_failed(writer.error, folder);
 }
 
+// ImageIO keeps every picture of an animation in memory until the end, so it is only asked for one at a time: it picks
+// the palette and compresses, and the picture is moved from its small file into the long one.
+// Appends the frame at (x, y) with its delay in hundredths of a second.
+static BOOL append_gif_frame(FILE *file, CGImageRef image, size_t x, size_t y, unsigned delay) {
+    NSMutableData *one = [NSMutableData data];
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)one, CFSTR("com.compuserve.gif"), 1, NULL);
+    if (!to) return NO;
+    CGImageDestinationAddImage(to, image, NULL);
+    BOOL made = CGImageDestinationFinalize(to);
+    CFRelease(to);
+    const uint8_t *p = one.bytes;
+    size_t n = one.length, i = 13;
+    if (!made || n < 14) return NO;
+    const uint8_t *table = NULL;
+    unsigned bits = 0;
+    if (p[10] & 0x80) {
+        bits = p[10] & 7;
+        table = p + i;
+        i += (size_t)3 << (bits + 1);
+    }
+    int clear = -1; // The color that lets the picture before show through
+    while (i + 2 < n && p[i] == 0x21) { // Extensions
+        if (p[i + 1] == 0xF9 && i + 6 < n && (p[i + 3] & 1)) clear = p[i + 6];
+        for (i += 2; i < n && p[i]; i += p[i] + 1) {}
+        i++;
+    }
+    if (i + 10 >= n || p[i] != 0x2C) return NO;
+    const uint8_t *picture = p + i;
+    i += 10;
+    if (picture[9] & 0x80) {
+        bits = picture[9] & 7;
+        table = p + i;
+        i += (size_t)3 << (bits + 1);
+    }
+    size_t data = i;
+    for (i += 1; i < n && p[i]; i += p[i] + 1) {}
+    if (!table || i >= n) return NO;
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    uint8_t head[18] = {0x21, 0xF9, 4, 0x04 /* stays on screen */ | (clear >= 0), delay & 255, delay >> 8, clear >= 0 ? clear : 0, 0,
+                        0x2C, x & 255, x >> 8, y & 255, y >> 8, w & 255, w >> 8, h & 255, h >> 8,
+                        (uint8_t)(0x80 | (picture[9] & 0x40) | bits)};
+    fwrite(head, 1, sizeof head, file);
+    fwrite(table, 1, (size_t)3 << (bits + 1), file);
+    fwrite(p + data, 1, i + 1 - data, file);
+    return !ferror(file);
+}
+
+// The part of `now` that differs from `before`, or an empty rect.
+static CGRect changed_part(const uint32_t *now, const uint32_t *before, size_t w, size_t h) {
+    size_t x0 = w, x1 = 0, y0 = h, y1 = 0;
+    for (size_t y = 0; y < h; y++) {
+        const uint32_t *a = now + y * w, *b = before + y * w;
+        if (!memcmp(a, b, w * 4)) continue;
+        y0 = MIN(y0, y);
+        y1 = y + 1;
+        size_t x = 0, end = w;
+        while (a[x] == b[x]) x++;
+        while (a[end - 1] == b[end - 1]) end--;
+        x0 = MIN(x0, x);
+        x1 = MAX(x1, end);
+    }
+    return y1 ? CGRectMake(x0, y0, x1 - x0, y1 - y0) : CGRectZero;
+}
+
 static NSString *write_gif(CBWRec *rec, CBWDoc *doc, NSString *temp, CBWExport *job) {
     double total = doc.count / doc.fps, rate = MIN(doc.fps, 15);
     size_t w = MIN(doc.w, (size_t)960), h = (size_t)llround((double)doc.h * w / doc.w);
     NSUInteger n = (NSUInteger)MAX(1, ceil(total * rate - 1e-6));
     NSString *folder = temp.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
-    CGImageDestinationRef gif = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:temp], CFSTR("com.compuserve.gif"), n, NULL);
-    if (!gif) return why_it_failed(nil, folder);
-    CGImageDestinationSetProperties(gif, (__bridge CFDictionaryRef)@{(id)kCGImagePropertyGIFDictionary: @{(id)kCGImagePropertyGIFLoopCount: @0}});
+    FILE *file = fopen(temp.fileSystemRepresentation, "wbx");
+    if (!file) return why_it_failed([NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil], folder);
+    const uint8_t header[] = {'G', 'I', 'F', '8', '9', 'a', w & 255, w >> 8, h & 255, h >> 8, 0, 0, 0,
+        0x21, 0xFF, 11, 'N', 'E', 'T', 'S', 'C', 'A', 'P', 'E', '2', '.', '0', 3, 1, 0, 0, 0}; // Repeats for ever
+    fwrite(header, 1, sizeof header, file);
     CBWSource *source = [[CBWSource alloc] initWithRec:rec];
     CVPixelBufferPoolRef pool = new_pool(w, h);
+    // The picture being drawn, the one waiting to be written (which lasts longer while nothing changes), and the one
+    // written before it. Only what differs from that one is stored.
+    NSMutableData *now = [NSMutableData dataWithLength:w * h * 4], *held = [NSMutableData dataWithLength:w * h * 4],
+                  *shown = [NSMutableData dataWithLength:w * h * 4], *cut = [NSMutableData dataWithLength:w * h * 4];
+    CGRect part = CGRectZero;
     double told = 0;
-    for (NSUInteger i = 0; i < n && !atomic_load(&job->cancel); i++) @autoreleasepool {
-        CVPixelBufferRef b = new_buffer(pool);
-        if (!b) break;
-        [[source draw:doc index:(NSUInteger)llround(i * doc.fps / rate) into:b] waitUntilCompletedAndReturnError:nil];
-        CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
-        CGContextRef c = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(b), w, h, 8, CVPixelBufferGetBytesPerRow(b), srgb(),
-                                               (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
-        CGImageRef image = CGBitmapContextCreateImage(c);
+    unsigned long long start = 0;
+    BOOL ok = YES;
+    for (NSUInteger i = 0; i <= n && ok && !atomic_load(&job->cancel); i++) @autoreleasepool {
+        CGRect differs = CGRectZero;
+        if (i < n) {
+            CVPixelBufferRef b = new_buffer(pool);
+            if (!b) { ok = NO; break; }
+            BOOL drew = [[source draw:doc index:(NSUInteger)llround(i * doc.fps / rate) into:b] waitUntilCompletedAndReturnError:nil] != nil;
+            if (!drew || CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+                CVPixelBufferRelease(b);
+                ok = NO;
+                break;
+            }
+            const uint8_t *from = CVPixelBufferGetBaseAddress(b);
+            for (size_t y = 0; y < h; y++) memcpy((uint8_t *)now.mutableBytes + y * w * 4, from + y * CVPixelBufferGetBytesPerRow(b), w * 4);
+            CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+            CVPixelBufferRelease(b);
+            differs = i ? changed_part(now.bytes, held.bytes, w, h) : CGRectMake(0, 0, w, h);
+            if (CGRectIsEmpty(differs)) continue;
+        }
         // Delays are whole hundredths of a second; rounding the running total keeps the length right.
-        double delay = (llround((i + 1) * 100 / rate) - llround(i * 100 / rate)) / 100.0;
-        CGImageDestinationAddImage(gif, image, (__bridge CFDictionaryRef)@{(id)kCGImagePropertyGIFDictionary: @{
-            (id)kCGImagePropertyGIFDelayTime: @(delay), (id)kCGImagePropertyGIFUnclampedDelayTime: @(delay)}});
-        CGImageRelease(image);
-        CGContextRelease(c);
-        CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
-        CVPixelBufferRelease(b);
+        unsigned long long end = (unsigned long long)llround(MIN(i, n) * 100 / rate);
+        if (i) {
+            size_t pw = (size_t)part.size.width, ph = (size_t)part.size.height, px = (size_t)part.origin.x, py = (size_t)part.origin.y;
+            uint32_t *to = cut.mutableBytes;
+            for (size_t y = py; y < py + ph; y++) {
+                const uint32_t *a = (const uint32_t *)held.bytes + y * w, *b = (const uint32_t *)shown.bytes + y * w;
+                for (size_t x = px; x < px + pw; x++) *to++ = a[x] == b[x] ? 0 : a[x] | 0xff000000;
+            }
+            CGContextRef c = CGBitmapContextCreate(cut.mutableBytes, pw, ph, 8, pw * 4, srgb(),
+                                                   (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+            CGImageRef image = CGBitmapContextCreateImage(c);
+            ok = append_gif_frame(file, image, px, py, (unsigned)MIN(end - start, 65535ull));
+            CGImageRelease(image);
+            CGContextRelease(c);
+        }
+        start = end;
+        part = differs;
+        NSMutableData *free_one = shown;
+        shown = held;
+        held = now;
+        now = free_one;
         if (CACurrentMediaTime() - told > 0.1) {
             told = CACurrentMediaTime();
-            progress(0.8 * (i + 1) / n);
+            progress(0.99 * i / n);
         }
     }
     CVPixelBufferPoolRelease(pool);
-    BOOL ok = !atomic_load(&job->cancel) && CGImageDestinationFinalize(gif);
-    CFRelease(gif);
+    fputc(0x3B, file);
+    ok = ok && !ferror(file);
+    int error = errno;
+    if (fclose(file)) ok = NO, error = errno;
     if (atomic_load(&job->cancel)) return @"";
-    return ok ? nil : why_it_failed(nil, folder);
+    return ok ? nil : why_it_failed(error == ENOSPC || error == EDQUOT ? [NSError errorWithDomain:NSPOSIXErrorDomain code:error userInfo:nil] : nil, folder);
 }
 
 void cbw_studio_export(const uint8_t *path, uint64_t len, uint32_t kind) {

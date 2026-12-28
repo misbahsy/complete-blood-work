@@ -200,7 +200,7 @@ static void write_fixture(NSString *folder, double seconds, size_t w, size_t h, 
     [ticks enumerateIndexesUsingBlock:^(NSUInteger i, __unused BOOL *stop) { [times addObject:@(i / fps)]; }];
     write_video(in(@"screen.mov"), w, h, times, seconds, NO, crashed);
     NSMutableArray *camera = [NSMutableArray array];
-    for (long i = 0; i < (long)(seconds * 30); i++) [camera addObject:@(i / 30.0)];
+    for (long i = 0; i < (long)(seconds * MIN(fps, 30)); i++) [camera addObject:@(i / MIN(fps, 30))];
     write_video(in(@"camera.mov"), 640, 480, camera, seconds, YES, crashed);
     write_sound(in(@"mic.mov"), seconds, NO, crashed);
     write_sound(in(@"system.mov"), seconds, YES, crashed);
@@ -405,11 +405,23 @@ static CGRect changed(Shot a, Shot b) {
     return CGRectMake(x0, y0, x1 - x0, y1 - y0);
 }
 
-__unused static uint64_t footprint(void) {
+static uint64_t footprint(void) {
     task_vm_info_data_t info;
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     CHECK(task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS);
     return info.phys_footprint;
+}
+
+static uint64_t g_peak;
+
+static dispatch_source_t watch_memory(void) {
+    g_peak = footprint();
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                 dispatch_queue_create("memory", DISPATCH_QUEUE_SERIAL)); // One writer of g_peak
+    dispatch_source_set_timer(t, DISPATCH_TIME_NOW, NSEC_PER_SEC / 20, 0);
+    dispatch_source_set_event_handler(t, ^{ g_peak = MAX(g_peak, footprint()); });
+    dispatch_resume(t);
+    return t;
 }
 
 #pragma mark - Tests
@@ -426,9 +438,17 @@ static void test_open(void) {
     NSDictionary *opened = wait_for(@"opened", 20);
     CHECK([opened[@"folder"] isEqual:g_fixture] && [opened[@"info"][@"w"] intValue] == 1280);
     CHECK([opened[@"pointer"][@"moves"] count] > 100);
+    // Uneven frames are all found: six seconds at 30 a second, less the missed ones and the still stretch.
+    const double *times = g_rec.screenTimes.bytes;
+    size_t n = g_rec.screenTimes.length / sizeof(double);
+    CHECK(n > 120 && n < 170 && times[0] == 0 && fabs(times[n - 1] - 179 / 30.0) < 0.001);
+    double gap = 0;
+    for (size_t i = 1; i < n; i++) gap = MAX(gap, times[i] - times[i - 1]);
+    CHECK(gap > 0.7); // Nothing was drawn during the still second
     float peaks[600];
     CHECK(cbw_studio_peaks(peaks, 600) == 600);
-    CHECK(peaks[105] > 0.4f && peaks[505] > 0.4f && peaks[150] < 0.1f); // Beeps at whole seconds
+    // Beeps of 0.6 at whole seconds.
+    CHECK(fabsf(peaks[105] - 0.6f) < 0.1f && fabsf(peaks[505] - 0.6f) < 0.1f && fabsf(peaks[150] - 0.05f) < 0.02f);
 
     cbw_studio_make_strip(8, 40);
     NSDictionary *strip = wait_for(@"strip", 20);
@@ -437,6 +457,33 @@ static void test_open(void) {
     CHECK(cbw_studio_take_strip(pixels.mutableBytes, pixels.length) == pixels.length);
     const uint8_t *p = (const uint8_t *)pixels.bytes + (20 * 512 + 40) * 4;
     CHECK(p[0] > 180 && p[3] == 255);
+}
+
+static void test_frame_at_or_before(void) {
+    CBWVideo *video = [[CBWVideo alloc] initWithURL:g_rec.screen times:g_rec.screenTimes];
+    const double *times = g_rec.screenTimes.bytes;
+    size_t n = g_rec.screenTimes.length / sizeof(double);
+    CBWVideo *fresh = [[CBWVideo alloc] initWithURL:g_rec.screen times:g_rec.screenTimes];
+    // Jumping back and forth gives the same picture as reading it afresh.
+    double asked[] = {0, 0.5, 0.51, 2.9, 1.01, 5.9, 2.5, 2.55, 0.2, 7};
+    for (int i = 0; i < 10; i++) {
+        size_t k = 0;
+        while (k + 1 < n && times[k + 1] <= asked[i] + 0.0005) k++;
+        CVPixelBufferRef got = [video frameAt:asked[i]];
+        CVPixelBufferRetain(got);
+        fresh = [[CBWVideo alloc] initWithURL:g_rec.screen times:g_rec.screenTimes];
+        CVPixelBufferRef want = [fresh frameAt:times[k]];
+        CHECK(got && want);
+        CIImage *a = [CIImage imageWithCVPixelBuffer:got], *b = [CIImage imageWithCVPixelBuffer:want];
+        CGImageRef ia = [ci_context() createCGImage:a fromRect:a.extent], ib = [ci_context() createCGImage:b fromRect:b.extent];
+        Shot pa = shot_of(ia), pb = shot_of(ib);
+        CHECK(difference(pa, pb) < 0.05);
+        free(pa.p);
+        free(pb.p);
+        CGImageRelease(ia);
+        CGImageRelease(ib);
+        CVPixelBufferRelease(got);
+    }
 }
 
 static void test_bad_input(void) {
@@ -490,7 +537,6 @@ static void test_drawing(void) {
     CHECK(off(at(p, 640, CY - 2), 0xe4e4e9) > 60);
     NEAR(at(p, 640, CY + 2), 0xe4e4e9, 5);
     CHECK(off(at(p, CX + 2, CY + 2), 0xff00ff) > 60);            // Rounded away
-    NEAR(at(p, CX + 9, CY + 1), at(p, CX + 9, CY + 1), 0);
     CHECK(off(at(p, CX + CW - 3, CY + CH - 3), 0x00c000) > 60);
     for (int i = 0; i < 6; i++) { // Colors come through as recorded
         CGRect r = patch_rect(i);
@@ -632,6 +678,12 @@ static void test_drawing(void) {
     p = draw_row(look, row);
     NEAR(at(p, mx - radius + 8, my), 0x3060d0, 8);
     NEAR(at(p, mx - radius + 6, my - radius + 6), 0x3060d0, 8); // Square now
+    free(p.p);
+    // A half faded card is halfway to the background.
+    row[11] = 0.5f;
+    p = draw_row(look, row);
+    uint32_t behind = at(without, CX - 4, 360), middle = at(p, CX + 2, 360);
+    CHECK(abs((int)(middle >> 8 & 255) - (int)(0xec + (behind >> 8 & 255)) / 2) < 12);
     free(p.p);
     // A hidden card leaves the background and the camera.
     row[11] = 0;
@@ -789,6 +841,15 @@ static void test_export(void) {
     NSString *sync = [out stringByAppendingPathComponent:@"sync.mp4"];
     export_to(sync, 1);
     wait_for(@"exported", 30);
+    for (int i = 0; i < 4; i++) {
+        uint64_t frame = (uint64_t[]){4, 59, 61, 113}[i];
+        Shot shown = still(frame, 0), written = film_frame(sync, (frame + 0.1) / fps);
+        double d = difference(shown, written);
+        printf("frame %llu: preview and HEVC film differ by %.2f of 255\n", frame, d);
+        CHECK(d < 2.5);
+        free(shown.p);
+        free(written.p);
+    }
     BOOL lit = NO;
     for (size_t i = 0; i < n; i++) @autoreleasepool {
         Shot p = film_frame(sync, (i + 0.5) / fps);
@@ -802,7 +863,7 @@ static void test_export(void) {
     read_samples([NSURL fileURLWithPath:sync], 48000, ^(const float *s, size_t count, size_t start) {
         for (size_t i = 0; i < count; i++) {
             double t = (start + i) / 48000.0;
-            if (fabsf(s[i]) > 0.2f && t > quiet_until) {
+            if (fabsf(s[i * 2]) > 0.2f && t > quiet_until) {
                 [beeps addObject:@(t)];
                 quiet_until = t + 0.3;
             }
@@ -845,9 +906,16 @@ static void test_export(void) {
     }
     printf("gif: %zu pictures, %.2f s, %.0f KB\n", CGImageSourceGetCount(g), length, [done[@"bytes"] doubleValue] / 1024);
     CHECK(fabs(length - 3.8) < 0.07);
+    // Pictures that only store what changed still add up to the whole.
     CGImageRef first = CGImageSourceCreateImageAtIndex(g, 20, NULL);
     Shot frame = shot_of(first);
     save_png(frame, in_dir(@"gif.png"));
+    CHECK(set(look, r, n * CBW_STUDIO_ROW) == 1);
+    Shot drawn = still(40, 540);
+    double d = difference(frame, drawn);
+    printf("gif picture 20 differs from the preview by %.2f of 255\n", d);
+    CHECK(d < 5);
+    free(drawn.p);
     free(frame.p);
     CGImageRelease(first);
     CFRelease(g);
@@ -864,6 +932,144 @@ static void test_export(void) {
     wait_for(@"exported", 30);
     open_folder(g_fixture);
     wait_for(@"opened", 20);
+    // So is opening another one.
+    CHECK(set(look, r, n * CBW_STUDIO_ROW) == 1);
+    export_to([out stringByAppendingPathComponent:@"reopened.mp4"], 1);
+    open_folder(g_fixture);
+    BOOL opened = NO, exported = NO;
+    while (!opened || !exported) {
+        NSDictionary *result = next_result(30);
+        CHECK(result && ![result[@"kind"] isEqual:@"failed"]);
+        opened = opened || [result[@"kind"] isEqual:@"opened"];
+        exported = exported || [result[@"kind"] isEqual:@"exported"];
+    }
+    CHECK(fabs(seconds_of([out stringByAppendingPathComponent:@"reopened.mp4"]) - 3.8) < 0.001);
+}
+
+// The loudest step between two neighboring samples, and the loudest sample.
+static void loudness(NSString *path, double *step, double *peak) {
+    __block float last = 0, s_max = 0, p_max = 0;
+    read_samples([NSURL fileURLWithPath:path], 48000, ^(const float *s, size_t n, __unused size_t start) {
+        for (size_t i = 0; i < n; i++) {
+            s_max = MAX(s_max, fabsf(s[i * 2] - last));
+            p_max = MAX(p_max, MAX(fabsf(s[i * 2]), fabsf(s[i * 2 + 1])));
+            last = s[i * 2];
+        }
+    });
+    *step = s_max;
+    *peak = p_max;
+}
+
+static void test_sound(void) {
+    // Only the hum, cut into many uneven pieces, one of them past the end.
+    NSMutableArray *cuts = [NSMutableArray array];
+    for (int i = 0; i < 40; i++) [cuts addObject:@[@(i / 7.0 + 0.0013), @(i / 7.0 + 0.0891)]];
+    [cuts addObject:@[@5.9, @6.4]];
+    NSMutableData *rows = plain_rows(cuts, 30);
+    NSMutableDictionary *look = plain_look(320, 180, 30, cuts);
+    look[@"mic"] = @0;
+    for (int volume = 1; volume <= 2; volume++) {
+        look[@"system"] = @(volume);
+        CHECK(set(look, rows.bytes, rows.length / sizeof(float)) == 1);
+        NSString *out = in_dir([NSString stringWithFormat:@"hum%d.mp4", volume]);
+        export_to(out, 0);
+        wait_for(@"exported", 30);
+        double step, peak;
+        loudness(out, &step, &peak);
+        printf("volume %d: peak %.3f, largest step %.4f\n", volume, peak, step);
+        // A 220 Hz hum at 0.05 moves 0.0014 a sample at most; a hard cut would jump by up to 0.1.
+        CHECK(fabs(peak - 0.05 * volume) < 0.006 * volume && step < 0.004 * volume);
+    }
+}
+
+// Sound handed over in two separate pieces of memory, with one sample pair across the join.
+static void test_fade_pieces(void) {
+    enum { N = 1000, SPLIT = 8 * 500 + 3 };
+    static float all[N * 2];
+    for (int i = 0; i < N * 2; i++) all[i] = 0.5f;
+    CMBlockBufferRef block = NULL;
+    CHECK(CMBlockBufferCreateEmpty(NULL, 2, 0, &block) == noErr);
+    size_t sizes[2] = {SPLIT, sizeof all - SPLIT};
+    char *memory[2];
+    for (int i = 0; i < 2; i++) {
+        memory[i] = malloc(sizes[i]);
+        memcpy(memory[i], (char *)all + (i ? SPLIT : 0), sizes[i]);
+        CHECK(CMBlockBufferAppendMemoryBlock(block, memory[i], sizes[i], kCFAllocatorNull, NULL, 0, sizes[i], 0) == noErr);
+    }
+    CHECK(!CMBlockBufferIsRangeContiguous(block, 0, sizeof all));
+    AudioStreamBasicDescription f = {48000, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, 8, 1, 8, 2, 32, 0};
+    CMAudioFormatDescriptionRef format = NULL;
+    CHECK(CMAudioFormatDescriptionCreate(NULL, &f, 0, NULL, 0, NULL, NULL, &format) == noErr);
+    CMSampleBufferRef s = NULL;
+    CHECK(CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, format, N, CMTimeMake(0, 48000), NULL, &s) == noErr);
+    int64_t ends[2] = {500, 1000};
+    size_t cut = 0;
+    CMSampleBufferRef faded_copy = new_faded(s, ends, 2, &cut);
+    CHECK(faded_copy && CMSampleBufferGetNumSamples(faded_copy) == N);
+    static float got[N * 2];
+    CHECK(CMBlockBufferCopyDataBytes(CMSampleBufferGetDataBuffer(faded_copy), 0, sizeof got, got) == noErr);
+    CHECK(got[0] < 0.01f && got[499 * 2] < 0.01f && got[500 * 2] < 0.01f && got[999 * 2 + 1] < 0.01f);
+    CHECK(got[250 * 2] > 0.1f && got[250 * 2 + 1] == got[250 * 2]);
+    for (int i = 0; i < 2; i++) CHECK(!memcmp(memory[i], (char *)all + (i ? SPLIT : 0), sizes[i])); // The source is left alone
+    CFRelease(faded_copy);
+    CFRelease(s);
+    CFRelease(format);
+    // Anything but stereo floats is refused.
+    f = (AudioStreamBasicDescription){48000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 4, 1, 4, 2, 16, 0};
+    CHECK(CMAudioFormatDescriptionCreate(NULL, &f, 0, NULL, 0, NULL, NULL, &format) == noErr);
+    CHECK(CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, format, N, CMTimeMake(0, 48000), NULL, &s) == noErr);
+    CHECK(!new_faded(s, ends, 2, &cut));
+    CFRelease(s);
+    CFRelease(format);
+    CFRelease(block);
+    free(memory[0]);
+    free(memory[1]);
+}
+
+// Wrong types, impossible numbers and junk in the files of a recording.
+static void test_damaged(void) {
+    NSString *folder = in_dir(@"damaged.cbwrec");
+    [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:NO attributes:nil error:nil];
+    NSString *(^in)(NSString *) = ^(NSString *name) { return [folder stringByAppendingPathComponent:name]; };
+    CHECK([NSFileManager.defaultManager copyItemAtPath:[g_fixture stringByAppendingPathComponent:@"screen.mov"] toPath:in(@"screen.mov") error:nil]);
+    void (^put)(NSString *, NSString *) = ^(NSString *name, NSString *content) {
+        [content writeToFile:in(name) atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    };
+    for (NSString *info in @[@"[1,2]", @"{\"w\":\"wide\",\"h\":800}", @"{\"w\":1e300,\"h\":800}", @"{\"w\":NaN}"]) {
+        put(@"info.json", info);
+        open_folder(folder);
+        CHECK([next_result(10)[@"kind"] isEqual:@"failed"]);
+    }
+    put(@"info.json", @"{\"version\":\"x\",\"w\":1280,\"h\":800,\"scale\":\"two\",\"seconds\":1e300}");
+    put(@"mic.mov", @"junk");
+    put(@"camera.mov", @"junk");
+    put(@"pointer.json", @"{\"moves\":[[0,0.5,0.5],[1,\"a\",2],7,[1,2]],\"clicks\":\"no\",\"shapes\":[[0,\"hand\"],[1,5]]}");
+    open_folder(folder);
+    NSDictionary *opened = wait_for(@"opened", 20);
+    CHECK([opened[@"pointer"][@"moves"] count] == 1 && [opened[@"pointer"][@"clicks"] count] == 0 && [opened[@"pointer"][@"shapes"] count] == 1);
+    CHECK([opened[@"info"][@"seconds"] doubleValue] < 10);
+    CHECK([NSFileManager.defaultManager removeItemAtPath:in(@"pointer.json") error:nil]);
+    NSMutableData *log = [[@"m nan 1 1\nm 1 0.5 0.5\nc 1 inf 0 0\nc 1 0.5 0.5 1\ns 1 " dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+    static const char junk[] = "\xff\xfe\n\0\0\ns 2 grab\nm 3 0.1";
+    [log appendBytes:junk length:sizeof junk - 1];
+    [log writeToFile:in(@"pointer.log") atomically:YES];
+    open_folder(folder);
+    opened = wait_for(@"opened", 20);
+    NSDictionary *pointer = opened[@"pointer"];
+    CHECK([pointer[@"moves"] count] == 1 && [pointer[@"clicks"] count] == 1);
+    CHECK([pointer[@"shapes"] isEqual:(@[@[@1, @"other"], @[@2, @"grab"]])]);
+    float row[CBW_STUDIO_ROW];
+    plain_row(row, 1);
+    NSMutableDictionary *look = plain_look(640, 360, 30, @[@[@0, @1]]);
+    look[@"back"] = @[@-5, @1e12];
+    look[@"wallpaper"] = in(@"mic.mov");
+    row[6] = 1;
+    row[7] = 1e30f;
+    Shot p = draw_row(look, row);
+    CHECK(p.w == 640);
+    free(p.p);
+    look[@"cuts"] = @[@[@0, @1e300]];
+    CHECK(set(look, row, CBW_STUDIO_ROW) == 0);
 }
 
 static void run(NSString *tool, NSArray *args) {
@@ -892,6 +1098,9 @@ static void test_disk_full(void) {
 }
 
 static void test_play_and_scrub(void) {
+    open_folder(g_fixture);
+    wait_for(@"opened", 20);
+    dispatch_source_t memory = watch_memory();
     NSArray *cuts = @[@[@0.5, @1.5], @[@3.2, @4.2]];
     NSMutableData *rows = rich_rows(cuts, 30);
     NSDictionary *look = rich_look(1280, 720, 30, cuts);
@@ -963,6 +1172,11 @@ static void test_play_and_scrub(void) {
     cbw_studio_close();
     pump(0.3);
     CHECK(!cbw_studio_frame() && !next_result(0.1));
+    dispatch_source_cancel(memory);
+    printf("peak memory while playing and scrubbing %.0f MB\n", g_peak / 1e6);
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer) // Their own bookkeeping counts too
+    CHECK(g_peak < 700e6);
+#endif
 }
 
 static void test_crash_repair(void) {
@@ -994,7 +1208,222 @@ static void test_crash_repair(void) {
     CHECK(fabs(seconds_of(in_dir(@"silent.mp4")) - 1) < 0.001);
 }
 
-static void bench(__unused NSString *dir, __unused NSString *what) {}
+#pragma mark - Measuring
+
+// Ten minutes of 4K film from the big sample, over and over, to see whether memory grows.
+static void endurance(NSString *dir) {
+    open_folder([dir stringByAppendingPathComponent:@"big60.cbwrec"]);
+    wait_for(@"opened", 60);
+    NSArray *cuts = @[@[@0, @600]];
+    NSMutableData *rows = rich_rows(cuts, 60);
+    float *r = rows.mutableBytes;
+    for (size_t i = 0; i < rows.length / (CBW_STUDIO_ROW * sizeof(float)); i++) r[i * CBW_STUDIO_ROW] = (float)fmod(i / 60.0, 20);
+    CHECK(set(rich_look(3840, 2160, 60, cuts), r, rows.length / sizeof(float)) == 1);
+    NSString *out = [dir stringByAppendingPathComponent:@"endurance.mp4"];
+    unlink(out.fileSystemRepresentation);
+    printf("pid %d\n", getpid());
+    export_to(out, 1);
+    CFTimeInterval start = CACurrentMediaTime(), told = start;
+    double high = 0;
+    for (;;) {
+        NSDictionary *result = next_result(1);
+        high = MAX(high, footprint() / 1e6);
+        if ([result[@"kind"] isEqual:@"exported"]) break;
+        CHECK(![result[@"kind"] isEqual:@"failed"]);
+        if (CACurrentMediaTime() - told > 20) {
+            told = CACurrentMediaTime();
+            printf("%3.0f s: %.0f MB, highest %.0f MB\n", told - start, footprint() / 1e6, high);
+        }
+    }
+    printf("done in %.0f s, highest %.0f MB\n", CACurrentMediaTime() - start, high);
+    unlink(out.fileSystemRepresentation);
+}
+
+// A sample export and some of its frames, to look at.
+static void samples(NSString *dir) {
+    NSString *folder = [dir stringByAppendingPathComponent:@"look.cbwrec"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    if (![NSFileManager.defaultManager fileExistsAtPath:folder]) write_fixture(folder, 8, 2880, 1800, 30, NO);
+    open_folder(folder);
+    wait_for(@"opened", 60);
+    NSArray *cuts = @[@[@0, @8]];
+    NSMutableDictionary *look = rich_look(1920, 1080, 60, cuts);
+    NSMutableData *rows = rich_rows(cuts, 60);
+    CHECK(set(look, rows.bytes, rows.length / sizeof(float)) == 1);
+    NSString *out = [dir stringByAppendingPathComponent:@"sample.mp4"];
+    export_to(out, 0);
+    NSDictionary *done = wait_for(@"exported", 60);
+    printf("%s\n", [done[@"path"] UTF8String]);
+    double at_times[] = {1.0, 4.45, 5.3};
+    for (int i = 0; i < 3; i++) {
+        Shot p = film_frame(done[@"path"], at_times[i]);
+        save_png(p, [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"frame%d.png", i + 1]]);
+        free(p.p);
+    }
+    // Pieces at full size: the same text unzoomed and zoomed, a corner with its shadow, and the pointer.
+    struct { size_t w, h; } sizes[] = {{1920, 1080}, {3840, 2160}};
+    for (int k = 0; k < 2; k++) {
+        size_t w = sizes[k].w, h = sizes[k].h;
+        look = rich_look(w, h, 30, cuts);
+        for (int zoom = 1; zoom <= 2; zoom++) {
+            float one[CBW_STUDIO_ROW];
+            plain_row(one, 1);
+            one[1] = (float)zoom;
+            one[2] = 0.42f;
+            one[3] = 0.33f;
+            one[4] = 0.47f;
+            one[5] = 0.36f;
+            one[6] = 1.6f;
+            CHECK(set(look, one, CBW_STUDIO_ROW) == 1);
+            NSString *film = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%zu zoom %d.mp4", h, zoom]];
+            unlink(film.fileSystemRepresentation);
+            export_to(film, 1);
+            wait_for(@"exported", 60);
+            Shot p = film_frame(film, 0);
+            CGContextRef c = CGBitmapContextCreate(p.p, p.w, p.h, 8, p.w * 4, srgb(), (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+            CGImageRef whole = CGBitmapContextCreateImage(c);
+            CGRect pieces[] = {CGRectMake(w / 2 - 450, h / 2 - 250, 900, 500), CGRectMake(0, 0, 500, 300)};
+            for (int j = 0; j < (zoom == 1 ? 2 : 1); j++) {
+                CGImageRef part = CGImageCreateWithImageInRect(whole, pieces[j]);
+                Shot s = shot_of(part);
+                save_png(s, [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %zu zoom %d.png", j ? @"corner" : @"text", h, zoom]]);
+                free(s.p);
+                CGImageRelease(part);
+            }
+            CGImageRelease(whole);
+            CGContextRelease(c);
+            free(p.p);
+        }
+    }
+    look = rich_look(1080, 1920, 30, cuts);
+    // Every pointer shape, large, on a tall film with a plain wide card.
+    float row[CBW_STUDIO_ROW];
+    plain_row(row, 1);
+    row[1] = 3;
+    row[12] = 0.5f;
+    row[13] = 0.82f;
+    row[14] = 0.22f;
+    row[15] = 0.8f;
+    row[16] = 0.25f;
+    row[17] = 1;
+    Shot tall = draw_row(look, row);
+    save_png(tall, [dir stringByAppendingPathComponent:@"tall.png"]);
+    free(tall.p);
+    CIImage *sheet = [[CIImage imageWithColor:ci_color(0xd8d8de, 1)] imageByCroppingToRect:CGRectMake(0, 0, 700, 100)];
+    for (NSUInteger i = 0; i < 7; i++) {
+        CBWCursor *c = g_rec.cursors[i];
+        double k = 2.0 / c.perPoint * 1.6;
+        CIImage *p = resampled(c.image, k, k);
+        sheet = over(moved(p, 30 + i * 100.0, 50 - p.extent.size.height / 2), sheet);
+    }
+    CGImageRef image = [ci_context() createCGImage:sheet fromRect:CGRectMake(0, 0, 700, 100)];
+    Shot s = shot_of(image);
+    save_png(s, [dir stringByAppendingPathComponent:@"pointers.png"]);
+    free(s.p);
+    CGImageRelease(image);
+}
+
+// "speed": 1080p, 1440p and 4K from a 2880x1800 screen. "long": an hour, for memory and opening time. "look": samples.
+static void bench(NSString *dir, NSString *what) {
+    if ([what isEqual:@"look"]) return samples(dir);
+    if ([what isEqual:@"endurance"]) return endurance(dir);
+    BOOL hour = [what isEqual:@"long"];
+    NSString *folder = [dir stringByAppendingPathComponent:hour ? @"hour.cbwrec" : @"big60.cbwrec"];
+    double seconds = hour ? 3600 : 20;
+    if (![NSFileManager.defaultManager fileExistsAtPath:folder]) {
+        [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        CFTimeInterval a = CACurrentMediaTime();
+        write_fixture(folder, seconds, hour ? 640 : 2880, hour ? 400 : 1800, hour ? 5 : 60, NO);
+        printf("made the sample in %.0f s\n", CACurrentMediaTime() - a);
+    }
+    dispatch_source_t timer = watch_memory();
+    printf("memory at the start %.0f MB\n", footprint() / 1e6);
+    CFTimeInterval a = CACurrentMediaTime();
+    open_folder(folder);
+    wait_for(@"opened", 120);
+    printf("opened in %.2f s, %.0f MB\n", CACurrentMediaTime() - a, footprint() / 1e6);
+    NSArray *cuts = @[@[@0, @(seconds)]];
+    struct { size_t w, h; } sizes[] = {{1920, 1080}, {2560, 1440}, {3840, 2160}};
+    if (hour) {
+        NSDictionary *look = rich_look(1920, 1080, 60, cuts);
+        NSMutableData *rows = rich_rows(cuts, 60);
+        CHECK(set(look, rows.bytes, rows.length / sizeof(float)) == 1);
+        a = CACurrentMediaTime();
+        cbw_studio_make_strip(40, 60);
+        wait_for(@"strip", 120);
+        printf("strip in %.2f s\n", CACurrentMediaTime() - a);
+        a = CACurrentMediaTime();
+        for (int i = 0; i < 20; i++) free(still((uint64_t)(i * 9973 % 216000), 720).p);
+        printf("20 jumps, %.0f ms each, %.0f MB\n", (CACurrentMediaTime() - a) * 50, footprint() / 1e6);
+        cbw_studio_play(100000, 720);
+        pump(20);
+        cbw_studio_pause();
+        printf("after 20 s of playing %.0f MB, at frame %llu\n", footprint() / 1e6, cbw_studio_position());
+        NSString *out = [dir stringByAppendingPathComponent:@"hour.mp4"];
+        export_to(out, 1);
+        a = CACurrentMediaTime();
+        pump(0.1);
+        while (CACurrentMediaTime() - a < 60) next_result(1);
+        cbw_studio_cancel_export();
+        wait_for(@"cancelled", 30);
+        printf("60 s into exporting the hour: peak %.0f MB\n", g_peak / 1e6);
+        dispatch_source_cancel(timer);
+        return;
+    }
+    for (int k = 0; k < 3; k++) {
+        NSDictionary *look = rich_look(sizes[k].w, sizes[k].h, 60, cuts);
+        NSMutableData *rows = rich_rows(cuts, 60);
+        CHECK(set(look, rows.bytes, rows.length / sizeof(float)) == 1);
+        for (uint32_t kind = 0; kind < 2; kind++) {
+            NSString *out = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%zu %@.mp4", sizes[k].h, kind ? @"hevc" : @"h264"]];
+            g_peak = footprint();
+            a = CACurrentMediaTime();
+            unlink(out.fileSystemRepresentation);
+            export_to(out, kind);
+            NSDictionary *done = wait_for(@"exported", 600);
+            double took = CACurrentMediaTime() - a;
+            printf("%zup60 %s: %.1f s of film in %.1f s = %.2f x real time, %.1f MB, peak %.0f MB\n", sizes[k].h, kind ? "HEVC" : "H.264",
+                   seconds, took, seconds / took, [done[@"bytes"] doubleValue] / 1e6, g_peak / 1e6);
+        }
+        // Motion blur all through, which costs the most while the camera zooms.
+        float *r = rows.mutableBytes;
+        for (size_t i = 0; i < rows.length / (CBW_STUDIO_ROW * sizeof(float)); i++) r[i * CBW_STUDIO_ROW + 18] = 1;
+        CHECK(set(look, r, rows.length / sizeof(float)) == 1);
+        NSString *blurry = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%zu blur.mp4", sizes[k].h]];
+        unlink(blurry.fileSystemRepresentation);
+        a = CACurrentMediaTime();
+        export_to(blurry, 1);
+        wait_for(@"exported", 600);
+        printf("%zup60 HEVC with motion blur: %.2f x real time\n", sizes[k].h, seconds / (CACurrentMediaTime() - a));
+        // Playing at the size of the preview and at full size.
+        for (int full = 0; full < 2; full++) {
+            pump(3); // Lets the export's memory go first
+            g_peak = footprint();
+            cbw_studio_play(0, full ? 0 : 720);
+            wait_for(@"frame", 10);
+            uint64_t first = cbw_studio_position(), shown = 0, last = first;
+            a = CACurrentMediaTime();
+            while (CACurrentMediaTime() - a < 8) {
+                NSDictionary *r = next_result(1);
+                if ([r[@"kind"] isEqual:@"frame"] && cbw_studio_position() != last) shown++, last = cbw_studio_position();
+            }
+            double took = CACurrentMediaTime() - a;
+            cbw_studio_pause();
+            printf("playing %zup at %s: %.1f pictures a second, clock moved %.1f a second, peak %.0f MB\n", sizes[k].h,
+                   full ? "full size" : "720", shown / took, (last - first) / took, g_peak / 1e6);
+            pump(0.2);
+            while (next_result(0.05)) {}
+        }
+    }
+    pump(3);
+    g_peak = footprint();
+    a = CACurrentMediaTime();
+    unlink([dir stringByAppendingPathComponent:@"film.gif"].fileSystemRepresentation);
+    export_to([dir stringByAppendingPathComponent:@"film.gif"], 2);
+    NSDictionary *done = wait_for(@"exported", 600);
+    printf("GIF of %.0f s: %.1f s, %.1f MB, peak %.0f MB\n", seconds, CACurrentMediaTime() - a, [done[@"bytes"] doubleValue] / 1e6, g_peak / 1e6);
+    dispatch_source_cancel(timer);
+}
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -1025,11 +1454,11 @@ int main(int argc, char **argv) {
         write_fixture(g_fixture, 6, 1280, 800, 30, NO);
         printf("fixture %.1f s\n", CACurrentMediaTime() - start);
         struct { const char *name; void (*test)(void); } tests[] = {
-            {"open", test_open}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"export", test_export},
+            {"open", test_open}, {"frame at or before", test_frame_at_or_before}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"export", test_export}, {"sound", test_sound}, {"sound in pieces", test_fade_pieces}, {"damaged files", test_damaged},
             {"disk full", test_disk_full}, {"play and scrub", test_play_and_scrub}, {"crash repair", test_crash_repair}};
         // Drawing and the rest need the good recording open again after the failures.
         for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
-            if (i == 2) {
+            if (i == 3) {
                 open_folder(g_fixture);
                 wait_for(@"opened", 20);
             }
