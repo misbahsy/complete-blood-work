@@ -322,6 +322,7 @@ typedef struct { double from, to; } Span;
     CGDirectDisplayID display;
 
     SCStream *stream;
+    SCStream *soundStream; // Only when recording a window
     AVCaptureSession *micSession, *cameraSession;
     CMClockRef screenClock;
     dispatch_source_t ticker, pointerTimer, cursorTimer;
@@ -789,9 +790,8 @@ static double host_seconds(CMSampleBufferRef sample, CMClockRef clock) {
 }
 
 - (void)stream:(SCStream *)from didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
-    (void)from;
     if (!CMSampleBufferDataIsReady(sample)) return;
-    double host = host_seconds(sample, screenClock);
+    double host = host_seconds(sample, from && from == soundStream ? from.synchronizationClock : screenClock);
     if (type == SCStreamOutputTypeAudio) {
         NSData *samples = stereo_floats(sample);
         if (samples) [self sound:system samples:samples at:host];
@@ -830,8 +830,8 @@ static double host_seconds(CMSampleBufferRef sample, CMClockRef clock) {
 }
 
 - (void)stream:(SCStream *)from didStopWithError:(NSError *)error {
-    (void)from;
     dispatch_async(queue(), ^{
+        if (from && from == self->soundStream && error.code != SCStreamErrorUserStopped) return; // The picture goes on, with silence
         NSString *note = error.code == SCStreamErrorUserStopped ? @"Recording was stopped from the menu bar."
             : [NSString stringWithFormat:@"Recording stopped because macOS ended the screen capture. %@", error.localizedDescription];
         [self end:g_now() note:note];
@@ -914,7 +914,8 @@ static dispatch_source_t every(double seconds, dispatch_queue_t on, dispatch_blo
     if (cursorTimer) dispatch_source_cancel(cursorTimer);
     ticker = pointerTimer = cursorTimer = nil;
     [stream stopCaptureWithCompletionHandler:nil];
-    stream = nil;
+    [soundStream stopCaptureWithCompletionHandler:nil];
+    stream = soundStream = nil;
     AVCaptureSession *a = micSession, *b = cameraSession;
     micSession = cameraSession = nil;
     if (a || b) dispatch_async(device_queue(), ^{ [a stopRunning]; [b stopRunning]; });
@@ -1029,6 +1030,36 @@ static NSString *make_current(CbwRecording *r, NSString *folder) {
     return why;
 }
 
+// The whole screen's filter without this app, whose own sounds are not wanted either.
+static SCContentFilter *without_me(SCDisplay *display, SCShareableContent *content) {
+    NSMutableArray *mine = [NSMutableArray array];
+    for (SCRunningApplication *app in content.applications) if (app.processID == getpid()) [mine addObject:app];
+    return [[SCContentFilter alloc] initWithDisplay:display excludingApplications:mine exceptingWindows:@[]];
+}
+
+// A window's own capture only hears the app it belongs to, so the Mac's sound comes from a second one.
+static NSString *add_sound_stream(CbwRecording *r, SCShareableContent *content) {
+    SCDisplay *display = content.displays.firstObject;
+    if (!display) return @"The Mac sound could not be recorded.";
+    SCStreamConfiguration *config = [SCStreamConfiguration new];
+    config.width = config.height = 2;
+    config.minimumFrameInterval = CMTimeMake(1, 1);
+    config.capturesAudio = YES;
+    config.sampleRate = RATE;
+    config.channelCount = 2;
+    config.excludesCurrentProcessAudio = YES;
+    SCStream *stream = [[SCStream alloc] initWithFilter:without_me(display, content) configuration:config delegate:r];
+    if (![stream addStreamOutput:r type:SCStreamOutputTypeAudio sampleHandlerQueue:queue() error:nil]) return @"The Mac sound could not be recorded.";
+    r->soundStream = stream;
+    [stream startCaptureWithCompletionHandler:^(NSError *e) {
+        dispatch_async(queue(), ^{
+            if (r->ending || r->over) [stream stopCaptureWithCompletionHandler:nil];
+            else if (e) [r end:g_now() note:[NSString stringWithFormat:@"The Mac sound could not be recorded. %@", e.localizedDescription]];
+        });
+    }];
+    return nil;
+}
+
 // What can only be known once the shareable content is here.
 static void start_stream(CbwRecording *r, SCShareableContent *content, NSDictionary *setup) {
     SCContentFilter *filter = nil;
@@ -1045,9 +1076,7 @@ static void start_stream(CbwRecording *r, SCShareableContent *content, NSDiction
         NSUInteger index = [setup[@"screen"] unsignedIntegerValue];
         if (index < content.displays.count) {
             SCDisplay *display = content.displays[index];
-            NSMutableArray *mine = [NSMutableArray array];
-            for (SCRunningApplication *app in content.applications) if (app.processID == getpid()) [mine addObject:app];
-            filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:mine exceptingWindows:@[]];
+            filter = without_me(display, content);
             CGRect all = CGRectMake(0, 0, display.frame.size.width, display.frame.size.height);
             points = [setup[@"w"] doubleValue] > 0
                 ? CGRectIntersection(all, CGRectMake([setup[@"x"] doubleValue], [setup[@"y"] doubleValue], [setup[@"w"] doubleValue], [setup[@"h"] doubleValue]))
@@ -1081,7 +1110,7 @@ static void start_stream(CbwRecording *r, SCShareableContent *content, NSDiction
     config.ignoreShadowsSingleWindow = YES;
     config.queueDepth = 8;
     config.captureResolution = SCCaptureResolutionBest;
-    config.capturesAudio = r->wantSystem;
+    config.capturesAudio = r->wantSystem && !window;
     config.sampleRate = RATE;
     config.channelCount = 2;
     config.excludesCurrentProcessAudio = YES;
@@ -1089,8 +1118,9 @@ static void start_stream(CbwRecording *r, SCShareableContent *content, NSDiction
     SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:r];
     NSError *error = nil;
     BOOL ok = [stream addStreamOutput:r type:SCStreamOutputTypeScreen sampleHandlerQueue:queue() error:&error];
-    if (ok && r->wantSystem) ok = [stream addStreamOutput:r type:SCStreamOutputTypeAudio sampleHandlerQueue:queue() error:&error];
+    if (ok && config.capturesAudio) ok = [stream addStreamOutput:r type:SCStreamOutputTypeAudio sampleHandlerQueue:queue() error:&error];
     NSString *why = ok ? [r startDevices:setup[@"mic"] camera:setup[@"camera"]] : @"The screen capture could not be set up.";
+    if (!why && window && r->wantSystem) why = add_sound_stream(r, content);
     if (why) {
         [r discard];
         failed(why);

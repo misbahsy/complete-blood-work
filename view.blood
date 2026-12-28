@@ -258,7 +258,9 @@ priv fn answer_card(s: State, a: Answer, t: ui.Theme, mut v: ui.View<Msg>) {
                     .Forever => "Keep this Mac awake until you turn it off"
                     .Off => "Let this Mac sleep again"
                 }, title)
-                actions(s, if r == .Off { "Turn off" } else { "Start" }, t, mut v) { _v => }
+                actions(s, if r == .Off { "Turn off" } else { "Start" }, t, mut v) { mut v =>
+                    if r != .Off && s.awake_until.is_some() { ui.kit.button(mut v, "stop", "Turn off", ui.kit.ButtonStyle {}, theme(s), .Awake(.Off)) }
+                }
             }
         }
     }

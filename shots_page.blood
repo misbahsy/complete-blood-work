@@ -390,7 +390,7 @@ priv fn editor_page(s: State, e: complete_blood_work.shots.Editor, t: ui.Theme, 
         if e.text() is .Some(words) {
             entry("words", "Type your text here", words, .Fixed(200.0), t, mut v) { move text => .Shots(.Text(move text)) }
         } else {
-            v.row("backgrounds", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+            v.row("backgrounds", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
                 for i in 0..complete_blood_work.shots.BACKGROUNDS.len() { background_swatch(i, i == e.background, t, mut v) }
             }
         }
@@ -449,7 +449,7 @@ priv fn color_swatch(c: u32, on: bool, t: ui.Theme, mut v: ui.View<Msg>) {
 priv fn background_swatch(i: u64, on: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let (a, b) = complete_blood_work.shots.BACKGROUNDS[i]
     let edge = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.border }), radius: 9.0, pad: ui.Insets.all(2.5) })
-    v.row("background$i", ui.Box { w: .Fixed(32.0), h: .Fixed(28.0), style: edge }) { mut v =>
+    v.row("background$i", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: edge }) { mut v =>
         v.on_click(.Shots(.Background(i)))
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if i == 0 { "No background" } else { "Background $i" })
         let fill = if i == 0 { v.style(ui.Style { bg: .Some(t.surface), radius: 6.5, border: .Some(t.border), border_w: 1.0 }) } else {
