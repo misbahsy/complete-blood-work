@@ -612,8 +612,7 @@ priv fn spelled(c: Color, format: str) -> str {
 }
 
 priv fn swatches(colors: [Color]) -> complete_blood_work.kit.Out {
-    let codes = [hex(c) for c in colors]
-    complete_blood_work.kit.Out { text: std.text.join(codes, "\n"), colors: codes.clone() }
+    complete_blood_work.kit.Out { colors: [hex(c) for c in colors] }
 }
 
 priv fn converted(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
@@ -765,10 +764,7 @@ priv fn mixed(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fa
     let second = parse("second", a.get("second"))?
     let amount = within(a, "amount", 0.0, 100.0)? / 100.0
     let out = complete_blood_work.kit.answer(hex(blend(first, second, amount)))
-    let steps = [hex(blend(first, second, i.to_f64() / 6.0)) for i in 0..7]
-    out.text = std.text.join(steps, "\n")
-    out.colors = steps.clone()
-    out.colors.push(hex(blend(first, second, amount)))
+    out.colors = [hex(blend(first, second, i.to_f64() / 6.0)) for i in 0..7]
     out
 }
 
@@ -888,7 +884,7 @@ priv fn box_shadow(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.O
         let alpha = if n == 1 { opacity } else { opacity * 1.5 / std.f64.sqrt(n.to_f64()) }
         parts.push("$inset${px(x * reach)} ${px(y * reach)} ${px(blur * reach)} ${px(spread * reach)} ${faded(c, std.f64.min(alpha, 1.0))}")
     }
-    code("box-shadow: ${std.text.join(parts, ",\n            ")};", [c])
+    code("box-shadow: ${std.text.join(parts, ",\n            ")};", [])
 }
 
 priv fn text_shadow(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
@@ -906,7 +902,7 @@ priv fn text_shadow(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.
             steps
         }
     }
-    code("text-shadow: ${std.text.join(parts, ",\n             ")};", [c])
+    code("text-shadow: ${std.text.join(parts, ",\n             ")};", [])
 }
 
 priv fn border_radius(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
@@ -925,14 +921,14 @@ priv fn blob(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fai
     let rng = std.rand.seeded(a.whole("shape", 0, 1000000000)?.to_u64())
     let v = [30 + rng.below(41) for _i in 0..4]
     let shape = "${v[0]}% ${100 - v[0]}% ${100 - v[1]}% ${v[1]}% / ${v[2]}% ${v[3]}% ${100 - v[3]}% ${100 - v[2]}%"
-    code(".blob {\n  width: 300px;\n  height: 300px;\n  background: ${faded(c, c.a)};\n  border-radius: $shape;\n}", [c])
+    code(".blob {\n  width: 300px;\n  height: 300px;\n  background: ${faded(c, c.a)};\n  border-radius: $shape;\n}", [])
 }
 
 priv fn glass(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
     let c = parse("color", a.get("color"))?
     let opacity = within(a, "opacity", 0.0, 100.0)? / 100.0
     let blur = css(within(a, "blur", 0.0, 100.0)?)
-    code(".glass {\n  background: ${faded(c, opacity)};\n  backdrop-filter: blur(${blur}px);\n  -webkit-backdrop-filter: blur(${blur}px);\n  border: 1px solid ${faded(c, std.f64.min(opacity * 2.0, 1.0))};\n  border-radius: 16px;\n  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);\n}", [c])
+    code(".glass {\n  background: ${faded(c, opacity)};\n  backdrop-filter: blur(${blur}px);\n  -webkit-backdrop-filter: blur(${blur}px);\n  border: 1px solid ${faded(c, std.f64.min(opacity * 2.0, 1.0))};\n  border-radius: 16px;\n  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);\n}", [])
 }
 
 priv fn soft_ui(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
@@ -959,7 +955,7 @@ priv fn brutal(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out f
     let ink = hex(best_ink(c))
     let o = css(offset)
     let up = css(offset + 2.0)
-    code(".card {\n  background: ${hex(c)};\n  color: $ink;\n  border: ${border}px solid #000000;\n  border-radius: 8px;\n  box-shadow: ${o}px ${o}px 0 #000000;\n  transition: transform 0.1s, box-shadow 0.1s;\n}\n.card:hover {\n  transform: translate(-2px, -2px);\n  box-shadow: ${up}px ${up}px 0 #000000;\n}\n.card:active {\n  transform: translate(${o}px, ${o}px);\n  box-shadow: 0 0 0 #000000;\n}", [c])
+    code(".card {\n  background: ${hex(c)};\n  color: $ink;\n  border: ${border}px solid #000000;\n  border-radius: 8px;\n  box-shadow: ${o}px ${o}px 0 #000000;\n  transition: transform 0.1s, box-shadow 0.1s;\n}\n.card:hover {\n  transform: translate(-2px, -2px);\n  box-shadow: ${up}px ${up}px 0 #000000;\n}\n.card:active {\n  transform: translate(${o}px, ${o}px);\n  box-shadow: 0 0 0 #000000;\n}", [])
 }
 
 priv fn button(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
@@ -974,7 +970,7 @@ priv fn button(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out f
         "Soft" => ("  background: ${hex(pale)};\n  color: ${hex(dark)};\n  border: 2px solid transparent;", "  background: ${hex(blend(c, pale, 0.75))};")
         _ => ("  background: $main;\n  color: $ink;\n  border: 3px solid #000000;\n  box-shadow: 4px 4px 0 #000000;", "  transform: translate(2px, 2px);\n  box-shadow: 2px 2px 0 #000000;")
     }
-    code(".button {\n$look\n  padding: 0.75em 1.5em;\n  border-radius: 8px;\n  font: inherit;\n  font-weight: 600;\n  cursor: pointer;\n  transition: all 0.15s;\n}\n.button:hover {\n$hover\n}\n.button:focus-visible {\n  outline: 3px solid $main;\n  outline-offset: 2px;\n}", [c])
+    code(".button {\n$look\n  padding: 0.75em 1.5em;\n  border-radius: 8px;\n  font: inherit;\n  font-weight: 600;\n  cursor: pointer;\n  transition: all 0.15s;\n}\n.button:hover {\n$hover\n}\n.button:focus-visible {\n  outline: 3px solid $main;\n  outline-offset: 2px;\n}", [])
 }
 
 priv fn noise(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
@@ -1001,7 +997,7 @@ priv fn pattern(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out 
         "Stripes" => "background-image: repeating-linear-gradient(45deg, $ink 0 ${css(size / 2.0)}px, transparent ${css(size / 2.0)}px ${s}px);"
         _ => "background-image: conic-gradient($ink 25%, transparent 0 50%, $ink 0 75%, transparent 0);\nbackground-size: ${s}px ${s}px;"
     }
-    code("background-color: ${faded(back, back.a)};\n$body", [c, back])
+    complete_blood_work.kit.text("background-color: ${faded(back, back.a)};\n$body")
 }
 
 priv fn fluid(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
@@ -1107,7 +1103,6 @@ priv fn golden(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out f
     out.row("Larger part", css(size / phi))
     out.row("Smaller part", css(size - size / phi))
     out.row("Next size up", css(size * phi))
-    out.row("Next size down", css(size / phi))
     out
 }
 
