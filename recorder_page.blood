@@ -175,6 +175,8 @@ pub struct Recorder {
     pub saved: Option<str> = .None
     pub editor: Option<Editing> = .None
     pub hotkey: bool = false
+    /// Quitting waits for the recording to be saved, or the export to be cleared away.
+    pub quitting: bool = false
 }
 
 pub enum RecorderMsg {
@@ -430,6 +432,9 @@ priv fn record_event(mut s: State, json: str, mut cmds: ui.Cmds<Msg>) {
         if s.recorder.phase == .Starting {
             s.recorder.phase = .Recording
         }
+    } else if s.recorder.quitting && (event.kind == "saved" || event.kind == "failed") {
+        s.recorder.phase = .Ready
+        s.todo.quit = true
     } else if event.kind == "saved" {
         s.recorder.phase = .Ready
         s.page = .Tool(.ScreenRecorder)
@@ -451,7 +456,7 @@ priv fn read_pointer(event: StudioEvent) -> complete_blood_work.recording.Pointe
     complete_blood_work.recording.Pointer {}
 }
 
-priv fn opened(mut s: State, move event: StudioEvent) {
+priv fn studio_opened(mut s: State, move event: StudioEvent) {
     s.recorder.opening = false
     let .Some(info) = event.info.clone() else { return }
     let points = read_pointer(event)
@@ -480,7 +485,7 @@ priv fn studio_event(mut s: State, json: str, mut cmds: ui.Cmds<Msg>) {
     let decoded = try std.json.decode<StudioEvent>(json)
     let .Ok(event) = decoded else { return }
     if event.kind == "opened" {
-        opened(mut s, move event)
+        studio_opened(mut s, move event)
         return
     }
     let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else {
@@ -490,6 +495,8 @@ priv fn studio_event(mut s: State, json: str, mut cmds: ui.Cmds<Msg>) {
         }
         return
     }
+    let export_over = event.kind == "exported" || event.kind == "cancelled" || event.kind == "failed"
+    if s.recorder.quitting && e.output is .Running(_) && export_over { s.todo.quit = true }
     if event.kind == "frame" {
         job(mut s, .Position)
     } else if event.kind == "ended" {
@@ -611,7 +618,7 @@ priv fn press(mut s: State, mut e: Editing, lane: Lane, at: f64, slop: f64, twic
     }
 }
 
-priv fn drag(mut s: State, mut e: Editing, at: f64, mut cmds: ui.Cmds<Msg>) {
+priv fn timeline_drag(mut s: State, mut e: Editing, at: f64, mut cmds: ui.Cmds<Msg>) {
     let tag = "drag${e.drags}"
     match e.drag {
         .None => {}
@@ -660,7 +667,7 @@ priv fn edit_message(mut s: State, mut e: Editing, move msg: RecorderMsg, mut cm
             seek(mut s, mut e, at)
         }
         .Down { lane, at, slop, twice } => press(mut s, mut e, lane, at, slop, twice, mut cmds)
-        .Drag(at) => drag(mut s, mut e, at, mut cmds)
+        .Drag(at) => timeline_drag(mut s, mut e, at, mut cmds)
         .Up => {
             e.drag = .None
             e.project.settle()
@@ -903,6 +910,27 @@ pub fn update_recorder(mut s: State, move msg: RecorderMsg, mut cmds: ui.Cmds<Ms
             s.recorder.editor = .Some(move e)
         }
     }
+}
+
+// ---- Quitting ----
+
+/// Quits, after saving a recording in progress or clearing away a half-written film. `main` stops
+/// waiting after a few seconds; a recording's files survive that.
+pub fn quit(mut s: State) {
+    if s.recorder.quitting { return }
+    match s.recorder.phase {
+        .Starting | .Recording => stop(mut s)
+        .Saving => {}
+        .Counting(_) => {
+            s.todo.quit = true
+            return
+        }
+        .Ready => if exporting(s) { job(mut s, .CancelExport) } else {
+            s.todo.quit = true
+            return
+        }
+    }
+    s.recorder.quitting = true
 }
 
 // ---- Words ----

@@ -16,7 +16,7 @@ priv fn main_height(found: complete_blood_work.shots.Found) -> f32 {
 
 priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio } {
     match event {
-        complete_blood_work.native.TOGGLE => .Toggle
+        complete_blood_work.native.TOGGLE => .MenuBar
         complete_blood_work.native.OPEN => .Open
         complete_blood_work.native.SETTINGS => .Show(.Settings)
         complete_blood_work.native.QUIT => .Quit
@@ -156,6 +156,7 @@ pub fn main() -> u8 {
                     sh.at("awake", end, .AwakeDone)
                     if s.visible { sh.every("clock", std.time.millis(10_000), .Clock) }
                 }
+                if s.recorder.quitting { sh.every("quit", std.time.millis(5000), .GiveUp) }
                 if s.recorder.phase is .Counting(left) { sh.every("count", std.time.millis(if left == 0 { 300 } else { 1000 }), .Recorder(.Count)) }
                 if s.recorder.phase == .Recording { sh.every("recording", std.time.millis(100), .Recorder(.Tick)) }
                 if s.recorder.phase != .Ready && s.recorder.target is .Some(target) && s.shots.found.is_none() {
@@ -243,6 +244,10 @@ pub fn main() -> u8 {
 
             let todo = std.mem.replace(mut s.todo, complete_blood_work.app.Todo {})
             let toast = ""
+            if todo.quit {
+                r.request_quit()
+                r.wake_now()
+            }
             if todo.raise { let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => w.set_visible(true) } }
             if todo.save {
                 let saved = try complete_blood_work.settings.save(file, s.prefs)

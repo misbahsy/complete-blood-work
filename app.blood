@@ -16,6 +16,7 @@ pub enum Page {
 
 pub struct Todo {
     pub raise: bool = false
+    pub quit: bool = false
     pub save: bool = false
     pub password: bool = false
     pub qr: bool = false
@@ -71,10 +72,14 @@ pub fn State.new(prefs: complete_blood_work.settings.Settings) -> State {
 pub enum Msg {
     Native
     Toggle
+    /// The menu bar icon was clicked.
+    MenuBar
     Open
     Hide
     Escape
     Quit
+    /// Quitting has waited long enough.
+    GiveUp
     Changed { w: f32, h: f32, focused: bool }
     Dragging(bool)
     Show(Page)
@@ -190,6 +195,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 return
             }
             s.notice = ""
+            if s.page == .Tool(.Pdf) && pdfs_back(mut s) { return }
             if s.page is .Tool(id) && complete_blood_work.catalog.is_quick(id) {
                 s.page = .Quick
             } else if s.page != .Home {
@@ -201,7 +207,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.visible = false
             }
         }
-        .Quit => cmds.quit()
+        .Quit => quit(mut s)
+        .GiveUp => s.todo.quit = true
+        .MenuBar => match s.recorder.phase {
+            // Like macOS's own screen recording, its icon stops it.
+            .Starting | .Recording => update_recorder(mut s, .Stop, mut cmds)
+            _ => update(mut s, .Toggle, mut cmds)
+        }
         .Changed { w, h, focused } => {
             // Coming back from System Settings, permissions may have changed.
             if focused && !s.focused && s.page == .Tool(.ScreenRecorder) { s.todo.recorder.push(.Refresh) }
@@ -210,6 +222,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.window != (ui.app.Size { w, h }) && s.shots.editor.is_some() { s.todo.shots.push(.Render) }
             if s.window != (ui.app.Size { w, h }) && s.recorder.editor.is_some() { s.todo.recorder.push(.Draw) }
             s.window = ui.app.Size { w, h }
+            if !s.pdfs.doc.pages.is_empty() { pdfs_refresh(mut s) }
         }
         .Shots(m) => update_shots(mut s, move m, mut cmds)
         .Pictures(m) => update_pictures(mut s, move m, mut cmds)

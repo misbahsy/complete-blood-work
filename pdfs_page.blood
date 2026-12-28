@@ -1,26 +1,1502 @@
+/// The PDF page: the grid of pages, the page view with its signature pad, and saving.
 namespace complete_blood_work.app
 
 /// Work for `main`, in order.
 @derive(Eq, Show)
 pub enum PdfJob {
     Add(Vec<str>)
+    ChooseFiles
+    /// The password is read from the state, so it is never part of a job.
+    Unlock(u64)
+    Render { token: u64, w: u64, h: u64, page: str }
+    /// Collects the pixels of a drawn page and puts them on screen.
+    Take { token: u64, w: u64, h: u64 }
+    Release(ui.ImageId)
+    /// Asks where to save. With `locked`, the new file gets the password in the state.
+    Save { job: complete_blood_work.pdfs.Job, locked: bool }
+    Cancel
+    Reset
+    /// Pastes into one of the password boxes.
+    Paste(u64)
+    Date
+    /// Makes a text mark as wide as its words.
+    Measure { page: u64, mark: u64 }
+    SignTyped { page: u64, text: str }
 }
 
+/// One drawn picture of a page that is on the graphics card.
+@derive(Copy, Eq, Show)
+pub struct Thumb { pub image: ui.ImageId, pub w: f32, pub h: f32 }
+
+@derive(Copy, Eq, Show)
+pub enum Use { Grid(u64), View(u64), Pad }
+
+/// A file waiting for a password. `half` is when the one given opens it but does not allow changes.
+pub struct Lock { pub source: u64, pub name: str, pub restricted: bool = false, pub wrong: bool = false, pub trying: bool = false, pub half: bool = false }
+
+@derive(Copy, Eq, Show)
+pub enum Panel { Closed, Split, Smaller, Password, Pictures }
+
+/// The pointer held down on the grid.
+@derive(Copy)
+pub struct Press { pub x: f32, pub y: f32, pub page: u64, pub was_picked: bool, pub moved: bool = false, pub drop: u64 = 0 }
+
+/// The pointer held down on a mark: where it started and the mark as it was.
+pub struct Hold { pub x: f64, pub y: f64, pub resize: bool, pub mark: complete_blood_work.pdfs.Mark, pub moved: bool = false }
+
+pub struct PageView {
+    /// Key of the page being looked at.
+    pub page: u64
+    pub mark: u64 = 0
+    pub hold: Option<Hold> = .None
+    pub typing: bool = false
+    pub shown: Option<Thumb> = .None
+    /// The page's look that `shown` draws.
+    pub stamp: u64 = 0
+    pub drawing: bool = false
+}
+
+pub struct Pad {
+    /// 0 draw with the pointer, 1 type a name.
+    pub mode: u64 = 0
+    pub strokes: Vec<Vec<f64>> = []
+    pub down: bool = false
+    pub typed: str = ""
+    pub shown: Option<Thumb> = .None
+    pub stale: bool = false
+    pub drawing: bool = false
+}
+
+/// A signature kept until the app quits.
+pub struct Signature { pub kind: str, pub text: str = "", pub strokes: Vec<Vec<f64>> = [], pub shape: f64 = 3.0 }
+
 pub struct Pdfs {
-    pub count: u64 = 0
+    pub doc: complete_blood_work.pdfs.Doc = complete_blood_work.pdfs.Doc.new()
+    pub names: Map<u64, str> = Map.new()
+    pub locks: Vec<Lock> = []
+    pub opening: u64 = 0
+    /// Files that were opened with a password.
+    pub secured: Set<u64> = Set.new()
+    /// What is being typed to open a file, and twice for a new password. Overwritten once used.
+    pub secret: Vec<u8> = []
+    pub first: Vec<u8> = []
+    pub again: Vec<u8> = []
+    pub thumbs: Map<u64, Thumb> = Map.new()
+    /// Drawings that were asked for and are not back yet.
+    pub asked: Map<u64, Use> = Map.new()
+    pub broken: Set<u64> = Set.new()
+    /// First row of the grid that is shown.
+    pub top: u64 = 0
+    priv wheel: f32 = 0.0
+    pub press: Option<Press> = .None
+    pub view: Option<PageView> = .None
+    pub pad: Option<Pad> = .None
+    pub signature: Option<Signature> = .None
+    pub panel: Panel = .Closed
+    pub every: u64 = 1
+    pub split_some: bool = false
+    pub level: u64 = 2
+    pub format: u64 = 0
+    /// What the running save was asked to do; empty when nothing is being saved.
+    pub saving: str = ""
+    pub saving_locked: bool = false
+    pub status: str = ""
+    pub clearing: bool = false
 }
 
 pub enum PdfMsg {
     /// What a finished piece of native work reports, as JSON.
     Result(str)
+    Choose
+    Down { x: f32, y: f32, cmd: bool, shift: bool, twice: bool }
+    Drag { x: f32, y: f32 }
+    Up
+    Scroll(f32)
+    Step { by: i64, rows: bool, extend: bool }
+    All
+    Turn(u64)
+    Nudge(i64)
+    Delete
+    Undo
+    Redo
+    StartOver
+    Open(Panel)
+    Save(bool)
+    SplitSome(bool)
+    Every(i64)
+    Level(u64)
+    Format(u64)
+    Go
+    Cancel
+    Type { box: u64, text: str }
+    Erase(u64)
+    Paste(u64)
+    Unlock
+    Skip
+    Sign
+    View
+    Turned(i64)
+    Back
+    PointDown { x: f32, y: f32 }
+    PointDrag { x: f32, y: f32 }
+    PointUp
+    AddText
+    AddDate
+    MarkText(str)
+    Resize(f64)
+    Shift { x: f64, y: f64 }
+    RemoveMark
+    NewSignature
+    PadMode(u64)
+    PadDown { x: f32, y: f32 }
+    PadDrag { x: f32, y: f32 }
+    PadUp
+    PadUndo
+    PadClear
+    PadText(str)
+    PadUse
 }
 
-pub fn update_pdfs(mut s: State, move msg: PdfMsg, mut _cmds: ui.Cmds<Msg>) {
-    match move msg {
-        .Result(_) => s.pdfs.count += 1
+@derive(std.Json)
+priv struct Opened { id: u64, name: str, locked: bool, restricted: bool, wrong: bool, error: str, sizes: Vec<f64> }
+
+@derive(std.Json)
+priv struct Report {
+    kind: str
+    token: u64
+    w: u64
+    h: u64
+    files: Vec<Opened>
+    name: str
+    count: u64
+    before: u64
+    after: u64
+    problem: str
+}
+
+pub const PAD_W: f32 = 540.0
+pub const PAD_H: f32 = 220.0
+priv const MAX_THUMBS: u64 = 80
+priv const AT_ONCE: u64 = 6
+
+priv fn wipe(mut bytes: Vec<u8>) {
+    for i in 0..bytes.len() { bytes[i] = 0 }
+    bytes.clear()
+}
+
+/// The space the grid gets: what is left of the window after the toolbar and the rows below.
+pub fn grid_size(s: State) -> (f32, f32) {
+    let below: f32 = if s.pdfs.panel == .Closed { 30.0 } else if s.pdfs.panel == .Password { 190.0 } else { 116.0 }
+    let lock: f32 = if s.pdfs.locks.is_empty() { 0.0 } else { 160.0 + 12.0 }
+    let h = s.window.h - 52.0 - 20.0 - 34.0 - 18.0 - below - lock - 3.0 * 12.0
+    (s.window.w - 208.0 - 64.0, std.num.max<f32>(96.0, h))
+}
+
+priv fn grid_of(s: State) -> complete_blood_work.pdfs.Grid {
+    let (w, h) = grid_size(s)
+    complete_blood_work.pdfs.grid(w, h)
+}
+
+/// Size on screen of the page in the page view.
+pub fn view_size(s: State, p: complete_blood_work.pdfs.Page) -> (f32, f32, f32) {
+    let w = s.window.w - 208.0 - 64.0
+    let h = s.window.h - 52.0 - 20.0 - 34.0 - 40.0 - 30.0 - 3.0 * 12.0
+    let (pw, ph) = p.shown()
+    let k = std.num.min<f32>(w / pw.to_f32(), h / ph.to_f32())
+    (pw.to_f32() * k, ph.to_f32() * k, k)
+}
+
+priv fn ask(mut s: State, use: Use, w: u64, h: u64, page: complete_blood_work.pdfs.Spec) {
+    let token = s.pdfs.doc.new_id()
+    s.pdfs.asked.insert(token, use)
+    s.todo.pdfs.push(.Render { token, w, h, page: std.json.encode(page) })
+}
+
+priv fn asked_for(s: State, stamp: u64) -> bool {
+    let found = false
+    s.pdfs.asked.for_each { _, use => if use == .Grid(stamp) { found = true } }
+    found
+}
+
+priv fn drop_image(mut s: State, thumb: Option<Thumb>) {
+    if thumb is .Some(t) { s.todo.pdfs.push(.Release(t.image)) }
+}
+
+/// Keeps the pictures that are needed coming, and lets the ones that are not go. Call after any change.
+pub fn pdfs_refresh(mut s: State) {
+    if s.pdfs.pad is .Some(pad) {
+        if pad.mode == 1 && pad.stale && !pad.drawing {
+            let mark = complete_blood_work.pdfs.Mark { id: 0, kind: "script", cx: 300.0, cy: 55.0, w: 400.0, h: 64.0, turn: 0, text: pad.typed.clone() }
+            ask(mut s, .Pad, 1200, 220, complete_blood_work.pdfs.Spec { source: 0, index: 0, turn: 0, w: 600.0, h: 110.0, marks: [mark] })
+            if std.mem.replace(mut s.pdfs.pad, .None) is .Some(p) {
+                p.stale = false
+                p.drawing = true
+                s.pdfs.pad = .Some(move p)
+            }
+        }
+        return
+    }
+    if std.mem.replace(mut s.pdfs.view, .None) is .Some(view) {
+        match s.pdfs.doc.find(view.page) {
+            .Some(i) => {
+                let page = s.pdfs.doc.pages[i].clone()
+                if view.stamp != page.stamp && !view.drawing {
+                    let (w, h, _) = view_size(s, page)
+                    view.stamp = page.stamp
+                    view.drawing = true
+                    ask(mut s, .View(page.stamp), (w * 2.0).to_u64(), (h * 2.0).to_u64(), s.pdfs.doc.spec(i))
+                }
+                s.pdfs.view = .Some(move view)
+                return
+            }
+            .None => drop_image(mut s, view.shown)
+        }
+    }
+    let grid = grid_of(s)
+    let count = s.pdfs.doc.pages.len()
+    s.pdfs.top = std.num.min<u64>(s.pdfs.top, grid.last_row(count))
+    // The rows on screen first, then one row below and above.
+    let first = s.pdfs.top * grid.cols
+    let shown = grid.rows * grid.cols
+    let near: Vec<u64> = []
+    for i in first..std.num.min<u64>(count, first + shown + grid.cols) { near.push(i) }
+    for i in (if first >= grid.cols { first - grid.cols } else { 0 })..std.num.min<u64>(count, first) { near.push(i) }
+    for i in near {
+        if s.pdfs.asked.len() >= AT_ONCE { break }
+        let stamp = s.pdfs.doc.pages[i].stamp
+        if s.pdfs.thumbs.contains(stamp) || s.pdfs.broken.contains(stamp) || asked_for(s, stamp) { continue }
+        ask(mut s, .Grid(stamp), 200, 360, s.pdfs.doc.spec(i))
+    }
+    if s.pdfs.thumbs.len() > MAX_THUMBS {
+        let keep = Set.new<u64>()
+        for i in near { keep.insert(s.pdfs.doc.pages[i].stamp) }
+        let old: Vec<u64> = []
+        for stamp in s.pdfs.thumbs.keys_view() {
+            if old.len() + MAX_THUMBS < s.pdfs.thumbs.len() && !keep.contains(stamp) { old.push(stamp) }
+        }
+        for stamp in old { drop_image(mut s, s.pdfs.thumbs.remove(stamp)) }
     }
 }
 
-priv fn pdf_page(_s: State, _t: ui.Theme, mut v: ui.View<Msg>) {
+/// `main` calls this once the pixels asked for are on the graphics card.
+pub fn pdfs_drawn(mut s: State, token: u64, image: Option<ui.ImageId>, w: u64, h: u64) {
+    let use = s.pdfs.asked.remove(token)
+    let thumb: Option<Thumb> = .None
+    if image is .Some(id) { thumb = .Some(Thumb { image: id, w: w.to_f32(), h: h.to_f32() }) }
+    match use {
+        .Some(.Grid(stamp)) => match thumb {
+            .Some(t) => s.pdfs.thumbs.insert(stamp, t)
+            .None => { s.pdfs.broken.insert(stamp) }
+        }
+        .Some(.View(_)) => if std.mem.replace(mut s.pdfs.view, .None) is .Some(view) {
+            view.drawing = false
+            if thumb.is_some() {
+                drop_image(mut s, view.shown)
+                view.shown = thumb
+            }
+            s.pdfs.view = .Some(move view)
+        } else {
+            drop_image(mut s, thumb)
+        }
+        .Some(.Pad) => if std.mem.replace(mut s.pdfs.pad, .None) is .Some(pad) {
+            pad.drawing = false
+            drop_image(mut s, pad.shown)
+            pad.shown = thumb
+            s.pdfs.pad = .Some(move pad)
+        } else {
+            drop_image(mut s, thumb)
+        }
+        // Asked for before "Start over".
+        .None => drop_image(mut s, thumb)
+    }
+    pdfs_refresh(mut s)
+}
+
+pub fn size_text(bytes: u64) -> str {
+    let tenths = (bytes * 10 + 500_000) / 1_000_000
+    if bytes < 950_000 { "${std.num.max<u64>(1, (bytes + 500) / 1000)} KB" } else { "${tenths / 10}.${tenths % 10} MB" }
+}
+
+/// Short enough for the one line under the grid.
+priv fn open_error(name: str, why: str, others: u64) -> str {
+    if others > 0 { return "${others + 1} files could not be opened. They may be damaged, or not PDFs or pictures." }
+    let name = short(name, 28)
+    match why {
+        "missing" => "“$name” was not found."
+        "picture" => "“$name” could not be opened. The picture may be damaged."
+        _ => "“$name” could not be opened. It may be damaged, or not a PDF."
+    }
+}
+
+priv fn opened(mut s: State, files: Vec<Opened>, mut cmds: ui.Cmds<Msg>) {
+    let before = s.pdfs.doc.pages.len()
+    let remembered = false
+    let bad: u64 = 0
+    let first_bad = ""
+    let why = ""
+    for f in files {
+        let at: Option<u64> = .None
+        for i in 0..s.pdfs.locks.len() { if s.pdfs.locks[i].source == f.id && f.id != 0 { at = .Some(i) } }
+        if !f.error.is_empty() {
+            if bad == 0 {
+                first_bad = f.name.clone()
+                why = f.error.clone()
+            }
+            bad += 1
+        } else if f.locked {
+            if at is .Some(i) {
+                s.pdfs.locks[i].wrong = f.wrong
+                s.pdfs.locks[i].restricted = f.restricted
+                s.pdfs.locks[i].half = !f.wrong && f.restricted
+                s.pdfs.locks[i].trying = false
+            } else {
+                s.pdfs.locks.push(Lock { source: f.id, name: f.name.clone(), restricted: f.restricted })
+            }
+        } else {
+            if at is .Some(i) {
+                let _ = try s.pdfs.locks.remove(i)
+                s.pdfs.secured.insert(f.id)
+            }
+            if !remembered {
+                s.pdfs.doc.remember()
+                remembered = true
+            }
+            s.pdfs.names.insert(f.id, f.name.clone())
+            s.pdfs.doc.add(f.id, f.sizes)
+        }
+    }
+    s.pdfs.status = if bad == 0 { "" } else { open_error(first_bad, why, bad - 1) }
+    if s.pdfs.doc.pages.len() > before {
+        // Show where the new pages went.
+        s.pdfs.top = before / grid_of(s).cols
+        s.pdfs.doc.click(before, false, false)
+    }
+    if !s.pdfs.locks.is_empty() {
+        // The password box is not on the page view or the signature pad.
+        close_pad(mut s)
+        close_view(mut s)
+        cmds.focus(secret_id(0))
+    }
+}
+
+priv fn saved_text(s: State, r: Report) -> str {
+    match r.kind {
+        "saved" => match s.pdfs.saving {
+            "split" => "Saved ${r.count} ${if r.count == 1 { "file" } else { "files" }} in the “${short(r.name, 36)}” folder."
+            "images" => "Saved ${r.count} ${if r.count == 1 { "picture" } else { "pictures" }} in the “${short(r.name, 32)}” folder."
+            "smaller" => "Saved “${short(r.name, 36)}”: ${size_text(r.before)} is now ${size_text(r.after)}."
+            "locked" => "Saved “${short(r.name, 24)}” with your password. It cannot be recovered."
+            _ => "Saved “${short(r.name, 56)}”."
+        }
+        "not_smaller" => "This did not get smaller, so nothing was saved."
+        "cancelled" => "Cancelled. Nothing was saved."
+        _ => if r.problem == "write" {
+            "Could not save there. Try another folder, or free some disk space."
+        } else {
+            "A page could not be read, so nothing was saved."
+        }
+    }
+}
+
+priv fn report(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    let .Ok(r) = try std.json.decode<Report>(text) else {
+        // Never stay stuck on "Opening…" or "Saving…".
+        s.pdfs.opening = 0
+        s.pdfs.saving = ""
+        for i in 0..s.pdfs.locks.len() { s.pdfs.locks[i].trying = false }
+        s.pdfs.status = "Something went wrong. Please try again."
+        return
+    }
+    if r.kind == "opened" {
+        if s.pdfs.opening > 0 { s.pdfs.opening -= 1 }
+        opened(mut s, r.files.clone(), mut cmds)
+    } else if r.kind == "drawn" {
+        // Failed drawings come back with no size; `main` still has to tell us.
+        s.todo.pdfs.push(.Take { token: r.token, w: r.w, h: r.h })
+    } else {
+        s.pdfs.status = saved_text(s, r)
+        s.pdfs.saving = ""
+    }
+}
+
+pub fn secret_id(box: u64) -> ui.Id {
+    let studio = ui.key("root").child("content").child("studio")
+    if box == 0 { studio.child("lock").child("box0") } else { studio.child("panel").child("boxes").child("box$box") }
+}
+
+priv fn base_name(s: State, pages: [complete_blood_work.pdfs.Spec]) -> str {
+    let first = pages[0].source
+    for p in pages { if p.source != first { return "Combined" } }
+    let name = s.pdfs.names.lookup(first) ?? "Document"
+    let parts = std.text.split(name, ".")
+    if parts.len() < 2 { return name }
+    let kept: Vec<str> = []
+    for i in 0..parts.len() - 1 { kept.push(parts[i].clone()) }
+    std.text.join(kept, ".")
+}
+
+priv fn save(mut s: State, only_picked: bool, what: str) {
+    if !s.pdfs.saving.is_empty() { return }
+    let pages = s.pdfs.doc.specs(only_picked)
+    if pages.is_empty() { return }
+    let base = base_name(s, pages)
+    let job = complete_blood_work.pdfs.Job { mode: "one", base, pages }
+    let suffix = " edited"
+    if what == "split" {
+        job.mode = "split"
+        job.every = if s.pdfs.split_some { s.pdfs.every } else { 1 }
+    } else if what == "images" {
+        job.mode = "images"
+        job.format = if s.pdfs.format == 0 { "png" } else { "jpg" }
+    } else if what == "smaller" {
+        job.level = s.pdfs.level
+        suffix = " smaller"
+    } else if what == "locked" {
+        suffix = " locked"
+    } else if only_picked {
+        suffix = " pages"
+    }
+    if job.mode == "one" { job.base.push(suffix) }
+    s.pdfs.saving = what.clone()
+    s.pdfs.status = ""
+    s.todo.pdfs.push(.Save { job, locked: what == "locked" })
+}
+
+/// `main` calls this when the save panel was closed without choosing.
+pub fn pdfs_not_saved(mut s: State, why: str) {
+    s.pdfs.saving = ""
+    s.pdfs.status = why.clone()
+}
+
+priv fn close_panel(mut s: State) {
+    wipe(mut s.pdfs.first)
+    wipe(mut s.pdfs.again)
+    s.pdfs.panel = .Closed
+}
+
+priv fn open_view(mut s: State) {
+    let at = s.pdfs.doc.picked_at()
+    let i = if at.is_empty() { s.pdfs.top * grid_of(s).cols } else { at[0] }
+    if i >= s.pdfs.doc.pages.len() { return }
+    close_panel(mut s)
+    s.pdfs.view = .Some(PageView { page: s.pdfs.doc.pages[i].key })
+}
+
+priv fn close_view(mut s: State) {
+    let .Some(view) = std.mem.replace(mut s.pdfs.view, .None) else { return }
+    drop_image(mut s, view.shown)
+    if s.pdfs.doc.find(view.page) is .Some(i) {
+        s.pdfs.doc.picked = [view.page]
+        let grid = grid_of(s)
+        let row = i / grid.cols
+        if row < s.pdfs.top || row >= s.pdfs.top + grid.rows { s.pdfs.top = row }
+    }
+}
+
+priv fn close_pad(mut s: State) {
+    if std.mem.replace(mut s.pdfs.pad, .None) is .Some(pad) { drop_image(mut s, pad.shown) }
+}
+
+/// What Escape closes first. False when there is nothing left to close.
+pub fn pdfs_back(mut s: State) -> bool {
+    if s.pdfs.pad.is_some() {
+        close_pad(mut s)
+    } else if s.pdfs.view.is_some() {
+        close_view(mut s)
+    } else if s.pdfs.panel != .Closed {
+        close_panel(mut s)
+    } else if !s.pdfs.doc.picked.is_empty() {
+        s.pdfs.doc.picked.clear()
+    } else {
+        return false
+    }
+    pdfs_refresh(mut s)
+    true
+}
+
+priv fn start_over(mut s: State) {
+    let old: Vec<u64> = []
+    for stamp in s.pdfs.thumbs.keys_view() { old.push(stamp) }
+    for stamp in old { drop_image(mut s, s.pdfs.thumbs.remove(stamp)) }
+    close_view(mut s)
+    close_pad(mut s)
+    close_panel(mut s)
+    wipe(mut s.pdfs.secret)
+    let kept = std.mem.replace(mut s.pdfs.signature, .None)
+    // Ids go on counting, so a drawing still on its way cannot be taken for a new one.
+    let doc = s.pdfs.doc.fresh()
+    s.pdfs = Pdfs { doc, signature: move kept }
+    s.todo.pdfs.push(.Reset)
+}
+
+priv fn keep_in_view(mut s: State, i: u64) {
+    let grid = grid_of(s)
+    let row = i / grid.cols
+    if row < s.pdfs.top { s.pdfs.top = row }
+    if row >= s.pdfs.top + grid.rows { s.pdfs.top = row + 1 - grid.rows }
+}
+
+priv fn down(mut s: State, x: f32, y: f32, cmd: bool, shift: bool, twice: bool) {
+    s.pdfs.clearing = false
+    let grid = grid_of(s)
+    let count = s.pdfs.doc.pages.len()
+    let .Some(i) = grid.at(s.pdfs.top, count, x, y) else {
+        s.pdfs.doc.click(count, cmd, shift)
+        return
+    }
+    let key = s.pdfs.doc.pages[i].key
+    let was = s.pdfs.doc.is_picked(key)
+    // Pressing on a page that is already selected may start a drag of all of them.
+    if !was || cmd || shift { s.pdfs.doc.click(i, cmd, shift) }
+    if twice && !cmd && !shift {
+        s.pdfs.doc.picked = [key]
+        open_view(mut s)
+    } else if s.pdfs.doc.is_picked(key) {
+        s.pdfs.press = .Some(Press { x, y, page: i, was_picked: was && !cmd && !shift })
+    }
+}
+
+priv fn drag(mut s: State, x: f32, y: f32) {
+    let .Some(press) = std.mem.replace(mut s.pdfs.press, .None) else { return }
+    let p = press
+    let (dx, dy) = (x - p.x, y - p.y)
+    if dx * dx + dy * dy > 36.0 { p.moved = true }
+    if p.moved {
+        let (_, h) = grid_size(s)
+        let grid = grid_of(s)
+        // Dragging past the edge brings in the next row.
+        s.pdfs.wheel += if y < 0.0 { -4.0 } else if y > h { 4.0 } else { 0.0 }
+        scroll_rows(mut s)
+        p.drop = grid.slot(s.pdfs.top, s.pdfs.doc.pages.len(), x, y)
+    }
+    s.pdfs.press = .Some(p)
+}
+
+priv fn scroll_rows(mut s: State) {
+    let last = grid_of(s).last_row(s.pdfs.doc.pages.len())
+    while s.pdfs.wheel >= 40.0 {
+        s.pdfs.wheel -= 40.0
+        if s.pdfs.top < last { s.pdfs.top += 1 }
+    }
+    while s.pdfs.wheel <= -40.0 {
+        s.pdfs.wheel += 40.0
+        if s.pdfs.top > 0 { s.pdfs.top -= 1 }
+    }
+}
+
+priv fn up(mut s: State) {
+    let .Some(press) = std.mem.replace(mut s.pdfs.press, .None) else { return }
+    if press.moved {
+        s.pdfs.doc.move_to(press.drop)
+    } else if press.was_picked {
+        s.pdfs.doc.click(press.page, false, false)
+    }
+}
+
+pub fn update_pdfs(mut s: State, move msg: PdfMsg, mut cmds: ui.Cmds<Msg>) {
+    if s.pdfs.view.is_some() || s.pdfs.pad.is_some() {
+        update_view(mut s, move msg, mut cmds)
+    } else {
+        update_grid(mut s, move msg, mut cmds)
+    }
+    pdfs_refresh(mut s)
+}
+
+priv fn update_grid(mut s: State, move msg: PdfMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Result(text) => report(mut s, text, mut cmds)
+        .Choose => s.todo.pdfs.push(.ChooseFiles)
+        .Down { x, y, cmd, shift, twice } => down(mut s, x, y, cmd, shift, twice)
+        .Drag { x, y } => drag(mut s, x, y)
+        .Up => up(mut s)
+        .Scroll(by) => {
+            s.pdfs.wheel += by
+            scroll_rows(mut s)
+        }
+        .Step { by, rows, extend } => {
+            let step = if rows { by * grid_of(s).cols.to_i64() } else { by }
+            if s.pdfs.doc.step(step, extend) is .Some(i) { keep_in_view(mut s, i) }
+        }
+        .All => s.pdfs.doc.select_all()
+        .Turn(n) => s.pdfs.doc.rotate(n)
+        .Nudge(by) => {
+            s.pdfs.doc.nudge(by)
+            let at = s.pdfs.doc.picked_at()
+            if !at.is_empty() { keep_in_view(mut s, at[0]) }
+        }
+        .Delete => s.pdfs.doc.delete()
+        .Undo => s.pdfs.doc.undo()
+        .Redo => s.pdfs.doc.redo()
+        .StartOver => if s.pdfs.clearing { start_over(mut s) } else { s.pdfs.clearing = true }
+        .Open(panel) => {
+            close_panel(mut s)
+            s.pdfs.panel = panel
+            s.pdfs.status = ""
+            if panel == .Password { cmds.focus(secret_id(1)) }
+        }
+        .Save(only_picked) => save(mut s, only_picked, "plain")
+        .SplitSome(some) => {
+            s.pdfs.split_some = some
+            if some && s.pdfs.every < 2 { s.pdfs.every = 2 }
+        }
+        .Every(by) => s.pdfs.every = std.num.clamp<i64>(s.pdfs.every.to_i64() + by, 2, 999).to_u64()
+        .Level(n) => s.pdfs.level = n
+        .Format(n) => s.pdfs.format = n
+        .Go => go_panel(mut s)
+        .Cancel => if !s.pdfs.saving.is_empty() { s.todo.pdfs.push(.Cancel) }
+        .Type { box, text } => typed(mut s, box, text)
+        .Erase(box) => erase(mut s, box)
+        .Paste(box) => s.todo.pdfs.push(.Paste(box))
+        .Unlock => if !s.pdfs.locks.is_empty() && !s.pdfs.secret.is_empty() && !s.pdfs.locks[0].trying {
+            s.pdfs.locks[0].trying = true
+            s.pdfs.locks[0].wrong = false
+            s.pdfs.locks[0].half = false
+            s.pdfs.opening += 1
+            s.todo.pdfs.push(.Unlock(s.pdfs.locks[0].source))
+        }
+        .Skip => if !s.pdfs.locks.is_empty() {
+            let _ = try s.pdfs.locks.remove(0)
+            wipe(mut s.pdfs.secret)
+        }
+        .Sign => {
+            open_view(mut s)
+            if s.pdfs.view.is_some() { place_signature(mut s) }
+        }
+        .View => open_view(mut s)
+        _ => {}
+    }
+}
+
+/// Which bytes a password box edits: 0 unlocks a file, 1 and 2 set a new password.
+priv fn typed(mut s: State, box: u64, text: str) {
+    for i in 0..text.len() {
+        match box {
+            0 => s.pdfs.secret.push(text.byte(i))
+            1 => s.pdfs.first.push(text.byte(i))
+            _ => s.pdfs.again.push(text.byte(i))
+        }
+    }
+}
+
+priv fn erase_last(mut bytes: Vec<u8>) {
+    // A whole character, which may be several bytes.
+    loop {
+        let .Ok(b) = try bytes.pop() else { return }
+        if b & 192 != 128 { return }
+    }
+}
+
+priv fn erase(mut s: State, box: u64) {
+    match box {
+        0 => erase_last(mut s.pdfs.secret)
+        1 => erase_last(mut s.pdfs.first)
+        _ => erase_last(mut s.pdfs.again)
+    }
+}
+
+/// PDF passwords hold at most 32 plain characters; macOS refuses others, or silently cuts them short.
+priv fn password_problem(s: State) -> str {
+    for b in s.pdfs.first { if b < 32 || b > 126 { return "Use plain letters, numbers and symbols only, without accents or emoji." } }
+    if s.pdfs.first.len() > 32 { return "Use 32 characters or fewer." }
+    ""
+}
+
+pub fn passwords_match(s: State) -> bool {
+    !s.pdfs.first.is_empty() && s.pdfs.first == s.pdfs.again && password_problem(s).is_empty()
+}
+
+priv fn go_panel(mut s: State) {
+    match s.pdfs.panel {
+        .Split => save(mut s, false, "split")
+        .Smaller => save(mut s, false, "smaller")
+        .Pictures => save(mut s, false, "images")
+        .Password => if passwords_match(s) { save(mut s, false, "locked") }
+        .Closed => {}
+    }
+}
+
+priv fn page_of(s: State) -> Option<u64> {
+    if s.pdfs.view is .Some(view) { return s.pdfs.doc.find(view.page) }
+    .None
+}
+
+priv fn take_view(mut s: State) -> Option<PageView> { std.mem.replace(mut s.pdfs.view, .None) }
+
+/// Selects a mark that was just added.
+priv fn select_mark(mut s: State, id: u64) {
+    let .Some(view) = take_view(mut s) else { return }
+    view.mark = id
+    view.typing = false
+    s.pdfs.view = .Some(move view)
+}
+
+priv fn place_signature(mut s: State) {
+    let .Some(i) = page_of(s) else { return }
+    let .Some(sig) = std.mem.replace(mut s.pdfs.signature, .None) else {
+        s.pdfs.pad = .Some(Pad {})
+        return
+    }
+    let h = std.num.min<f64>(60.0, 180.0 / sig.shape)
+    let id = s.pdfs.doc.put(i, sig.kind, h * sig.shape, h, 0.2, sig.strokes.clone(), sig.text)
+    s.pdfs.signature = .Some(move sig)
+    select_mark(mut s, id)
+}
+
+/// Puts words on the page; `main` then measures them.
+pub fn pdfs_add_text(mut s: State, text: str) {
+    let .Some(i) = page_of(s) else { return }
+    let id = s.pdfs.doc.put(i, "text", 60.0, 18.0, 0.0, [], text)
+    select_mark(mut s, id)
+    s.todo.pdfs.push(.Measure { page: s.pdfs.doc.pages[i].key, mark: id })
+    pdfs_refresh(mut s)
+}
+
+/// `main` reports how wide the words are compared with their height.
+pub fn pdfs_measured(mut s: State, page: u64, mark: u64, shape: f64) {
+    let .Some(i) = s.pdfs.doc.find(page) else { return }
+    let p = s.pdfs.doc.pages[i].clone()
+    let .Some(at) = p.mark(mark) else { return }
+    let m = p.marks[at].clone()
+    // Keep the left edge where it is as the words grow.
+    let (l, t, _, h) = p.box_of(m)
+    m.w = std.num.max<f64>(8.0, m.h * shape)
+    let (_, _, w, _) = p.box_of(m)
+    let (cx, cy) = p.from_view(l + w / 2.0, t + h / 2.0)
+    if (p.turn + 4 - m.turn % 4) % 2 == 0 {
+        m.cx = cx
+        m.cy = cy
+    }
+    s.pdfs.doc.change(i, m)
+    pdfs_refresh(mut s)
+}
+
+/// `main` calls this with the shape of a typed signature.
+pub fn pdfs_signed(mut s: State, page: u64, text: str, shape: f64) {
+    s.pdfs.signature = .Some(Signature { kind: "script", text: text.clone(), shape })
+    if s.pdfs.doc.find(page).is_some() { place_signature(mut s) }
+    pdfs_refresh(mut s)
+}
+
+priv fn point(s: State, view: PageView, x: f32, y: f32) -> Option<(u64, f64, f64, f64)> {
+    let .Some(i) = s.pdfs.doc.find(view.page) else { return .None }
+    let (_, _, k) = view_size(s, s.pdfs.doc.pages[i])
+    .Some((i, (x / k).to_f64(), (y / k).to_f64(), k.to_f64()))
+}
+
+priv fn point_down(mut s: State, x: f32, y: f32) {
+    let .Some(view) = take_view(mut s) else { return }
+    if point(s, view, x, y) is .Some((i, a, b, k)) {
+        let page = s.pdfs.doc.pages[i].clone()
+        let resize = false
+        if page.mark(view.mark) is .Some(at) {
+            let (l, t, w, h) = page.box_of(page.marks[at])
+            let near = 10.0 / k
+            resize = a > l + w - near && a < l + w + near && b > t + h - near && b < t + h + near
+        }
+        if !resize {
+            let hit = page.mark_at(a, b, 6.0 / k) ?? 0
+            if hit != view.mark { view.typing = false }
+            view.mark = hit
+        }
+        if page.mark(view.mark) is .Some(at) {
+            view.hold = .Some(Hold { x: a, y: b, resize, mark: page.marks[at].clone() })
+        }
+    }
+    s.pdfs.view = .Some(move view)
+}
+
+priv fn point_drag(mut s: State, x: f32, y: f32) {
+    let .Some(view) = take_view(mut s) else { return }
+    if point(s, view, x, y) is .Some((i, a, b, _)) && std.mem.replace(mut view.hold, .None) is .Some(hold) {
+        let (dx, dy) = (a - hold.x, b - hold.y)
+        if !hold.moved && (dx != 0.0 || dy != 0.0) {
+            s.pdfs.doc.remember()
+            hold.moved = true
+        }
+        let page = s.pdfs.doc.pages[i].clone()
+        let m = hold.mark.clone()
+        let (pw, ph) = page.shown()
+        let (l, t, w, h) = page.box_of(m)
+        if hold.resize {
+            let grow = std.num.max<f64>((w + dx) / w, (h + dy) / h)
+            let by = std.num.clamp<f64>(grow, 8.0 / h, std.num.max<f64>(8.0 / h, pw / w))
+            m.w *= by
+            m.h *= by
+            let (cx, cy) = page.from_view(l + w * by / 2.0, t + h * by / 2.0)
+            m.cx = cx
+            m.cy = cy
+        } else {
+            let (cx, cy) = page.from_view(std.num.clamp<f64>(l + w / 2.0 + dx, 0.0, pw), std.num.clamp<f64>(t + h / 2.0 + dy, 0.0, ph))
+            m.cx = cx
+            m.cy = cy
+        }
+        s.pdfs.doc.change(i, m)
+        view.hold = .Some(move hold)
+    }
+    s.pdfs.view = .Some(move view)
+}
+
+/// Changes the selected mark as one step that can be undone.
+priv fn edit_mark(mut s: State, change: |mut complete_blood_work.pdfs.Mark, complete_blood_work.pdfs.Page| -> ()) {
+    let .Some(i) = page_of(s) else { return }
+    let id = if s.pdfs.view is .Some(view) { view.mark } else { 0 }
+    let page = s.pdfs.doc.pages[i].clone()
+    let .Some(at) = page.mark(id) else { return }
+    let m = page.marks[at].clone()
+    change(mut m, page)
+    if m == page.marks[at] { return }
+    s.pdfs.doc.remember()
+    s.pdfs.doc.change(i, m)
+}
+
+priv fn mark_text(mut s: State, text: str) {
+    let .Some(i) = page_of(s) else { return }
+    let .Some(view) = take_view(mut s) else { return }
+    let page = s.pdfs.doc.pages[i].clone()
+    if page.mark(view.mark) is .Some(at) {
+        if !view.typing { s.pdfs.doc.remember() }
+        view.typing = true
+        let m = page.marks[at].clone()
+        m.text = text.clone()
+        s.pdfs.doc.change(i, m)
+        s.todo.pdfs.push(.Measure { page: page.key, mark: view.mark })
+    }
+    s.pdfs.view = .Some(move view)
+}
+
+priv fn turn_page(mut s: State, by: i64) {
+    let .Some(i) = page_of(s) else { return }
+    let next = i.to_i64() + by
+    if next < 0 || next >= s.pdfs.doc.pages.len().to_i64() { return }
+    let .Some(view) = take_view(mut s) else { return }
+    drop_image(mut s, view.shown)
+    s.pdfs.view = .Some(PageView { page: s.pdfs.doc.pages[next.to_u64()].key })
+}
+
+priv fn edit_pad(mut s: State, move msg: PdfMsg) {
+    let .Some(pad) = std.mem.replace(mut s.pdfs.pad, .None) else { return }
+    match move msg {
+        .PadMode(n) => {
+            pad.mode = n
+            pad.stale = true
+        }
+        .PadDown { x, y } => {
+            pad.down = true
+            pad.strokes.push([x.to_f64(), y.to_f64()])
+        }
+        .PadDrag { x, y } => if pad.down {
+            let last = pad.strokes.len() - 1
+            let n = pad.strokes[last].len()
+            let dx = x.to_f64() - pad.strokes[last][n - 2]
+            let dy = y.to_f64() - pad.strokes[last][n - 1]
+            if dx * dx + dy * dy >= 2.0 {
+                pad.strokes[last].push(std.num.clamp<f64>(x.to_f64(), 0.0, PAD_W.to_f64()))
+                pad.strokes[last].push(std.num.clamp<f64>(y.to_f64(), 0.0, PAD_H.to_f64()))
+            }
+        }
+        .PadUp => pad.down = false
+        .PadUndo => { let _ = try pad.strokes.pop() }
+        .PadClear => pad.strokes.clear()
+        .PadText(text) => {
+            pad.typed = text
+            pad.stale = true
+        }
+        _ => {}
+    }
+    s.pdfs.pad = .Some(move pad)
+}
+
+priv fn use_pad(mut s: State) {
+    let .Some(pad) = std.mem.replace(mut s.pdfs.pad, .None) else { return }
+    let page = if s.pdfs.view is .Some(view) { view.page } else { 0 }
+    if pad.mode == 1 {
+        let text = std.text.trim(pad.typed).clone()
+        if text.is_empty() {
+            s.pdfs.pad = .Some(move pad)
+            return
+        }
+        drop_image(mut s, pad.shown)
+        s.todo.pdfs.push(.SignTyped { page, text })
+    } else if complete_blood_work.pdfs.fit_strokes(pad.strokes) is .Some((strokes, shape)) {
+        drop_image(mut s, pad.shown)
+        s.pdfs.signature = .Some(Signature { kind: "draw", strokes, shape })
+        place_signature(mut s)
+    } else {
+        s.pdfs.pad = .Some(move pad)
+    }
+}
+
+priv fn update_view(mut s: State, move msg: PdfMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Result(text) => report(mut s, text, mut cmds)
+        .Back => if s.pdfs.pad.is_some() { close_pad(mut s) } else { close_view(mut s) }
+        .Turned(by) => turn_page(mut s, by)
+        .PointDown { x, y } => point_down(mut s, x, y)
+        .PointDrag { x, y } => point_drag(mut s, x, y)
+        .PointUp => if take_view(mut s) is .Some(view) {
+            view.hold = .None
+            s.pdfs.view = .Some(move view)
+        }
+        .Sign => place_signature(mut s)
+        .NewSignature => s.pdfs.pad = .Some(Pad {})
+        .AddText => pdfs_add_text(mut s, "Text")
+        .AddDate => s.todo.pdfs.push(.Date)
+        .MarkText(text) => mark_text(mut s, text)
+        .Resize(by) => edit_mark(mut s) { mut m, _page =>
+            if m.h * by >= 6.0 && m.h * by <= 600.0 {
+                m.w *= by
+                m.h *= by
+            }
+        }
+        .Shift { x, y } => edit_mark(mut s) { mut m, page =>
+            let (a, b) = page.to_view(m.cx, m.cy)
+            let (w, h) = page.shown()
+            let (cx, cy) = page.from_view(std.num.clamp<f64>(a + x, 0.0, w), std.num.clamp<f64>(b + y, 0.0, h))
+            m.cx = cx
+            m.cy = cy
+        }
+        .RemoveMark => if page_of(s) is .Some(i) && s.pdfs.view is .Some(view) { s.pdfs.doc.remove_mark(i, view.mark) }
+        .Undo => s.pdfs.doc.undo()
+        .Redo => s.pdfs.doc.redo()
+        .PadUse => use_pad(mut s)
+        rest => edit_pad(mut s, move rest)
+    }
+}
+
+priv fn pdf_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.col("studio", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        if s.pdfs.pad is .Some(pad) {
+            pad_page(s, pad, t, mut v)
+        } else if s.pdfs.view is .Some(view) && s.pdfs.doc.find(view.page) is .Some(i) {
+            view_page(s, view, i, t, mut v)
+        } else if s.pdfs.doc.pages.is_empty() {
+            empty_page(s, t, mut v)
+        } else {
+            grid_page(s, t, mut v)
+        }
+    }
+}
+
+priv fn act(key: str, label: str, t: ui.Theme, s: State, mut v: ui.View<Msg>, move msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { size: .Sm, disabled: !s.pdfs.saving.is_empty() }, theme(s), msg)
+}
+
+priv fn small_button(s: State, key: str, label: str, mut v: ui.View<Msg>, move msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { size: .Sm }, theme(s), msg)
+}
+
+priv fn empty_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let title = ink(mut v, t.text, 17.0, ui.FACE_SEMIBOLD)
+    let sub = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    if !s.pdfs.locks.is_empty() { lock_card(s, t, mut v) }
+    let box = v.style(ui.Style {
+        bg: .Some(if s.dragging { t.accent.with_alpha(0.14) } else { t.surface }), border: .Some(if s.dragging { t.accent } else { t.border })
+        border_w: 1.0, radius: 13.0, pad: ui.Insets.all(28.0)
+    })
+    let mark = v.style(ui.Style { color: .Some(t.accent) })
+    // A password question takes the drop area's place, so everything fits the window.
+    if s.pdfs.locks.is_empty() { v.col("drop", ui.Box { gap: 14.0, align: .Center, style: box }) { mut v =>
+        v.system_symbol_styled("icon", "doc.on.doc", 48.0, 34.0, 1, .StyleInk, mark)
+        v.text("title", if s.pdfs.opening > 0 { "Opening…" } else { "Drop PDFs or pictures here" }, title)
+        ui.kit.button(mut v, "add", "Add files…", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Pdfs(.Choose))
+    } }
+    v.text("about", "Put pages in order, join or split files, sign, and make files smaller. Your own files are never changed: you always save a new one.", sub)
+    if !s.pdfs.status.is_empty() {
+        v.text("status", s.pdfs.status, ink(mut v, t.text, 13.0, ui.FACE_REGULAR))
+        v.describe_live_polite()
+    }
+    if s.pdfs.doc.can_undo() {
+        v.row("back", ui.Box { gap: 10.0 }) { mut v => small_button(s, "undo", "Bring the pages back", mut v, .Pdfs(.Undo)) }
+        v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Pdfs(.Undo))
+    }
+    v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Pdfs(.Redo))
     v.spacer("rest", .Fill, .Fill)
+    v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pdfs(.Choose))
+}
+
+/// A password box that shows dots. It is not a text field, so nothing keeps what was typed but the state.
+priv fn secret_box(s: State, name: str, box: u64, hint: str, w: f32, t: ui.Theme, mut v: ui.View<Msg>, move enter: Msg) {
+    let id = v.scope_id().child(name)
+    let st = v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 0.0), focus_for: id })
+    let count: u64 = 0
+    let bytes = match box {
+        0 => s.pdfs.secret.view_of()
+        1 => s.pdfs.first.view_of()
+        _ => s.pdfs.again.view_of()
+    }
+    for b in bytes { if b & 192 != 128 { count += 1 } }
+    let shown = ""
+    for _ in 0..std.num.min<u64>(count, 30) { shown.push("•") }
+    let words = ink(mut v, if count == 0 { t.subtle } else { t.text }, 14.0, ui.FACE_REGULAR)
+    v.row(name, ui.Box { w: .Fixed(w), h: .Fixed(34.0), align: .Center, style: st }) { mut v =>
+        v.text("dots", if count == 0 { hint.clone() } else { shown }, words)
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { button: .Left, .. } => .Take
+            .Text { text } => .Send(.Pdfs(.Type { box, text: text.clone() }))
+            .Key { key, .. } => match key {
+                .Backspace => .Send(.Pdfs(.Erase(box)))
+                .Enter => .Send(enter)
+                .Space => .Send(.Pdfs(.Type { box, text: " " }))
+                .Char { ch } => if ch == 'v' && ev.mods.cmd { .Send(.Pdfs(.Paste(box))) } else { .Pass }
+                _ => .Pass
+            }
+            _ => .Pass
+        }
+    }
+    v.describe(0, hint)
+}
+
+priv fn panel_card(t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 13.0, pad: ui.Insets.all(14.0) })
+}
+
+priv fn lock_card(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let lock = s.pdfs.locks[0]
+    let title = ink(mut v, t.text, 14.0, ui.FACE_SEMIBOLD)
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    let bad = ink(mut v, ui.Color.from_rgb(RED, 1.0), 12.0, ui.FACE_MEDIUM)
+    let box = panel_card(t, mut v)
+    v.col("lock", ui.Box { h: .Fixed(160.0), gap: 10.0, style: box }) { mut v =>
+        v.text("title", if lock.restricted { "“${short(lock.name, 40)}” is locked against changes" } else { "“${short(lock.name, 40)}” has a password" }, title)
+        v.text("why", if lock.restricted { "Type the owner password its author set, to rearrange or sign it." } else { "Type it to open the file. It is not saved anywhere." }, small)
+        secret_box(s, "box0", 0, "Password", 300.0, t, mut v, .Pdfs(.Unlock))
+        v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "open", "Open", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: s.pdfs.secret.is_empty() || lock.trying }, theme(s), .Pdfs(.Unlock))
+            small_button(s, "skip", "Leave this file out", mut v, .Pdfs(.Skip))
+            v.text("wrong", if lock.trying { "Checking…" } else if lock.wrong { "That password did not work. Try again." } else if lock.half { "That one only opens it for reading." } else { "" }, bad)
+            v.describe_live_polite()
+        }
+    }
+}
+
+/// At most `max` characters, with an ellipsis when something was left off.
+pub fn short(name: str, max: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in name.chars() {
+        if n == max {
+            out.push("…")
+            return out
+        }
+        n += 1
+        out.push(name_char(c))
+    }
+    out
+}
+
+priv fn name_char(c: u32) -> str {
+    let bytes = std.bytes.Bytes.new()
+    if c < 128 {
+        bytes.push_byte(c.to_u8())
+    } else if c < 2048 {
+        bytes.push_byte((192 | (c >> 6)).to_u8())
+        bytes.push_byte((128 | (c & 63)).to_u8())
+    } else if c < 65536 {
+        bytes.push_byte((224 | (c >> 12)).to_u8())
+        bytes.push_byte((128 | ((c >> 6) & 63)).to_u8())
+        bytes.push_byte((128 | (c & 63)).to_u8())
+    } else {
+        bytes.push_byte((240 | (c >> 18)).to_u8())
+        bytes.push_byte((128 | ((c >> 12) & 63)).to_u8())
+        bytes.push_byte((128 | ((c >> 6) & 63)).to_u8())
+        bytes.push_byte((128 | (c & 63)).to_u8())
+    }
+    (try bytes.to_str()).ok() ?? ""
+}
+
+priv fn status_line(s: State) -> str {
+    if s.pdfs.opening > 0 { return "Opening…" }
+    if !s.pdfs.saving.is_empty() { return "Saving…" }
+    if s.pdfs.clearing { return "Press the × again to remove every page here. Your files are not touched." }
+    if !s.pdfs.status.is_empty() { return s.pdfs.status.clone() }
+    let count = s.pdfs.doc.pages.len()
+    let at = s.pdfs.doc.picked_at()
+    if at.len() == 1 {
+        let name = s.pdfs.names.lookup(s.pdfs.doc.pages[at[0]].source) ?? ""
+        return "Page ${at[0] + 1} of $count, from ${short(name, 24)}. Double-click to look closer."
+    }
+    let pages = if count == 1 { "1 page" } else { "$count pages" }
+    if at.is_empty() { "$pages. Click to select, drag to reorder." } else { "${at.len()} of $pages selected." }
+}
+
+/// Whether a page here came out of a file that needed a password, which a plain save leaves off.
+pub fn loses_password(s: State) -> bool {
+    for p in s.pdfs.doc.pages { if s.pdfs.secured.contains(p.source) { return true } }
+    false
+}
+
+priv fn grid_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    let none = s.pdfs.doc.picked.is_empty()
+    v.row("tools", ui.Box { h: .Fixed(34.0), gap: 4.0, align: .Center }) { mut v =>
+        small_button(s, "add", "Add files…", mut v, .Pdfs(.Choose))
+        v.spacer("a", .Fixed(6.0), .Fixed(1.0))
+        square("Turn left", "rotate.left", false, none, t, mut v, .Pdfs(.Turn(3)))
+        square("Turn right", "rotate.right", false, none, t, mut v, .Pdfs(.Turn(1)))
+        square("Move earlier", "arrow.left", false, none, t, mut v, .Pdfs(.Nudge(-1)))
+        square("Move later", "arrow.right", false, none, t, mut v, .Pdfs(.Nudge(1)))
+        square("Delete pages", "trash", false, none, t, mut v, .Pdfs(.Delete))
+        v.spacer("b", .Fixed(6.0), .Fixed(1.0))
+        square("Undo", "arrow.uturn.backward", false, !s.pdfs.doc.can_undo(), t, mut v, .Pdfs(.Undo))
+        square("Redo", "arrow.uturn.forward", false, !s.pdfs.doc.can_redo(), t, mut v, .Pdfs(.Redo))
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        small_button(s, "sign", "Sign or type", mut v, .Pdfs(.View))
+        square("Start over", "xmark", s.pdfs.clearing, false, t, mut v, .Pdfs(.StartOver))
+    }
+    if !s.pdfs.locks.is_empty() { lock_card(s, t, mut v) }
+    page_grid(s, t, mut v)
+    v.row("status", ui.Box { h: .Fixed(18.0), gap: 10.0, align: .Center }) { mut v =>
+        v.text("status", status_line(s), if s.pdfs.status.is_empty() { small } else { ink(mut v, t.text, 12.0, ui.FACE_MEDIUM) })
+        v.describe_live_polite()
+        if !s.pdfs.saving.is_empty() {
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            small_button(s, "stop", "Cancel", mut v, .Pdfs(.Cancel))
+        } else if s.pdfs.panel == .Closed && loses_password(s) {
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            v.text("open", "Saved files will have no password.", ink(mut v, t.text, 12.0, ui.FACE_MEDIUM))
+        }
+    }
+    if s.pdfs.panel == .Closed {
+        v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "save", "Save PDF…", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: !s.pdfs.saving.is_empty() }, theme(s), .Pdfs(.Save(false)))
+            ui.kit.button(mut v, "some", "Save selected…", ui.kit.ButtonStyle { size: .Sm, disabled: none || !s.pdfs.saving.is_empty() }, theme(s), .Pdfs(.Save(true)))
+            act("split", "Split…", t, s, mut v, .Pdfs(.Open(.Split)))
+            act("smaller", "Make smaller…", t, s, mut v, .Pdfs(.Open(.Smaller)))
+            act("password", "Password…", t, s, mut v, .Pdfs(.Open(.Password)))
+            act("pictures", "Pictures…", t, s, mut v, .Pdfs(.Open(.Pictures)))
+        }
+    } else {
+        panel(s, t, mut v)
+    }
+    grid_keys(mut v)
+}
+
+priv fn grid_keys(mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Left, ui.Mods {}, .Pdfs(.Step { by: -1, rows: false, extend: false }))
+    v.key(.Right, ui.Mods {}, .Pdfs(.Step { by: 1, rows: false, extend: false }))
+    v.key(.Up, ui.Mods {}, .Pdfs(.Step { by: -1, rows: true, extend: false }))
+    v.key(.Down, ui.Mods {}, .Pdfs(.Step { by: 1, rows: true, extend: false }))
+    v.key(.Left, ui.Mods { shift: true }, .Pdfs(.Step { by: -1, rows: false, extend: true }))
+    v.key(.Right, ui.Mods { shift: true }, .Pdfs(.Step { by: 1, rows: false, extend: true }))
+    v.key(.Left, cmd, .Pdfs(.Nudge(-1)))
+    v.key(.Right, cmd, .Pdfs(.Nudge(1)))
+    v.key(ui.KeyIn.Char { ch: 'a' }, cmd, .Pdfs(.All))
+    v.key(ui.KeyIn.Char { ch: 'l' }, cmd, .Pdfs(.Turn(3)))
+    v.key(ui.KeyIn.Char { ch: 'r' }, cmd, .Pdfs(.Turn(1)))
+    v.key(ui.KeyIn.Char { ch: 'z' }, cmd, .Pdfs(.Undo))
+    v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Pdfs(.Redo))
+    v.key(ui.KeyIn.Char { ch: 's' }, cmd, .Pdfs(.Save(false)))
+    v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Pdfs(.Choose))
+    v.key(.Backspace, ui.Mods {}, .Pdfs(.Delete))
+    v.key(.Enter, ui.Mods {}, .Pdfs(.View))
+}
+
+priv fn page_grid(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let (w, h) = grid_size(s)
+    let grid = grid_of(s)
+    let count = s.pdfs.doc.pages.len()
+    let top = s.pdfs.top
+    let pressing = s.pdfs.press.is_some()
+    v.stack("grid", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.col("rows", ui.Box { gap: complete_blood_work.pdfs.GAP }) { mut v =>
+            for r in 0..grid.rows {
+                v.row_at("row", r, ui.Box { gap: complete_blood_work.pdfs.GAP, h: .Fixed(grid.cell_h) }) { mut v =>
+                    for c in 0..grid.cols {
+                        let i = (top + r) * grid.cols + c
+                        if i < count { cell(s, i, grid.cell_h, t, mut v) }
+                    }
+                }
+            }
+        }
+        v.canvas("over", ui.Size { w, h }) { mut c, _time =>
+            if s.pdfs.press is .Some(press) && press.moved && press.drop >= top * grid.cols {
+                let at = press.drop - top * grid.cols
+                let row = at / grid.cols
+                let col = at % grid.cols
+                // The end of the last row is drawn after its last page, not on the next line.
+                if row >= grid.rows || (col == 0 && at > 0 && press.drop == count) {
+                    row = (at - 1) / grid.cols
+                    col = (at - 1) % grid.cols + 1
+                }
+                let x = std.num.max<f32>(1.5, col.to_f32() * (complete_blood_work.pdfs.CELL_W + complete_blood_work.pdfs.GAP) - complete_blood_work.pdfs.GAP / 2.0)
+                let y = row.to_f32() * (grid.cell_h + complete_blood_work.pdfs.GAP)
+                fill(mut c, x - 1.5, y + 4.0, x + 1.5, y + grid.cell_h - 4.0, t.accent)
+            }
+            let last = grid.last_row(count)
+            if last > 0 {
+                let total = (last + grid.rows).to_f32()
+                let len = std.num.max<f32>(24.0, h * grid.rows.to_f32() / total)
+                let y = (h - len) * top.to_f32() / last.to_f32()
+                fill(mut c, w - 4.0, y, w, y + len, t.text.with_alpha(0.25))
+            }
+        }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { button: .Left, clicks } => .Send(.Pdfs(.Down { x: ev.x, y: ev.y, cmd: ev.mods.cmd, shift: ev.mods.shift, twice: clicks == 2 }))
+            .Move => if pressing { .Send(.Pdfs(.Drag { x: ev.x, y: ev.y })) } else { .Pass }
+            .Up { button: .Left } => .Send(.Pdfs(.Up))
+            .Cancel => .Send(.Pdfs(.Up))
+            .Wheel { dy, precise, .. } => .Send(.Pdfs(.Scroll(if precise { dy } else { dy * 40.0 })))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn cell(s: State, i: u64, cell_h: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = s.pdfs.doc.pages[i]
+    let picked = s.pdfs.doc.is_picked(p.key)
+    let box = v.style(ui.Style {
+        bg: .Some(if picked { t.accent.with_alpha(0.18) } else { ui.Color.clear() }), radius: 9.0
+        border: .Some(if picked { t.accent } else { ui.Color.clear() }), border_w: 2.0
+    })
+    let label = ink(mut v, if picked { t.text } else { t.muted }, 11.0, if picked { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+    let first = i == 0 || s.pdfs.doc.pages[i - 1].source != p.source
+    let number = "${i + 1}"
+    let words = if first { "$number · ${short(s.pdfs.names.lookup(p.source) ?? "", 11)}" } else { number.clone() }
+    v.col("p${p.key}", ui.Box { w: .Fixed(complete_blood_work.pdfs.CELL_W), h: .Fixed(cell_h), align: .Center, justify: .Center, gap: 4.0, style: box }) { mut v =>
+        v.describe(if picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Page $number")
+        let (max_w, max_h) = (complete_blood_work.pdfs.CELL_W - 14.0, cell_h - 30.0)
+        v.col("art", ui.Box { w: .Fixed(max_w), h: .Fixed(max_h), align: .Center, justify: .Center }) { mut v =>
+            let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), border: .Some(t.border), border_w: 1.0 })
+            match s.pdfs.thumbs.lookup(p.stamp) {
+                .Some(thumb) => {
+                    let k = std.num.min<f32>((max_w - 2.0) / thumb.w, (max_h - 2.0) / thumb.h)
+                    let (iw, ih) = (thumb.w * k, thumb.h * k)
+                    v.col("sheet", ui.Box { w: .Fixed(iw + 2.0), h: .Fixed(ih + 2.0), align: .Center, justify: .Center, style: paper }) { mut v =>
+                        v.image("image", ui.Size { w: iw, h: ih }, thumb.image)
+                    }
+                }
+                .None => {
+                    let (pw, ph) = p.shown()
+                    let k = std.num.min<f32>(max_w / pw.to_f32(), max_h / ph.to_f32())
+                    let blank = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0 })
+                    v.col("blank", ui.Box { w: .Fixed(pw.to_f32() * k), h: .Fixed(ph.to_f32() * k), align: .Center, justify: .Center, style: blank }) { mut v =>
+                        if s.pdfs.broken.contains(p.stamp) { v.text("broken", "Cannot show", ink(mut v, t.muted, 10.0, ui.FACE_REGULAR)) }
+                    }
+                }
+            }
+        }
+        v.text("label", words, label)
+    }
+}
+
+priv fn panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    let words = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+    let box = panel_card(t, mut v)
+    let count = s.pdfs.doc.pages.len()
+    v.col("panel", ui.Box { gap: 10.0, style: box }) { mut v =>
+        let go = "Choose a folder…"
+        match s.pdfs.panel {
+            .Split => v.row("choices", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.segments(mut v, "kind", ["Every page", "Every few pages"], if s.pdfs.split_some { 1 } else { 0 }, 240.0, theme(s)) { i => Msg.Pdfs(.SplitSome(i == 1)) }
+                if s.pdfs.split_some {
+                    square("Fewer", "minus", false, s.pdfs.every <= 2, t, mut v, .Pdfs(.Every(-1)))
+                    v.text("every", "${s.pdfs.every} pages each", words)
+                    square("More", "plus", false, false, t, mut v, .Pdfs(.Every(1)))
+                }
+                let each = if s.pdfs.split_some { s.pdfs.every } else { 1 }
+                let files = (count + each - 1) / each
+                v.text("files", if files == 1 { "1 file" } else { "$files files" }, small)
+            }
+            .Smaller => {
+                go = "Save a smaller copy…"
+                v.row("choices", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center }) { mut v =>
+                    ui.kit.segments(mut v, "level", ["A little", "Medium", "A lot"], s.pdfs.level - 1, 240.0, theme(s)) { i => Msg.Pdfs(.Level(i + 1)) }
+                    v.text("note", "Pictures lose some detail. Text stays sharp.", small)
+                }
+            }
+            .Pictures => v.row("choices", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.segments(mut v, "format", ["PNG", "JPEG"], s.pdfs.format, 180.0, theme(s)) { i => Msg.Pdfs(.Format(i)) }
+                v.text("note", "One picture for each page. PNG is sharpest, JPEG is smaller.", small)
+            }
+            .Password => {
+                go = "Save with password…"
+                let w = (grid_size(s).0 - 28.0 - 10.0) / 2.0
+                v.text("title", "Save a copy that asks for a password to open", words)
+                v.row("boxes", ui.Box { h: .Fixed(34.0), gap: 10.0 }) { mut v =>
+                    secret_box(s, "box1", 1, "Password", w, t, mut v, .Pdfs(.Go))
+                    secret_box(s, "box2", 2, "Type it again", w, t, mut v, .Pdfs(.Go))
+                }
+                let problem = password_problem(s)
+                let note = if !problem.is_empty() { problem } else if s.pdfs.again.is_empty() || passwords_match(s) {
+                    "Keep it safe. If you forget it, the file cannot be opened again."
+                } else {
+                    "The two passwords are not the same yet."
+                }
+                v.text("warning", note, small)
+            }
+            .Closed => {}
+        }
+        v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            let off = !s.pdfs.saving.is_empty() || (s.pdfs.panel == .Password && !passwords_match(s))
+            ui.kit.button(mut v, "go", go.clone(), ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: off }, theme(s), .Pdfs(.Go))
+            small_button(s, "close", "Close", mut v, .Pdfs(.Open(.Closed)))
+            if s.pdfs.panel != .Password && loses_password(s) {
+                v.text("open", "The new files will have no password.", small)
+            }
+        }
+    }
+}
+
+priv fn view_page(s: State, view: PageView, i: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    let words = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+    let p = s.pdfs.doc.pages[i]
+    let count = s.pdfs.doc.pages.len()
+    v.row("tools", ui.Box { h: .Fixed(34.0), gap: 6.0, align: .Center }) { mut v =>
+        ui.kit.button(mut v, "back", "All pages", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Pdfs(.Back))
+        v.spacer("a", .Fixed(4.0), .Fixed(1.0))
+        ui.kit.button(mut v, "sign", "Signature", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Pdfs(.Sign))
+        small_button(s, "text", "Text", mut v, .Pdfs(.AddText))
+        small_button(s, "date", "Today's date", mut v, .Pdfs(.AddDate))
+        square("Undo", "arrow.uturn.backward", false, !s.pdfs.doc.can_undo(), t, mut v, .Pdfs(.Undo))
+        square("Redo", "arrow.uturn.forward", false, !s.pdfs.doc.can_redo(), t, mut v, .Pdfs(.Redo))
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        square("Page before", "chevron.left", false, i == 0, t, mut v, .Pdfs(.Turned(-1)))
+        v.text("where", "${i + 1} of $count", words)
+        square("Page after", "chevron.right", false, i + 1 == count, t, mut v, .Pdfs(.Turned(1)))
+    }
+    let selected = p.mark(view.mark)
+    v.row("options", ui.Box { h: .Fixed(40.0), gap: 8.0, align: .Center }) { mut v =>
+        if selected is .Some(at) {
+            if p.marks[at].kind != "draw" {
+                entry("words", "Words", p.marks[at].text, .Fixed(200.0), t, mut v) { move text => .Pdfs(.MarkText(move text)) }
+            }
+            square("Smaller", "minus", false, false, t, mut v, .Pdfs(.Resize(0.87)))
+            square("Bigger", "plus", false, false, t, mut v, .Pdfs(.Resize(1.15)))
+            square("Remove", "trash", false, false, t, mut v, .Pdfs(.RemoveMark))
+        } else {
+            v.text("hint", "Add a signature, text or the date. Then drag it into place.", small)
+        }
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        if s.pdfs.signature.is_some() { small_button(s, "new", "New signature", mut v, .Pdfs(.NewSignature)) }
+    }
+    v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => stage_of(s, view, i, t, mut v) }
+    v.row("bottom", ui.Box { h: .Fixed(30.0), gap: 10.0, align: .Center }) { mut v =>
+        v.text("note", "A signature here is a picture, not a certificate-based digital signature.", small)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        small_button(s, "done", "Done", mut v, .Pdfs(.Back))
+    }
+    let none = ui.Mods {}
+    let step = ui.Mods { shift: true }
+    v.key(.Left, none, .Pdfs(.Shift { x: -1.0, y: 0.0 }))
+    v.key(.Right, none, .Pdfs(.Shift { x: 1.0, y: 0.0 }))
+    v.key(.Up, none, .Pdfs(.Shift { x: 0.0, y: -1.0 }))
+    v.key(.Down, none, .Pdfs(.Shift { x: 0.0, y: 1.0 }))
+    v.key(.Left, step, .Pdfs(.Shift { x: -10.0, y: 0.0 }))
+    v.key(.Right, step, .Pdfs(.Shift { x: 10.0, y: 0.0 }))
+    v.key(.Up, step, .Pdfs(.Shift { x: 0.0, y: -10.0 }))
+    v.key(.Down, step, .Pdfs(.Shift { x: 0.0, y: 10.0 }))
+    v.key(.Backspace, none, .Pdfs(.RemoveMark))
+    v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Pdfs(.Undo))
+    v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Pdfs(.Redo))
+}
+
+priv fn stage_of(s: State, view: PageView, i: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = s.pdfs.doc.pages[i]
+    let (w, h, k) = view_size(s, p)
+    let holding = view.hold.is_some()
+    v.stack("page", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)) })
+        v.col("paper", ui.Box { w: .Fixed(w), h: .Fixed(h), style: paper }) { mut v =>
+            if view.shown is .Some(shown) {
+                v.image("image", ui.Size { w, h }, shown.image)
+                v.describe_image("Page ${i + 1}")
+            }
+        }
+        v.canvas("over", ui.Size { w, h }) { mut c, _time =>
+            outline(mut c, 0.0, 0.0, w, h, t.border)
+            if p.mark(view.mark) is .Some(at) {
+                let (l, t0, mw, mh) = p.box_of(p.marks[at])
+                let (l, t0) = (l.to_f32() * k, t0.to_f32() * k)
+                let (r, b) = (l + mw.to_f32() * k, t0 + mh.to_f32() * k)
+                outline(mut c, l - 3.0, t0 - 3.0, r + 3.0, b + 3.0, t.accent)
+                // Just outside the corner, so it does not hide the last letter.
+                fill(mut c, r + 1.0, b + 1.0, r + 11.0, b + 11.0, t.accent)
+            }
+        }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { button: .Left, .. } => .Send(.Pdfs(.PointDown { x: ev.x, y: ev.y }))
+            .Move => if holding { .Send(.Pdfs(.PointDrag { x: ev.x, y: ev.y })) } else { .Pass }
+            .Up { button: .Left } => .Send(.Pdfs(.PointUp))
+            .Cancel => .Send(.Pdfs(.PointUp))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn pad_page(s: State, pad: Pad, t: ui.Theme, mut v: ui.View<Msg>) {
+    let title = ink(mut v, t.text, 20.0, ui.FACE_SEMIBOLD)
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    v.row("top", ui.Box { h: .Fixed(34.0), gap: 16.0, align: .Center }) { mut v =>
+        v.text("title", "Your signature", title)
+        v.describe_heading()
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        ui.kit.segments(mut v, "mode", ["Draw it", "Type it"], pad.mode, 190.0, theme(s)) { i => Msg.Pdfs(.PadMode(i)) }
+    }
+    let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), border: .Some(t.border), border_w: 1.0, radius: 12.0 })
+    let gray = ui.Color.from_rgb(0x9a9aa0, 1.0)
+    if pad.mode == 0 {
+        let down = pad.down
+        v.stack("pad", ui.Box { w: .Fixed(PAD_W), h: .Fixed(PAD_H), style: paper }) { mut v =>
+            v.canvas("ink", ui.Size { w: PAD_W, h: PAD_H }) { mut c, _time =>
+                fill(mut c, 30.0, PAD_H - 55.0, PAD_W - 30.0, PAD_H - 54.0, gray.with_alpha(0.6))
+                let st = ui.canvas.StrokeStyle { width: 2.6, ink: ui.Color.from_rgb(0x0d1240, 1.0) }
+                for stroke in pad.strokes { draw_stroke(mut c, stroke, st) }
+            }
+        }
+        v.on_input { move ev =>
+            match ev.kind {
+                .Down { button: .Left, .. } => .Send(.Pdfs(.PadDown { x: ev.x, y: ev.y }))
+                .Move => if down { .Send(.Pdfs(.PadDrag { x: ev.x, y: ev.y })) } else { .Pass }
+                .Up { button: .Left } => .Send(.Pdfs(.PadUp))
+                .Cancel => .Send(.Pdfs(.PadUp))
+                _ => .Pass
+            }
+        }
+        v.text("how", "Sign with the mouse or trackpad: press, draw, let go.", small)
+    } else {
+        entry("typed", "Type your name", pad.typed, .Fixed(PAD_W), t, mut v) { move text => .Pdfs(.PadText(move text)) }
+        let h = PAD_W * 110.0 / 600.0
+        v.col("sheet", ui.Box { w: .Fixed(PAD_W), h: .Fixed(h), align: .Center, justify: .Center, style: paper }) { mut v =>
+            if pad.shown is .Some(shown) && !pad.typed.is_empty() { v.image("image", ui.Size { w: PAD_W - 28.0, h: h - 14.0 }, shown.image) }
+        }
+    }
+    v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        let ready = if pad.mode == 0 { !pad.strokes.is_empty() } else { !std.text.trim(pad.typed).is_empty() }
+        ui.kit.button(mut v, "use", "Use signature", ui.kit.ButtonStyle { kind: .Primary, disabled: !ready }, theme(s), .Pdfs(.PadUse))
+        if pad.mode == 0 {
+            small_button(s, "undo", "Undo stroke", mut v, .Pdfs(.PadUndo))
+            small_button(s, "clear", "Clear", mut v, .Pdfs(.PadClear))
+        }
+        small_button(s, "cancel", "Cancel", mut v, .Pdfs(.Back))
+    }
+    v.text("note", "This places a picture of your signature on the page. It is not a certificate-based digital signature. It is kept only until you quit.", small)
+    v.spacer("rest", .Fill, .Fill)
+    v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Pdfs(.PadUndo))
+}
+
+/// The same curve through the middle of each step that the saved file gets.
+priv fn draw_stroke(mut c: ui.canvas.Ctx, p: [f64], st: ui.canvas.StrokeStyle) {
+    let n = p.len() / 2
+    if n == 0 { return }
+    let x = p[0].to_f32()
+    let y = p[1].to_f32()
+    let from = ui.canvas.Pt.new(x, y)
+    for i in 1..n {
+        let (nx, ny) = (p[i * 2].to_f32(), p[i * 2 + 1].to_f32())
+        let mid = ui.canvas.Pt.new((x + nx) / 2.0, (y + ny) / 2.0)
+        c.quad_bezier(from, ui.canvas.Pt.new(x, y), mid, st)
+        from = mid
+        x = nx
+        y = ny
+    }
+    c.line(from, ui.canvas.Pt.new(x, y), st)
 }

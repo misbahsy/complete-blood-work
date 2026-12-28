@@ -248,3 +248,61 @@ test "export opens its choices" {
         assert e.output != .Closed
     }
 }
+
+/// Whether the app asked to stop running.
+priv fn quits(mut s: State, move msg: Msg) -> bool {
+    s.todo.quit = false
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move msg, mut cmds)
+    s.todo.quit
+}
+
+test "quitting while recording saves first" {
+    let s = fresh()
+    pick_area(mut s)
+    s.recorder.phase = .Recording
+    s.todo = Todo {}
+    assert !quits(mut s, .Quit)
+    assert s.todo.recorder == [RecorderJob.Stop] && s.recorder.phase == .Saving
+    assert !quits(mut s, .Quit)
+    assert quits(mut s, .Recorder(.Record("{\"kind\":\"saved\",\"folder\":\"/m/a.cbwrec\"}")))
+    assert !s.recorder.opening
+}
+
+test "quitting gives up waiting, and a failed save still quits" {
+    let s = fresh()
+    s.recorder.phase = .Saving
+    assert !quits(mut s, .Quit)
+    assert quits(mut s, .GiveUp)
+    assert quits(mut s, .Recorder(.Record("{\"kind\":\"failed\",\"why\":\"x\"}")))
+}
+
+test "quitting during an export cancels it and waits until it is gone" {
+    let s = editing()
+    tell(mut s, .ExportOpen)
+    tell(mut s, .ExportTo("/m/film.mp4"))
+    s.todo = Todo {}
+    assert !quits(mut s, .Quit)
+    assert s.todo.recorder == [RecorderJob.CancelExport]
+    assert !quits(mut s, .Recorder(.Studio("{\"kind\":\"progress\",\"done\":0.9}")))
+    assert quits(mut s, .Recorder(.Studio("{\"kind\":\"cancelled\"}")))
+}
+
+test "with nothing under way quitting is immediate" {
+    let s = fresh()
+    assert quits(mut s, .Quit)
+    let s = editing()
+    assert quits(mut s, .Quit)
+}
+
+test "the menu bar icon stops a recording, and otherwise shows the window" {
+    let s = fresh()
+    s.visible = false
+    let _ = quits(mut s, .MenuBar)
+    assert s.visible
+    s.recorder.phase = .Recording
+    s.visible = false
+    s.todo = Todo {}
+    let _ = quits(mut s, .MenuBar)
+    assert s.todo.recorder == [RecorderJob.Stop] && !s.visible
+}

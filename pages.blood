@@ -36,6 +36,11 @@ priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme,
         editor_view(s, e, t, mut v)
         return
     }
+    // The pages need the room the heading takes.
+    if id == .Pdf && !s.pdfs.doc.pages.is_empty() {
+        pdf_page(s, t, mut v)
+        return
+    }
     for tool in s.tools {
         if tool.id != id { continue }
         v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
