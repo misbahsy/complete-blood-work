@@ -60,7 +60,7 @@ pub fn all() -> Vec<Tool> {
         tool(.Windows, "Arrange windows", "Snap windows to halves, quarters or the whole screen", "resize tile split maximize layout", .Planned),
         tool(.Video, "Video tools", "Trim a video, make it smaller or turn it into a GIF", "movie clip cut compress convert mp4 mov", .Planned),
         tool(.Dictation, "Dictation", "Speak and have your words typed for you, without the internet", "voice typing microphone speech talk", .Planned),
-        tool(.ScreenRecorder, "Recording studio", "Record your screen with smooth zooms, a webcam and a nice background", "record screen recorder video capture demo tutorial obs webcam", .Planned),
+        tool(.ScreenRecorder, "Recording studio", "Record your screen with smooth zooms, a webcam and a nice background", "record screen recorder video capture demo tutorial obs webcam", .Ready),
     ]
 }
 

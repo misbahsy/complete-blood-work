@@ -4,6 +4,8 @@ priv const HOTKEY_ID: u32 = 1
 priv const SHOT_HOTKEY_ID: u32 = 2
 priv const CANCEL_HOTKEY_ID: u32 = 3
 priv const KEY_4: u32 = 21
+priv const KEY_5: u32 = 23
+priv const RECORD_HOTKEY_ID: u32 = 4
 priv const KEY_ESCAPE: u32 = 53
 
 /// The first screen is the one at 0, 0.
@@ -12,7 +14,7 @@ priv fn main_height(found: complete_blood_work.shots.Found) -> f32 {
     found.screens[0].h
 }
 
-priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs } {
+priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio } {
     match event {
         complete_blood_work.native.TOGGLE => .Toggle
         complete_blood_work.native.OPEN => .Open
@@ -28,6 +30,8 @@ priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_b
         complete_blood_work.native.FAILED => .Shots(.Failed(complete_blood_work.native.take_result()))
         complete_blood_work.native.IMAGES => .Pictures(.Result(complete_blood_work.native.take_pictures_result()))
         complete_blood_work.native.PDFS => .Pdfs(.Result(complete_blood_work.native.take_pdfs_result()))
+        complete_blood_work.native.RECORD => .Recorder(.Record(complete_blood_work.native.take_record_result()))
+        complete_blood_work.native.STUDIO => .Recorder(.Studio(complete_blood_work.native.take_studio_result()))
         complete_blood_work.native.DRAG_IN => .Dragging(true)
         _ => .Dragging(false)
     }
@@ -119,7 +123,7 @@ priv fn render_wanted(jobs: [complete_blood_work.app.ShotJob]) -> bool {
 priv const QR_SCALE: u64 = 12
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.MacUnsafeHost, complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
+    provide { ui.WindowHost, ui.MacUnsafeHost, complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
         let file = complete_blood_work.settings.path(std.sys.Env.var("HOME") ?? "")
         let s = complete_blood_work.app.State.new(complete_blood_work.settings.load(file))
         s.visible = true
@@ -152,6 +156,18 @@ pub fn main() -> u8 {
                     sh.at("awake", end, .AwakeDone)
                     if s.visible { sh.every("clock", std.time.millis(10_000), .Clock) }
                 }
+                if s.recorder.phase is .Counting(left) { sh.every("count", std.time.millis(if left == 0 { 300 } else { 1000 }), .Recorder(.Count)) }
+                if s.recorder.phase == .Recording { sh.every("recording", std.time.millis(100), .Recorder(.Tick)) }
+                if s.recorder.phase != .Ready && s.recorder.target is .Some(target) && s.shots.found.is_none() {
+                    sh.window_with(complete_blood_work.app.Win.Bar, "Recording", ui.app.WindowSpec {
+                        kind: .OverlayHud {
+                            size: ui.app.Size { w: complete_blood_work.app.BAR_W, h: complete_blood_work.app.BAR_H }
+                            origin: .Some(ui.app.Point { x: target.bar_x, y: target.bar_y })
+                        }
+                        // Keeps the bar out of the recording.
+                        screen_share_private: true
+                    })
+                }
                 if s.shots.found is .Some(found) {
                     for i in 0..found.screens.len() {
                         let on = found.screens[i]
@@ -166,7 +182,7 @@ pub fn main() -> u8 {
                     }
                 }
             },
-            { id, s, mut v => match id { .Main => complete_blood_work.app.draw(s, mut v), .Picker(i) => complete_blood_work.app.draw_picker(s, i, mut v) } },
+            { id, s, mut v => match id { .Main => complete_blood_work.app.draw(s, mut v), .Picker(i) => complete_blood_work.app.draw_picker(s, i, mut v), .Bar => complete_blood_work.app.draw_bar(s, mut v) } },
             { mut s, move msg, mut cmds =>
                 if msg is .Native {
                     loop {
@@ -186,6 +202,7 @@ pub fn main() -> u8 {
                 let _ = complete_blood_work.native.Shell.accept_drops()
                 let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w =>
                     s.shots.hotkey = w.register_hotkey(SHOT_HOTKEY_ID, KEY_4, ui.Mods { ctrl: true, opt: true })
+                    s.recorder.hotkey = w.register_hotkey(RECORD_HOTKEY_ID, KEY_5, ui.Mods { ctrl: true, opt: true })
                 }
                 r.wake_now()
             }
@@ -277,6 +294,7 @@ pub fn main() -> u8 {
             }
             if !todo.pictures.is_empty() { do_pictures(mut r, mut s, todo.pictures) }
             if !todo.pdfs.is_empty() { do_pdfs(mut r, mut s, todo.pdfs) }
+            if !todo.recorder.is_empty() { do_recorder(mut r, mut s, todo.recorder) }
             if todo.copy is .Some(text) {
                 toast = if ui.engine.host_clipboard_write(r.window_handle(complete_blood_work.app.Win.Main), text) { "Copied" } else { "Could not copy" }
             }
@@ -326,6 +344,11 @@ pub fn main() -> u8 {
                     complete_blood_work.app.update(mut s, move msg, mut cmds)
                 }
             }
+        }
+        // Quitting must not lose a recording or the last changes to one.
+        if s.recorder.phase == .Recording { complete_blood_work.native.Record.stop() }
+        if s.recorder.editor is .Some(e) && e.unsaved {
+            let _ = try std.sys.Fs.write_atomic("${e.folder}/edit.json", std.bytes.of_str(e.project.json()))
         }
         complete_blood_work.native.Shell.allow_sleep()
         0

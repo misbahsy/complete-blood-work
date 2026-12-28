@@ -3,7 +3,7 @@ namespace complete_blood_work.app
 
 /// What happens with the part of the screen that was picked.
 @derive(Copy, Eq, Show)
-pub enum Goal { Edit, Read }
+pub enum Goal { Edit, Read, Record }
 
 /// Work for `main`, in order.
 @derive(Eq, Show)
@@ -98,8 +98,9 @@ priv fn open_dropped(mut s: State, goal: Goal) {
 priv fn start_capture(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.notice = ""
     s.shots.blocked = false
-    s.shots.waiting = s.shots.wait
-    if s.shots.wait == 0 { s.todo.shots.push(.Freeze) } else { cmds.after(std.time.millis(1000), .Shots(.Tick(s.shots.wait - 1))) }
+    // Recording counts down after picking, not before.
+    s.shots.waiting = if s.shots.goal == .Record { 0 } else { s.shots.wait }
+    if s.shots.waiting == 0 { s.todo.shots.push(.Freeze) } else { cmds.after(std.time.millis(1000), .Shots(.Tick(s.shots.waiting - 1))) }
 }
 
 /// The corner nearest the start, and the size, of the area between two points.
@@ -115,7 +116,9 @@ priv fn close_picker(mut s: State) {
 }
 
 priv fn use_area(mut s: State, screen: u64, x: f32, y: f32, w: f32, h: f32) {
-    if s.shots.goal == .Read {
+    if s.shots.goal == .Record {
+        record_target(mut s, screen, x, y, w, h, 0)
+    } else if s.shots.goal == .Read {
         s.shots.reading = true
         s.todo.shots.push(.ReadArea { screen, x, y, w, h })
     } else {
@@ -133,7 +136,9 @@ priv fn release(mut s: State, screen: u64, x: f32, y: f32) {
         use_area(mut s, screen, l, t, if w < 1.0 { 1.0 } else { w }, if h < 1.0 { 1.0 } else { h })
     } else if !s.shots.whole && found.window_at(screen, x, y) is .Some(i) {
         let win = found.windows[i]
-        if s.shots.goal == .Read {
+        if s.shots.goal == .Record {
+            record_target(mut s, screen, 0.0, 0.0, 0.0, 0.0, win.id)
+        } else if s.shots.goal == .Read {
             use_area(mut s, screen, win.x - on.x, win.y - on.y, win.w, win.h)
         } else {
             s.todo.shots.push(.UseWindow(win.id))
@@ -166,14 +171,18 @@ pub fn update_shots(mut s: State, move msg: ShotMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .Blocked => {
             s.shots.blocked = true
-            go(mut s, .Tool(if s.shots.goal == .Read { .CopyText } else { .Screenshot }))
+            if s.shots.goal == .Record { s.recorder.blocked = .Some(0) }
+            go(mut s, .Tool(match s.shots.goal { .Edit => .Screenshot, .Read => .CopyText, .Record => .ScreenRecorder }))
             show(mut s, mut cmds)
         }
         .Found(found) => {
             if s.shots.whole && found.screens.len() == 1 {
                 let on = found.screens[0]
+                s.shots.found = .Some(found.clone())
                 use_area(mut s, 0, 0.0, 0.0, on.w, on.h)
                 s.todo.shots.push(.Thaw)
+                close_picker(mut s)
+                start_recording_target(mut s, mut cmds)
                 return
             }
             s.shots.at = Spot {}
@@ -185,7 +194,10 @@ pub fn update_shots(mut s: State, move msg: ShotMsg, mut cmds: ui.Cmds<Msg>) {
             s.shots.at = Spot { screen, x, y }
             s.shots.from = .Some((x, y))
         }
-        .Release { screen, x, y } => release(mut s, screen, x, y)
+        .Release { screen, x, y } => {
+            release(mut s, screen, x, y)
+            start_recording_target(mut s, mut cmds)
+        }
         .Ready { w, h } => {
             s.shots.editor = .Some(complete_blood_work.shots.Editor.new(w, h))
             s.shots.words = .None
