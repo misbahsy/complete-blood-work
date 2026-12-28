@@ -14,7 +14,10 @@ pub fn do_pictures(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_bl
                 if picked is .Ok(.Some(paths)) && !paths.is_empty() { tell_pictures(mut r, mut s, .Folder(paths[0].clone())) }
             }
             .Thumb(request) => complete_blood_work.native.Pictures.thumb(request)
-            .TakeThumb(id) => if upload(mut r, id * 4) is .Some(thumb) { tell_pictures(mut r, mut s, .Thumbed { id, thumb }) }
+            .TakeThumb(id) => match upload(mut r, id * 4) {
+                .Some(thumb) => tell_pictures(mut r, mut s, .Thumbed { id, thumb })
+                .None => tell_pictures(mut r, mut s, .ThumbFailed(id))
+            }
             .Preview(request) => complete_blood_work.native.Pictures.preview(request)
             .TakePreview(id) => {
                 let before = upload(mut r, 1)

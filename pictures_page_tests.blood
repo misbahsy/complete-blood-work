@@ -57,8 +57,14 @@ test "the list never grows past its most" {
     assert s.pictures.items.len() == complete_blood_work.pictures.MOST && s.pictures.message.starts_with("Only the first")
     // Only what is on screen gets a thumbnail.
     assert asked(mut s).len() < 20
-    tell(mut s, .Scroll(100000.0))
-    assert asked(mut s).len() < 20
+    // Nothing is asked for while the list is moving, only for where it stops.
+    for _i in 0..300u64 { tell(mut s, .Scroll(26.0)) }
+    assert asked(mut s).is_empty()
+    tell(mut s, .Scrolled(1))
+    assert asked(mut s).is_empty()
+    tell(mut s, .Scrolled(s.pictures.scrolls))
+    let there = asked(mut s).len()
+    assert there > 0 && there < 20
 }
 
 test "a folder dropped on the page is looked through" {
@@ -66,6 +72,13 @@ test "a folder dropped on the page is looked through" {
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, .Files(["/Users/me/Holiday"]), mut cmds)
     assert s.page == .Tool(.Images) && asked(mut s) == [PictureJob.Add(["/Users/me/Holiday"])] && s.pictures.adding == 1
+}
+
+test "a video dropped along with photos is left out, not a reason to leave" {
+    let s = holiday()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Files(["/a/IMG_1.heic", "/a/IMG_1.mov"]), mut cmds)
+    assert s.page == .Tool(.Images) && asked(mut s) == [PictureJob.Add(["/a/IMG_1.heic", "/a/IMG_1.mov"])]
 }
 
 test "making copies sends each good picture with the settings, and counts the results" {

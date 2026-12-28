@@ -258,17 +258,28 @@ static double footprint_mb(void) {
     return info.phys_footprint / 1048576.0;
 }
 
-static void write_big(NSString *dir) {
-    CGImageRef big = quadrants(12000, 9000, kCGColorSpaceSRGB, NO);
-    for (int i = 0; i < 4; i++) {
-        // Two of them are stored on their side, as a camera held upright does.
-        NSDictionary *turn = @{(id)kCGImagePropertyOrientation: @(i < 2 ? 1 : 6)};
-        write_image([dir stringByAppendingPathComponent:[NSString stringWithFormat:@"huge%d.jpg", i]], big, @"public.jpeg", turn, NULL);
+static void write_many(NSString *dir, NSString *name, CGImageRef image, int count, int orientation) {
+    for (int i = 0; i < count; i++) {
+        NSString *path = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@%02d.jpg", name, i]];
+        write_image(path, image, @"public.jpeg", @{(id)kCGImagePropertyOrientation: @(orientation)}, NULL);
     }
-    CGImageRelease(big);
-    CGImageRef photo = noise(4032, 3024);
-    for (int i = 0; i < 24; i++) write_image([dir stringByAppendingPathComponent:[NSString stringWithFormat:@"photo%02d.jpg", i]], photo, @"public.jpeg", nil, NULL);
-    CGImageRelease(photo);
+}
+
+// Run in its own process, so that making the pictures does not count towards the memory used.
+static void write_big(NSString *dir) {
+    NSString *camera = [dir stringByAppendingPathComponent:@"camera"], *stress = [dir stringByAppendingPathComponent:@"stress"];
+    for (NSString *d in @[camera, stress]) [NSFileManager.defaultManager createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:nil];
+    // Orientation 6 is how a camera held upright stores its pictures.
+    CGImageRef twelve = noise(4032, 3024), fortyEight = noise(8064, 6048), huge = quadrants(12000, 9000, kCGColorSpaceSRGB, NO);
+    write_many(camera, @"twelve-turned", twelve, 12, 6);
+    write_many(camera, @"twelve", twelve, 8, 1);
+    write_many(camera, @"big-turned", fortyEight, 4, 6);
+    write_many(stress, @"huge", huge, 2, 1);
+    write_many(stress, @"huge-turned", huge, 2, 6);
+    write_many(stress, @"photo", twelve, 8, 1);
+    CGImageRelease(twelve);
+    CGImageRelease(fortyEight);
+    CGImageRelease(huge);
 }
 
 static void test_adding(void) {
@@ -556,20 +567,9 @@ static void test_preview_and_thumbs(void) {
     CHECK(cbw_pictures_take_pixels(28, px.mutableBytes, px.length) == 96 * 64 * 4);
 }
 
-static void test_batch_and_cancel(void) {
-    NSString *dir = folder(@"big");
-    NSTask *generator = [NSTask new];
-    generator.executableURL = [NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments[0]];
-    generator.arguments = @[dir, @"big"];
-    CHECK([generator launchAndReturnError:nil]);
-    [generator waitUntilExit];
-    CHECK(generator.terminationStatus == 0);
-    NSDictionary *originals = snapshot(dir);
-    CHECK(originals.count == 28);
-    NSDate *listing = NSDate.date;
-    CHECK([added(@[dir])[@"items"] count] == 28);
-    printf("lists 28 big pictures in %.2f s\n", -listing.timeIntervalSinceNow);
-
+// Makes a copy of every picture in `dir` and returns how far memory rose while doing it.
+static double memory_for(NSString *dir, NSDictionary *changes, NSString *what) {
+    NSArray *names = [g_files contentsOfDirectoryAtPath:dir error:nil];
     __block double peak = 0;
     double start_mb = footprint_mb();
     atomic_bool *running = calloc(1, sizeof(atomic_bool));
@@ -579,18 +579,41 @@ static void test_batch_and_cancel(void) {
         while (atomic_load(running)) { peak = MAX(peak, footprint_mb()); usleep(3000); }
         dispatch_semaphore_signal(stopped);
     });
-    NSString *out = folder(@"batch");
+    NSMutableDictionary *job_changes = [changes mutableCopy];
+    job_changes[@"dir"] = folder([@"out-" stringByAppendingString:what]);
     NSDate *start = NSDate.date;
-    for (NSString *name in originals) start_make([dir stringByAppendingPathComponent:name], @{@"dir": out, @"format": @"heic"});
-    for (NSUInteger i = 0; i < originals.count; i++) CHECK([made_result()[@"path"] length]);
+    for (NSString *name in names) start_make([dir stringByAppendingPathComponent:name], job_changes);
+    for (NSUInteger i = 0; i < names.count; i++) CHECK([made_result()[@"path"] length]);
     double seconds = -start.timeIntervalSinceNow;
     atomic_store(running, false);
     dispatch_semaphore_wait(stopped, DISPATCH_TIME_FOREVER);
-    printf("28 big pictures (4 of 12000x9000, 2 of those turned) in %.1f s, memory from %.0f MB up to %.0f MB\n", seconds, start_mb, peak);
-    CHECK(peak < 2500);
+    free(running);
+    printf("%s: %lu pictures in %.1f s, memory rose by %.0f MB (from %.0f to %.0f)\n", what.UTF8String, names.count, seconds, peak - start_mb, start_mb, peak);
+    return peak - start_mb;
+}
+
+static void test_batch_and_cancel(void) {
+    NSString *dir = folder(@"big");
+    NSTask *generator = [NSTask new];
+    generator.executableURL = [NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments[0]];
+    generator.arguments = @[dir, @"big"];
+    CHECK([generator launchAndReturnError:nil]);
+    [generator waitUntilExit];
+    CHECK(generator.terminationStatus == 0);
+    NSDictionary *originals = snapshot(dir);
+    CHECK(originals.count == 36);
+    NSString *camera = [dir stringByAppendingPathComponent:@"camera"], *stress = [dir stringByAppendingPathComponent:@"stress"];
+    NSDate *listing = NSDate.date;
+    CHECK([added(@[dir])[@"items"] count] == 36);
+    printf("lists 36 big pictures in %.2f s\n", -listing.timeIntervalSinceNow);
+
+    CHECK(memory_for(camera, @{@"format": @"heic"}, @"12 and 48 MP camera pictures") < 1200);
+    CHECK(memory_for(camera, @{@"longest": @1920}, @"the same at 1920") < 800);
+    CHECK(memory_for(stress, @{@"format": @"heic"}, @"108 MP pictures") < 2200);
 
     NSString *cancelled = folder(@"cancelled");
-    for (NSString *name in originals) start_make([dir stringByAppendingPathComponent:name], @{@"dir": cancelled, @"batch": @2});
+    NSArray *names = [g_files contentsOfDirectoryAtPath:camera error:nil];
+    for (NSString *name in names) start_make([camera stringByAppendingPathComponent:name], @{@"dir": cancelled, @"batch": @2});
     NSDictionary *r = next_result(60); // Cancel once some copies exist and others are being made
     while (r && ![r[@"path"] length]) r = next_result(60);
     CHECK(r);
@@ -604,12 +627,12 @@ static void test_batch_and_cancel(void) {
     [make_queue() waitUntilAllOperationsAreFinished];
     for (r = next_result(1); r; r = next_result(0.2)) if ([r[@"path"] length]) [reported addObject:[r[@"path"] lastPathComponent]];
     NSArray *left = [g_files contentsOfDirectoryAtPath:cancelled error:nil];
-    printf("cancel: %lu of 28 copies existed at cancel, %lu after the work drained\n", right_after.count, left.count);
-    CHECK(left.count == right_after.count && left.count < 28 && [reported isEqual:[NSSet setWithArray:left]]);
+    printf("cancel: %lu of %lu copies existed at cancel, %lu after the work drained\n", right_after.count, names.count, left.count);
+    CHECK(left.count == right_after.count && left.count < names.count && [reported isEqual:[NSSet setWithArray:left]]);
     CHECK(no_temps(g_dir));
     for (NSString *name in originals) CHECK([[NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:name]] isEqual:originals[name]]);
     // Work started after a cancel runs as usual.
-    CHECK([make_one([dir stringByAppendingPathComponent:@"photo00.jpg"], @{@"dir": cancelled})[@"path"] length]);
+    CHECK([make_one([camera stringByAppendingPathComponent:@"twelve00.jpg"], @{@"dir": cancelled})[@"path"] length]);
 }
 
 int main(int argc, char **argv) {

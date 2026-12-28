@@ -114,7 +114,13 @@ static BOOL jpeg_cut_short(NSString *path) {
         if (marker == 0xff) { at++; continue; }
         if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { at += 2; continue; }
         size_t length = (size_t)b[at + 2] << 8 | b[at + 3];
-        if (marker == 0xda) return at + 2 + length >= n || !memmem(b + at + 2 + length, n - at - 2 - length, "\xff\xd9", 2);
+        if (marker == 0xda) {
+            size_t scan = at + 2 + length;
+            if (scan >= n) return YES;
+            // The end is almost always near the end, so the whole file is rarely read.
+            size_t tail = MAX(scan, n > 65536 ? n - 65536 : 0);
+            return !memmem(b + tail, n - tail, "\xff\xd9", 2) && !memmem(b + scan, n - scan, "\xff\xd9", 2);
+        }
         at += 2 + length;
     }
     return NO; // Anything unusual is for ImageIO to judge
@@ -712,7 +718,9 @@ static void make(NSDictionary *job, uint64_t generation) {
     NSMutableDictionary *result = [@{@"kind": @"made", @"id": job[@"id"] ?: @0, @"batch": job[@"batch"] ?: @0, @"bytes": @(file_size(path)),
                                      @"made": @0, @"w": @0, @"h": @0, @"small": @NO, @"path": @"", @"problem": @"", @"note": @""} mutableCopy];
     CbwPicture *p = open_picture(path);
-    size_t room = take_room(p->width * p->height / 1000000);
+    // Turning a picture or cutting it out holds a second copy of its pixels.
+    BOOL copied = [p->properties[(id)kCGImagePropertyOrientation] intValue] > 1 || [job[@"turns"] intValue] || [job[@"cutout"] boolValue];
+    size_t room = take_room(p->width * p->height / 1000000 * (copied ? 2 : 1));
     if (atomic_load(&g_generation) != generation) { give_room(room); return; }
     finish(@{@"kind": @"started", @"id": job[@"id"] ?: @0, @"batch": job[@"batch"] ?: @0}, nil);
     CbwCopy *copy;

@@ -174,12 +174,13 @@ priv fn press_return(mut s: State) {
     }
 }
 
+/// A folder has no kind of its own. Anything else dropped along is counted and left out.
 priv fn may_hold_pictures(files: [str]) -> bool {
     for path in files {
         let kind = complete_blood_work.catalog.file_kind(path)
-        if kind != .Image && kind != .Other { return false }
+        if kind == .Image || kind == .Other { return true }
     }
-    true
+    false
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -234,7 +235,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.dragging = false
             if files.is_empty() { return }
             let here = s.page
-            // Image tools looks inside folders itself. Folders have no kind of their own.
+            // Image tools looks inside folders itself.
             if here == .Tool(.Images) && may_hold_pictures(files) {
                 update_pictures(mut s, .Add(files), mut cmds)
                 show(mut s, mut cmds)

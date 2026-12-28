@@ -74,6 +74,8 @@ pub struct Pictures {
     pub avif: bool = true
     pub scroll: f32 = 0.0
     pub look: Option<Look> = .None
+    /// Counts scrolls, so that thumbnails are asked for once it pauses.
+    pub scrolls: u64 = 0
     /// Counts changes to what the preview shows, so that late answers are dropped.
     pub seq: u64 = 0
     /// Where the divider of the preview is, from 0 to 1.
@@ -108,6 +110,8 @@ pub enum PictureMsg {
     Slide(f32)
     Drop
     Scroll(f32)
+    Scrolled(u64)
+    ThumbFailed(u64)
     Debounced(u64)
     Thumbed { id: u64, thumb: Thumb }
     Previewed { id: u64, before: Option<ui.ImageId>, after: Option<ui.ImageId>, w: f32, h: f32 }
@@ -169,6 +173,11 @@ priv fn request(s: State, i: u64) -> str {
     let (w, h) = look_room(s)
     job.view = (std.num.max<f32>(w, h) * 2.0).to_u64()
     std.json.encode(job)
+}
+
+priv fn near_screen(s: State, i: u64) -> bool {
+    let (first, end) = complete_blood_work.pictures.rows(s.pictures.items.len(), ROW, list_height(s), s.pictures.scroll)
+    i + 20 >= first && i < end + 20
 }
 
 /// Asks for the thumbnails of the rows on screen, and lets go of ones far from it when there are many.
@@ -391,9 +400,12 @@ pub fn update_pictures(mut s: State, move msg: PictureMsg, mut cmds: ui.Cmds<Msg
         .Slide(x) => s.pictures.split = std.num.clamp<f32>(x, 0.0, 1.0)
         .Drop => s.pictures.holding = false
         .Scroll(dy) => {
-            s.pictures.scroll += dy
-            want_thumbs(mut s)
+            s.pictures.scroll = complete_blood_work.pictures.clamp_scroll(s.pictures.items.len(), ROW, list_height(s), s.pictures.scroll + dy)
+            s.pictures.scrolls += 1
+            cmds.after(std.time.millis(120), .Pictures(.Scrolled(s.pictures.scrolls)))
         }
+        .Scrolled(n) => if n == s.pictures.scrolls { want_thumbs(mut s) }
+        .ThumbFailed(id) => if index_of(s.pictures, id) is .Some(i) { s.pictures.items[i].asked = false }
         .Debounced(seq) => {
             if seq != s.pictures.seq { return }
             let .Some(look) = std.mem.replace(mut s.pictures.look, .None) else { return }
@@ -401,9 +413,11 @@ pub fn update_pictures(mut s: State, move msg: PictureMsg, mut cmds: ui.Cmds<Msg
             s.pictures.look = .Some(move look)
         }
         .Thumbed { id, thumb } => {
-            if index_of(s.pictures, id) is .Some(i) && s.pictures.items[i].asked {
+            if index_of(s.pictures, id) is .Some(i) && s.pictures.items[i].asked && near_screen(s, i) {
                 if std.mem.replace(mut s.pictures.items[i].thumb, .Some(thumb)) is .Some(old) { s.todo.pictures.push(.Release(old.image)) }
             } else {
+                // Scrolled far away meanwhile; it is asked for again when its row comes back.
+                if index_of(s.pictures, id) is .Some(i) && s.pictures.items[i].thumb.is_none() { s.pictures.items[i].asked = false }
                 s.todo.pictures.push(.Release(thumb.image))
             }
         }
@@ -510,7 +524,7 @@ priv fn detail(item: Picture, strip: bool) -> (str, bool) {
         .Working => ("Working on it…", false)
         .Done { made, path: _ } => ("$size → ${complete_blood_work.pictures.bytes_text(made)} · ${complete_blood_work.pictures.short_change(f.bytes, made)}", false)
         .Small => if strip && f.location {
-            ("Already small. Choose Best for a copy without its location.", false)
+            ("Already small. Choose Best to drop its location.", false)
         } else {
             ("Already small, so no copy was made", false)
         }
