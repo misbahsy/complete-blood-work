@@ -234,7 +234,7 @@ priv fn captions_tab(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.Vi
         note("Listening to your recording on this Mac…", t, mut v)
         ui.kit.progress_bar(mut v, "bar", done.to_f32(), width, theme(s))
         note(percent(done.to_f32()), t, mut v)
-        ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Captions(.Cancel)))
+        button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Captions(.Cancel)))
         v.spacer("rest", .Fill, .Fill)
         return
     }
@@ -244,7 +244,7 @@ priv fn captions_tab(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.Vi
     }
     // Making them again failed; said here, where it cannot be scrolled out of sight.
     if !e.captions.error.is_empty() { complaint(s, e, t, mut v) }
-    ui.kit.segments(mut v, "view", ["Lines", "Look & save"], e.captions.view, width, theme(s)) { i => Msg.Recorder(.Captions(.View(i))) }
+    segments(mut v, "view", ["Lines", "Look & save"], e.captions.view, width, theme(s)) { i => Msg.Recorder(.Captions(.View(i))) }
     if e.captions.view == 0 {
         v.scroll("lines", ui.Box { h: .Fill, gap: 3.0 }) { mut v => caption_list(s, e, t, mut v) }
     } else {
@@ -257,7 +257,7 @@ priv fn complaint(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
     v.text("problem", e.captions.error, problem)
     v.describe_live_polite()
     if e.captions.denied {
-        ui.kit.button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, theme(s), .Recorder(.Captions(.Privacy)))
+        button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, theme(s), .Recorder(.Captions(.Privacy)))
     }
 }
 
@@ -281,14 +281,14 @@ priv fn make_captions(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.V
     }
     let label = if !first { "Make them again" } else if e.captions.error.is_empty() { "Make captions" } else { "Try again" }
     let kind: ui.kit.ButtonKind = if first && !e.captions.denied { .Primary } else { .Secondary }
-    ui.kit.button(mut v, "make", label, ui.kit.ButtonStyle { size: .Sm, kind, fill: true }, theme(s), .Recorder(.Captions(.Make)))
+    button(mut v, "make", label, ui.kit.ButtonStyle { size: .Sm, kind, fill: true }, theme(s), .Recorder(.Captions(.Make)))
     note("Spoken language", t, mut v)
     let names: Vec<str> = []
     for l in languages { names.push(l.name.clone()) }
     ui.kit.select(mut v, "language", "Language", names, .Some(s.recorder.language), s.recorder.language_menu, theme(s), .Recorder(.Captions(.LanguageMenu))) { i => Msg.Recorder(.Captions(.Language(i))) }
     if e.project.info.mic && e.project.info.system {
         note("Listen to", t, mut v)
-        ui.kit.segments(mut v, "source", ["Your voice", "Mac sound"], if e.captions.system { 1 } else { 0 }, width, theme(s)) { i => Msg.Recorder(.Captions(.Source(i))) }
+        segments(mut v, "source", ["Your voice", "Mac sound"], if e.captions.system { 1 } else { 0 }, width, theme(s)) { i => Msg.Recorder(.Captions(.Source(i))) }
     }
 }
 
@@ -301,9 +301,9 @@ priv fn caption_list(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
     let time = ink(mut v, t.muted, 11.0, ui.FACE_MONO)
     let text = ink(mut v, t.text, 12.0, ui.FACE_REGULAR)
     let gone = ink(mut v, t.subtle, 12.0, ui.FACE_REGULAR)
-    let plain = v.style(ui.Style { hover_bg: .Some(t.text.with_alpha(0.06)), radius: 7.0, pad: ui.Insets.xy(7.0, 5.0) })
-    let lit = v.style(ui.Style { bg: .Some(t.accent.with_alpha(0.18)), radius: 7.0, pad: ui.Insets.xy(7.0, 5.0) })
-    let chosen = v.style(ui.Style { border: .Some(t.accent), border_w: 1.0, radius: 7.0, pad: ui.Insets.all(6.0) })
+    let plain = v.style(ui.Style { hover_bg: .Some(t.text.with_alpha(0.06)), radius: EDGE, pad: ui.Insets.xy(7.0, 5.0) })
+    let lit = v.style(ui.Style { bg: .Some(t.accent.with_alpha(0.18)), radius: EDGE, pad: ui.Insets.xy(7.0, 5.0) })
+    let chosen = v.style(ui.Style { border: .Some(t.accent), border_w: 1.0, radius: EDGE, pad: ui.Insets.all(6.0) })
     for i in (page * PAGE)..std.num.min<u64>(n, (page + 1) * PAGE) {
         let line = e.project.edit.captions[i].clone()
         let cut = e.project.caption_shown(i).is_none() && !line.text.trim().is_empty()
@@ -313,7 +313,7 @@ priv fn caption_list(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
                 v.row("top", ui.Box { align: .Center }) { mut v =>
                     v.text("time", at, time)
                     v.spacer("gap", .Fill, .Fixed(1.0))
-                    ui.kit.button(mut v, "delete", "Delete line", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, theme(s), .Recorder(.Captions(.Delete(i))))
+                    button(mut v, "delete", "Delete line", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, theme(s), .Recorder(.Captions(.Delete(i))))
                 }
                 caption_field(i, line.text, t, mut v)
             }
@@ -328,11 +328,11 @@ priv fn caption_list(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
     }
     if pages > 1 {
         v.row("pages", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            ui.kit.button(mut v, "earlier", "‹", ui.kit.ButtonStyle { size: .Sm, disabled: page == 0 }, theme(s), .Recorder(.Captions(.Page(if page == 0 { 0 } else { page - 1 }))))
+            button(mut v, "earlier", "‹", ui.kit.ButtonStyle { size: .Sm, disabled: page == 0 }, theme(s), .Recorder(.Captions(.Page(if page == 0 { 0 } else { page - 1 }))))
             v.spacer("left", .Fill, .Fixed(1.0))
             v.text("page", "Page ${page + 1} of $pages", time)
             v.spacer("right", .Fill, .Fixed(1.0))
-            ui.kit.button(mut v, "later", "›", ui.kit.ButtonStyle { size: .Sm, disabled: page + 1 >= pages }, theme(s), .Recorder(.Captions(.Page(page + 1))))
+            button(mut v, "later", "›", ui.kit.ButtonStyle { size: .Sm, disabled: page + 1 >= pages }, theme(s), .Recorder(.Captions(.Page(page + 1))))
         }
     }
 }
@@ -340,7 +340,7 @@ priv fn caption_list(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
 priv fn caption_field(i: u64, value: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let id = v.scope_id().child("text")
     let st = v.style(ui.Style {
-        bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(7.0, 6.0)
+        bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.xy(7.0, 6.0)
         font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.text), focus_for: id
     })
     v.field("text", "Caption text", value, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: st }) { move words => Msg.Recorder(.Captions(.Text(i, move words))) }
@@ -349,7 +349,7 @@ priv fn caption_field(i: u64, value: str, t: ui.Theme, mut v: ui.View<Msg>) {
 priv fn caption_style(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let look = e.project.edit.caption_look
     let name = ink(mut v, t.text, 12.0, ui.FACE_MEDIUM)
-    ui.kit.button(mut v, "srt", "Save as subtitles file", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Captions(.Save)))
+    button(mut v, "srt", "Save as subtitles file", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Captions(.Save)))
     v.row("show", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center }) { mut v =>
         v.on_click(.Recorder(.Captions(.Show)))
         v.describe_switch(look.show)
@@ -358,9 +358,9 @@ priv fn caption_style(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.V
         check(look.show, t, mut v)
     }
     note("Size", t, mut v)
-    ui.kit.segments(mut v, "size", ["Small", "Medium", "Large"], look.size, width, theme(s)) { i => Msg.Recorder(.Captions(.Size(i))) }
+    segments(mut v, "size", ["Small", "Medium", "Large"], look.size, width, theme(s)) { i => Msg.Recorder(.Captions(.Size(i))) }
     note("Position", t, mut v)
-    ui.kit.segments(mut v, "place", ["Bottom", "Top"], if look.top { 1 } else { 0 }, width, theme(s)) { i => Msg.Recorder(.Captions(.Place(i))) }
+    segments(mut v, "place", ["Bottom", "Top"], if look.top { 1 } else { 0 }, width, theme(s)) { i => Msg.Recorder(.Captions(.Place(i))) }
     v.row("behind", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center }) { mut v =>
         v.on_click(.Recorder(.Captions(.Behind)))
         v.describe_switch(look.back)

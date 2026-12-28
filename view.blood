@@ -10,39 +10,10 @@ pub fn theme(s: State) -> ui.tokens.Theme {
     match s.prefs.look { .Dark => .Dark, .Light => .Light }
 }
 
-priv fn colors(s: State) -> ui.Theme {
-    match s.prefs.look { .Dark => ui.Theme.dark(), .Light => ui.Theme.light() }
-}
+priv fn colors(s: State) -> ui.Theme { palette(theme(s)) }
 
 priv fn ink(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
     v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
-}
-
-/// A white symbol on a colored tile, like the ones in System Settings.
-priv fn tile(icon: str, color: u32, side: f32, mut v: ui.View<Msg>) {
-    let box = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 1.0)), radius: side * 0.26 })
-    let white = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffff, 1.0)) })
-    v.row("tile", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: box }) { mut v =>
-        v.system_symbol_styled("symbol", icon, side * 0.8, side * 0.52, 1, .StyleInk, white)
-    }
-}
-
-priv const GRAY: u32 = 0x7c7c82
-priv const RED: u32 = 0xdc2626
-
-priv fn color(id: complete_blood_work.catalog.ToolId) -> u32 {
-    match id {
-        .KeepAwake => 0xf08c00
-        .QrCode => 0x5856d6
-        .Passwords => 0x2f9e44
-        .Units => 0x1c7ed6
-        .ScreenRecorder => 0xe03131
-        .Screenshot => 0x7c3aed
-        .CopyText => 0x0c8599
-        .Images => 0xd6336c
-        .Pdf => 0xe8590c
-        _ => GRAY
-    }
 }
 
 priv fn symbol(id: complete_blood_work.catalog.ToolId) -> str {
@@ -84,7 +55,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
             if !s.notice.is_empty() {
                 let box = v.style(ui.Style {
-                    bg: .Some(t.accent.with_alpha(0.12)), radius: 10.0, pad: ui.Insets.xy(14.0, 11.0)
+                    bg: .Some(t.accent.with_alpha(0.12)), radius: EDGE, pad: ui.Insets.xy(14.0, 11.0)
                 })
                 let text = ink(mut v, t.text, 13.0, ui.FACE_REGULAR)
                 v.row("notice", ui.Box { style: box }) { mut v =>
@@ -105,18 +76,19 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 priv fn sidebar(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 10.0, top: TITLEBAR_H, right: 10.0, bottom: 14.0, specified: true } })
     v.col("sidebar", ui.Box { w: .Fixed(SIDEBAR_W), h: .Fill, gap: 2.0, style: side }) { mut v =>
-        nav(s, "Home", "house.fill", RED, .Home, t, mut v)
+        brand(t, mut v)
+        nav(s, "Home", "house.fill", .Home, t, mut v)
         v.scroll("tools", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
             for tool in s.tools {
-                if complete_blood_work.catalog.is_studio(tool.id) { nav(s, tool.name, symbol(tool.id), color(tool.id), .Tool(tool.id), t, mut v) }
+                if complete_blood_work.catalog.is_studio(tool.id) { nav(s, tool.name, symbol(tool.id), .Tool(tool.id), t, mut v) }
             }
             line("line", t, mut v)
             for g in complete_blood_work.kit.GROUPS {
-                if count(s, g) > 0 { nav(s, g.label(), g.symbol(), g.color(), .Group(g), t, mut v) }
+                if count(s, g) > 0 { nav(s, g.label(), g.symbol(), .Group(g), t, mut v) }
             }
         }
         line("bottom", t, mut v)
-        nav(s, "Settings", "gearshape.fill", GRAY, .Settings, t, mut v)
+        nav(s, "Settings", "gearshape.fill", .Settings, t, mut v)
     }
 }
 
@@ -125,37 +97,69 @@ priv fn line(key: str, t: ui.Theme, mut v: ui.View<Msg>) {
     v.col(key, ui.Box { pad: ui.Insets.xy(8.0, 7.0) }) { mut v => v.rect("rule", ui.Box { h: .Fixed(1.0), style: st }) }
 }
 
-priv fn nav(s: State, name: str, icon: str, tint: u32, page: Page, t: ui.Theme, mut v: ui.View<Msg>) {
+priv fn nav(s: State, name: str, icon: str, page: Page, t: ui.Theme, mut v: ui.View<Msg>) {
     let here = s.page == page || (s.page == .Bench && page == .Group(spec(s).group))
+    let front = if here { rgb(0xffffff) } else { t.muted }
     let row = v.style(ui.Style {
-        bg: .Some(if here { t.text.with_alpha(0.11) } else { ui.Color.clear() })
-        hover_bg: .Some(t.text.with_alpha(if here { 0.13 } else { 0.06 }))
-        radius: 8.0, pad: ui.Insets.xy(8.0, 0.0)
+        bg: .Some(if here { t.accent } else { ui.Color.clear() })
+        hover_bg: .Some(if here { t.accent } else { ui.Color.over_srgb(t.surface, t.text, 0.07) })
+        radius: EDGE, pad: ui.Insets.xy(8.0, 0.0)
     })
-    let text = ink(mut v, t.text, 13.0, if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
-    let dot = v.style(ui.Style { color: .Some(t.accent) })
-    v.row(name, ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center, style: row }) { mut v =>
+    let text = ink(mut v, if here { front } else { t.text }, 13.0, if here { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+    let mark = v.style(ui.Style { color: .Some(front) })
+    v.row(name, ui.Box { h: .Fixed(32.0), gap: 9.0, align: .Center, style: row }) { mut v =>
         v.on_click(.Show(page))
         v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        tile(icon, tint, 21.0, mut v)
+        v.system_symbol_styled("icon", icon, 20.0, 13.0, 1, .StyleInk, mark)
         v.text("name", name, text)
         if page == .Group(.Everyday) && s.awake_until.is_some() {
-            v.system_symbol_styled("on", "circle.fill", 8.0, 7.0, 0, .StyleInk, dot)
+            v.system_symbol_styled("on", "circle.fill", 8.0, 7.0, 0, .StyleInk, v.style(ui.Style { color: .Some(if here { front } else { t.accent }) }))
+        }
+    }
+}
+
+/// The app's name, set like a poster.
+priv fn brand(t: ui.Theme, mut v: ui.View<Msg>) {
+    let drop = v.style(ui.Style { color: .Some(t.accent) })
+    let small = ink(mut v, t.muted, 9.5, ui.FACE_MONO)
+    v.row("brand", ui.Box { h: .Fixed(46.0), gap: 7.0, align: .Center, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 8.0, specified: true } }) { mut v =>
+        v.system_symbol_styled("drop", "drop.fill", 24.0, 26.0, 1, .StyleInk, drop)
+        v.col("words", ui.Box { gap: 0.0 }) { mut v =>
+            v.text("over", "COMPLETE", small)
+            v.text("name", "BLOOD WORK", title_ink(mut v, t, 23.0))
+        }
+    }
+}
+
+/// How many tools there are, as a stamp beside big type.
+priv fn hero(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let stamp = v.style(ui.Style { bg: .Some(t.accent), pad: ui.Insets.xy(9.0, 0.0) })
+    let number = ink(mut v, rgb(0xffffff), 30.0, TITLE_FACE)
+    let words = title_ink(mut v, t, 30.0)
+    v.row("hero", ui.Box { h: .Fixed(40.0), gap: 11.0, align: .Center }) { mut v =>
+        v.row("stamp", ui.Box { w: .Hug, h: .Fixed(38.0), align: .Center, style: stamp }) { mut v => v.text("count", "${s.all.len()}", number) }
+        v.text("words", "TOOLS. ALL ON THIS MAC.", words)
+        v.describe_heading()
+        let left = s.window.w - SIDEBAR_W - 64.0 - 470.0
+        if left > 90.0 {
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            hatch(left, 26.0, t, mut v)
         }
     }
 }
 
 priv fn home(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style {
-        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 13.0
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: EDGE
         pad: ui.Insets.xy(16.0, 0.0), focus_for: search_id()
     })
     let glass = v.style(ui.Style { color: .Some(t.subtle) })
     let input = v.style(ui.Style {
-        font: ui.Font.sized(20.0, ui.FACE_REGULAR), bg: .Some(ui.Color.clear())
+        font: ui.Font.sized(17.0, ui.FACE_MONO), bg: .Some(ui.Color.clear())
         color: .Some(if s.query.is_empty() { t.subtle } else { t.text })
     })
-    v.row("search", ui.Box { h: .Fixed(56.0), gap: 12.0, align: .Center, style: bar }) { mut v =>
+    hero(s, t, mut v)
+    v.row("search", ui.Box { h: .Fixed(52.0), gap: 12.0, align: .Center, style: bar }) { mut v =>
         v.system_symbol_styled("icon", "magnifyingglass", 22.0, 17.0, 1, .StyleInk, glass)
         v.field("input", "Search, or just ask", s.query, ui.FieldSpec { h: .Fixed(30.0), style: input }) { move text => .Search(move text) }
         v.on_key(.Down, ui.Mods {}, .Move(1))
@@ -186,7 +190,7 @@ priv fn home(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn card(t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 13.0, pad: ui.Insets.all(20.0) })
+    v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.all(20.0) })
 }
 
 priv fn answer_card(s: State, a: Answer, t: ui.Theme, mut v: ui.View<Msg>) {
@@ -210,7 +214,7 @@ priv fn answer_card(s: State, a: Answer, t: ui.Theme, mut v: ui.View<Msg>) {
                     v.text("result", s.password, secret)
                 }
                 actions(s, "Copy", t, mut v) { mut v =>
-                    ui.kit.button(mut v, "another", "Make another", ui.kit.ButtonStyle {}, theme(s), .NewPassword)
+                    button(mut v, "another", "Make another", ui.kit.ButtonStyle {}, theme(s), .NewPassword)
                 }
             }
             .Qr(text) => {
@@ -219,20 +223,20 @@ priv fn answer_card(s: State, a: Answer, t: ui.Theme, mut v: ui.View<Msg>) {
                     v.col("words", ui.Box { gap: 14.0 }) { mut v =>
                         v.text("input", if s.qr_problem.is_empty() { text } else { s.qr_problem }, small)
                         actions(s, "Copy picture", t, mut v) { mut v =>
-                            ui.kit.button(mut v, "save", "Save…", ui.kit.ButtonStyle {}, theme(s), .SaveQr)
+                            button(mut v, "save", "Save…", ui.kit.ButtonStyle {}, theme(s), .SaveQr)
                         }
                     }
                 }
             }
             .Awake(r) => {
-                let title = ink(mut v, t.text, 22.0, ui.FACE_SEMIBOLD)
+                let title = title_ink(mut v, t, 24.0)
                 v.text("result", match r {
                     .For { minutes } => "Keep this Mac awake for ${complete_blood_work.awake.duration(minutes)}"
                     .Forever => "Keep this Mac awake until you turn it off"
                     .Off => "Let this Mac sleep again"
                 }, title)
                 actions(s, if r == .Off { "Turn off" } else { "Start" }, t, mut v) { mut v =>
-                    if r != .Off && s.awake_until.is_some() { ui.kit.button(mut v, "stop", "Turn off", ui.kit.ButtonStyle {}, theme(s), .Awake(.Off)) }
+                    if r != .Off && s.awake_until.is_some() { button(mut v, "stop", "Turn off", ui.kit.ButtonStyle {}, theme(s), .Awake(.Off)) }
                 }
             }
         }
@@ -263,7 +267,7 @@ priv fn also(u: complete_blood_work.units.Answer, t: ui.Theme, mut v: ui.View<Ms
 priv fn actions(s: State, label: str, t: ui.Theme, mut v: ui.View<Msg>, more: |mut ui.View<Msg>| -> ()) {
     let hint = ink(mut v, t.subtle, 12.0, ui.FACE_REGULAR)
     v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-        ui.kit.button(mut v, "main", label, ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Return)
+        button(mut v, "main", label, ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Return)
         more(mut v)
         v.text("hint", if s.toast.is_empty() { "or press Return" } else { s.toast }, hint)
         v.describe_live_polite()
@@ -285,7 +289,7 @@ pub fn qr_pixels(code: complete_blood_work.qr.Code, scale: u64) -> (Vec<u8>, u64
 }
 
 priv fn qr_tile(s: State, side: f32, t: ui.Theme, mut v: ui.View<Msg>) {
-    let tile = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), radius: 10.0, border: .Some(t.border), border_w: 1.0 })
+    let tile = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), radius: EDGE, border: .Some(t.border), border_w: 1.0 })
     v.col("tile", ui.Box { w: .Fixed(side), h: .Fixed(side), style: tile }) { mut v =>
         if s.qr_image is .Some(image) {
             v.image("image", ui.Size { w: side, h: side }, image)
@@ -295,7 +299,7 @@ priv fn qr_tile(s: State, side: f32, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn awake_strip(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    let box = v.style(ui.Style { bg: .Some(t.accent.with_alpha(0.12)), radius: 11.0, pad: ui.Insets.xy(14.0, 10.0) })
+    let box = v.style(ui.Style { bg: .Some(t.accent.with_alpha(0.12)), radius: EDGE, pad: ui.Insets.xy(14.0, 10.0) })
     let mark = v.style(ui.Style { color: .Some(t.accent) })
     let title = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
     let sub = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
@@ -305,7 +309,7 @@ priv fn awake_strip(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
             v.text("title", "Your Mac is staying awake", title)
             v.text("left", awake_text(s), sub)
         }
-        ui.kit.button(mut v, "stop", "Turn off", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Awake(.Off))
+        button(mut v, "stop", "Turn off", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Awake(.Off))
     }
 }
 
@@ -313,20 +317,20 @@ priv fn files_card(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let box = v.style(ui.Style {
         bg: .Some(if s.dragging { t.accent.with_alpha(0.14) } else { t.surface })
         border: .Some(if s.dragging { t.accent } else { t.border }), border_w: 1.0
-        radius: 13.0, pad: ui.Insets.xy(18.0, 14.0)
+        radius: EDGE, pad: ui.Insets.xy(18.0, 14.0)
     })
     let title = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
     v.row("files", ui.Box { style: box, gap: 12.0, align: .Center }) { mut v =>
         v.text("title", if s.dragging { "Let go to see what can open this" } else { files_title(s.files) }, title)
         v.spacer("gap", .Fill, .Fixed(1.0))
-        if !s.dragging { ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { size: .Sm }, theme(s), .ClearFiles) }
+        if !s.dragging { button(mut v, "clear", "Clear", ui.kit.ButtonStyle { size: .Sm }, theme(s), .ClearFiles) }
     }
 }
 
 priv fn tool_row(tool: complete_blood_work.kit.Spec, at: u64, selected: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let row = v.style(ui.Style {
         bg: .Some(if selected { ui.Color.over_srgb(t.surface, t.text, 0.08) } else { ui.Color.clear() })
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.04)), radius: 9.0, pad: ui.Insets.xy(12.0, 0.0)
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.04)), radius: EDGE, pad: ui.Insets.xy(12.0, 0.0)
     })
     let name = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
     let summary = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
@@ -340,5 +344,5 @@ priv fn tool_row(tool: complete_blood_work.kit.Spec, at: u64, selected: bool, t:
     }
 }
 
-/// A studio looks the same in the gallery as in the sidebar.
-priv fn paint(tool: complete_blood_work.kit.Spec) -> u32 { if tool.opens is .Some(id) { color(id) } else { tool.color() } }
+/// The studios are printed in solid red wherever they appear.
+priv fn paint(tool: complete_blood_work.kit.Spec) -> Coat { if tool.opens.is_some() { .Red } else { coat(tool.id) } }

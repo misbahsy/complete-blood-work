@@ -65,35 +65,6 @@ pub fn Group.symbol(g: Group) -> str {
     }
 }
 
-pub fn Group.color(g: Group) -> u32 {
-    match g {
-        .Images => 0xd6336c
-        .Pdf => 0xe8590c
-        .Video => 0xe03131
-        .Audio => 0x9c36b5
-        .Text => 0x1c7ed6
-        .Data => 0x2b8a3e
-        .Code => 0x495057
-        .Design => 0x7c3aed
-        .Files => 0x0c8599
-        .Numbers => 0xf08c00
-        .Everyday => 0x1098ad
-        .Money => 0x2f9e44
-        .Social => 0x4263eb
-        .Privacy => 0x5856d6
-    }
-}
-
-// Bright enough for a white symbol in light and dark.
-priv const PAINT: [u32; 12] = [0xe03131, 0xe8590c, 0xf08c00, 0x2f9e44, 0x0c8599, 0x1c7ed6, 0x4263eb, 0x7048e8, 0xae3ec9, 0xd6336c, 0x099268, 0x495057]
-
-/// Each tool keeps its own color, so that a page full of them is easy to tell apart.
-pub fn Spec.color(s: Spec) -> u32 {
-    let n: u64 = 7
-    for i in 0..s.id.len() { n = (n * 31 + s.id.byte(i).to_u64()) % 1_000_003 }
-    PAINT[n % PAINT.len()]
-}
-
 @derive(Copy, Eq, Show)
 pub enum Kind { Line, Area, Number, Choice, Switch, File, Files, Folder, Secret }
 

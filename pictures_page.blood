@@ -467,16 +467,16 @@ priv fn images_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 priv fn drop_zone(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let box = v.style(ui.Style {
         bg: .Some(if s.dragging { t.accent.with_alpha(0.14) } else { t.surface })
-        border: .Some(if s.dragging { t.accent } else { t.border }), border_w: 1.5, radius: 14.0
+        border: .Some(if s.dragging { t.accent } else { t.border }), border_w: 1.5, radius: EDGE
     })
     let mark = v.style(ui.Style { color: .Some(t.accent) })
-    let title = ink(mut v, t.text, 17.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 19.0)
     let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
     v.col("zone", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: box }) { mut v =>
         v.system_symbol_styled("icon", "photo.on.rectangle.angled", 56.0, 40.0, 0, .StyleInk, mark)
         v.text_box("title", if s.dragging { "Let go to add them" } else { "Drop pictures or folders here" }, .Hug, .Hug, title)
         v.text_box("sub", "Make them smaller, resize them or change their type.", .Hug, .Hug, small)
-        ui.kit.button(mut v, "add", "Add pictures…", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, theme(s), .Pictures(.Choose))
+        button(mut v, "add", "Add pictures…", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, theme(s), .Pictures(.Choose))
         let status = if s.pictures.adding > 0 { "Looking through your pictures…" } else { s.pictures.message }
         v.text_box("status", if status.is_empty() { "Your originals are never changed." } else { status }, .Hug, .Hug, small)
         v.describe_live_polite()
@@ -491,13 +491,13 @@ priv fn list_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         let count = if p.adding > 0 { "Adding…" } else { complete_blood_work.pictures.count_text(p.items.len(), "picture", "pictures") }
         v.text("count", count, small)
         v.spacer("gap", .Fill, .Fixed(1.0))
-        ui.kit.button(mut v, "add", "Add…", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Pictures(.Choose))
-        ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, theme(s), .Pictures(.Clear))
+        button(mut v, "add", "Add…", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Pictures(.Choose))
+        button(mut v, "clear", "Clear", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, theme(s), .Pictures(.Clear))
     }
     let height = list_height(s)
     let (first, end) = complete_blood_work.pictures.rows(p.items.len(), ROW, height, p.scroll)
     let frame = v.style(ui.Style {
-        bg: .Some(t.surface), border: .Some(if s.dragging { t.accent } else { t.border }), border_w: 1.0, radius: 11.0
+        bg: .Some(t.surface), border: .Some(if s.dragging { t.accent } else { t.border }), border_w: 1.0, radius: EDGE
         pad: ui.Insets.all(1.0)
     })
     v.col("frame", ui.Box { h: .Fill, style: frame }) { mut v =>
@@ -530,11 +530,11 @@ priv fn detail(item: Picture) -> (str, bool) {
 
 priv fn picture_row(s: State, i: u64, busy: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let item = s.pictures.items[i]
-    let row = v.style(ui.Style { hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(8.0, 0.0), radius: 8.0 })
+    let row = v.style(ui.Style { hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(8.0, 0.0), radius: EDGE })
     let name = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
     let (words, bad) = detail(item)
     let small = ink(mut v, if bad { ui.Color.from_rgb(RED, 1.0) } else { t.muted }, 11.0, ui.FACE_REGULAR)
-    let blank = v.style(ui.Style { bg: .Some(t.text.with_alpha(0.08)), radius: 4.0 })
+    let blank = v.style(ui.Style { bg: .Some(t.text.with_alpha(0.08)), radius: EDGE })
     let good = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x2f9e44, 1.0)) })
     let faint = v.style(ui.Style { color: .Some(t.subtle) })
     let wide = look_room(s).0
@@ -578,7 +578,7 @@ priv fn look_panel(s: State, look: Look, t: ui.Theme, mut v: ui.View<Msg>) {
     let name = if index_of(s.pictures, look.id) is .Some(i) { s.pictures.items[i].found.name.clone() } else { "" }
     let busy = running(s.pictures)
     v.row("top", ui.Box { h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
-        ui.kit.button(mut v, "back", "‹ List", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Pictures(.Close))
+        button(mut v, "back", "‹ List", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Pictures(.Close))
         v.text("name", complete_blood_work.pictures.short_name(name, ((room_w - 150.0) / 7.6).to_u64()), strong)
         v.spacer("gap", .Fill, .Fixed(1.0))
         square("Turn left", "rotate.left", false, busy, t, mut v, .Pictures(.Turn(3)))
@@ -616,7 +616,7 @@ priv fn look_panel(s: State, look: Look, t: ui.Theme, mut v: ui.View<Msg>) {
 
 /// A word on a corner of the preview.
 priv fn tag(key: str, text: str, w: f32, mut v: ui.View<Msg>) {
-    let pill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x111113, 0.75)), radius: 9.0, pad: ui.Insets.xy(8.0, 2.0) })
+    let pill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x111113, 0.75)), radius: EDGE, pad: ui.Insets.xy(8.0, 2.0) })
     let words = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM) })
     v.row(key, ui.Box { w: .Fixed(w), style: pill }) { mut v => v.text("text", text, words) }
 }
@@ -670,7 +670,7 @@ priv fn compare(s: State, look: Look, before: ui.ImageId, t: ui.Theme, mut v: ui
 }
 
 priv fn label(key: str, text: str, t: ui.Theme, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
-    let small = ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM)
+    let small = ink(mut v, t.muted, 11.0, ui.FACE_MONO)
     v.col(key, ui.Box { gap: 4.0 }) { mut v =>
         v.text("label", text, small)
         body(mut v)
@@ -680,7 +680,7 @@ priv fn label(key: str, text: str, t: ui.Theme, mut v: ui.View<Msg>, body: |mut 
 priv fn pixels_field(value: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let id = v.scope_id().child("custom")
     let st = v.style(ui.Style {
-        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(8.0, 3.0)
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.xy(8.0, 3.0)
         font: ui.Font.sized(13.0, ui.FACE_REGULAR), focus_for: id
         color: .Some(if value.is_empty() { t.subtle } else { t.text })
     })
@@ -698,26 +698,26 @@ priv fn options_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
             let count: u64 = if p.avif { 5 } else { 4 }
             let names: Vec<str> = []
             for i in 0..count { names.push(complete_blood_work.pictures.FORMAT_NAMES[i].clone()) }
-            ui.kit.segments(mut v, "choice", names, o.format, PANEL_W, theme(s)) { i => Msg.Pictures(.Format(i)) }
+            segments(mut v, "choice", names, o.format, PANEL_W, theme(s)) { i => Msg.Pictures(.Format(i)) }
         }
     }
     label("quality", "Quality", t, mut v) { mut v =>
-        ui.kit.segments(mut v, "choice", complete_blood_work.pictures.QUALITY_NAMES, o.quality, PANEL_W, theme(s)) { i => Msg.Pictures(.Quality(i)) }
+        segments(mut v, "choice", complete_blood_work.pictures.QUALITY_NAMES, o.quality, PANEL_W, theme(s)) { i => Msg.Pictures(.Quality(i)) }
         if !o.cutout && complete_blood_work.pictures.FORMATS[o.format] == "png" { v.text("note", "PNG keeps every detail, so this changes little.", small) }
     }
     v.col("size", ui.Box { gap: 4.0 }) { mut v =>
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.text("label", "Longest side", ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM))
+            v.text("label", "Longest side", ink(mut v, t.muted, 11.0, ui.FACE_MONO))
             if o.size == complete_blood_work.pictures.SIZES.len() {
                 v.spacer("gap", .Fill, .Fixed(1.0))
                 pixels_field(o.custom, t, mut v)
                 v.text("unit", "pixels", small)
             }
         }
-        ui.kit.segments(mut v, "choice", complete_blood_work.pictures.SIZE_NAMES, o.size, PANEL_W, theme(s)) { i => Msg.Pictures(.Size(i)) }
+        segments(mut v, "choice", complete_blood_work.pictures.SIZE_NAMES, o.size, PANEL_W, theme(s)) { i => Msg.Pictures(.Size(i)) }
     }
     label("limit", "Keep each file under", t, mut v) { mut v =>
-        ui.kit.segments(mut v, "choice", complete_blood_work.pictures.LIMIT_NAMES, o.limit, PANEL_W, theme(s)) { i => Msg.Pictures(.Limit(i)) }
+        segments(mut v, "choice", complete_blood_work.pictures.LIMIT_NAMES, o.limit, PANEL_W, theme(s)) { i => Msg.Pictures(.Limit(i)) }
     }
     v.col("switches", ui.Box {}) { mut v =>
         ui.kit.switch(mut v, "strip", "Remove private details", o.strip, .Pictures(.Strip), theme(s))
@@ -729,7 +729,7 @@ priv fn options_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let parts = std.text.split(p.folder, "/")
     let place = if p.folder.is_empty() { "Save copies" } else { "Save copies into “${complete_blood_work.pictures.short_name(parts[parts.len() - 1], 24)}”" }
     label("folder", place, t, mut v) { mut v =>
-        ui.kit.segments(mut v, "choice", ["Next to originals", "In a folder…"], if p.folder.is_empty() { 0 } else { 1 }, PANEL_W, theme(s)) { i =>
+        segments(mut v, "choice", ["Next to originals", "In a folder…"], if p.folder.is_empty() { 0 } else { 1 }, PANEL_W, theme(s)) { i =>
             if i == 0 { Msg.Pictures(.NextToOriginals) } else { Msg.Pictures(.ChooseFolder) }
         }
     }
@@ -757,7 +757,7 @@ priv fn bottom_bar(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
                 ui.kit.progress_bar(mut v, "bar", done.to_f32() / total.to_f32(), room - 140.0, theme(s))
             }
             v.spacer("gap", .Fill, .Fixed(1.0))
-            ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme(s), .Pictures(.Cancel))
+            button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme(s), .Pictures(.Cancel))
         } else {
             // What was saved goes on the first line, and anything else under it.
             let parts = std.text.split(complete_blood_work.pictures.summary(tally), " · ")
@@ -787,10 +787,10 @@ priv fn bottom_bar(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
                 if !under.is_empty() { v.text("message", under, small) }
             }
             v.spacer("gap", .Fill, .Fixed(1.0))
-            if tally.copies > 0 { ui.kit.button(mut v, "reveal", "Show in Finder", ui.kit.ButtonStyle {}, theme(s), .Pictures(.Reveal)) }
+            if tally.copies > 0 { button(mut v, "reveal", "Show in Finder", ui.kit.ButtonStyle {}, theme(s), .Pictures(.Reveal)) }
             let n = usable_count(p)
             let text = if n == 1 { "Make a copy" } else { "Make $n copies" }
-            ui.kit.button(mut v, "make", text, ui.kit.ButtonStyle { kind: .Primary, disabled: n == 0 }, theme(s), .Pictures(.Make))
+            button(mut v, "make", text, ui.kit.ButtonStyle { kind: .Primary, disabled: n == 0 }, theme(s), .Pictures(.Make))
         }
     }
 }

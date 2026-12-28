@@ -219,9 +219,11 @@ pub fn main() -> u8 {
                 if fd < 0 { return 3 }
                 let _ = complete_blood_work.native.Shell.accept_drops()
                 let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w =>
+                    let _ = w.font(complete_blood_work.app.TITLE_FACE, complete_blood_work.app.TITLE_FONT, 0)
                     s.shots.hotkey = w.register_hotkey(SHOT_HOTKEY_ID, KEY_4, ui.Mods { ctrl: true, opt: true })
                     s.recorder.hotkey = w.register_hotkey(RECORD_HOTKEY_ID, KEY_5, ui.Mods { ctrl: true, opt: true })
                 }
+                r.invalidate_all()
                 r.wake_now()
             }
             // The Dock shows the app only while its window is open.

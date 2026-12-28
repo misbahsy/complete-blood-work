@@ -1,0 +1,126 @@
+/// The look every page shares: near-black and bone with blood red, flat corners, hairlines,
+/// poster titles and typewriter labels.
+namespace complete_blood_work.app
+
+/// Impact comes with every Mac. Without it, titles fall back to the system font.
+pub const TITLE_FACE: u8 = 16
+pub const TITLE_FONT: str = "Impact"
+
+priv const RED: u32 = 0xdc1f3a
+priv const BONE: u32 = 0xf4f2ee
+priv const EDGE: f32 = 3.0
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn palette(theme: ui.tokens.Theme) -> ui.Theme {
+    match theme {
+        .Dark => ui.Theme { bg: rgb(0x0a0a0a), surface: rgb(0x151413), border: rgb(0x2e2c29), text: rgb(BONE), muted: rgb(0xa8a49d), subtle: rgb(0x85817a), accent: rgb(RED) }
+        .Light => ui.Theme { bg: rgb(0xf6f4ef), surface: rgb(0xfffefb), border: rgb(0xd6d1c7), text: rgb(0x141211), muted: rgb(0x57534c), subtle: rgb(0x716c64), accent: rgb(0xc9152f) }
+    }
+}
+
+/// Red that stays readable as small text on the page.
+priv fn red_ink(theme: ui.tokens.Theme) -> ui.Color { if theme is .Dark { rgb(0xff4d61) } else { rgb(0xb5132a) } }
+
+priv fn title_ink(mut v: ui.View<Msg>, t: ui.Theme, size: f32) -> ui.StyleId { ink(mut v, t.text, size, TITLE_FACE) }
+
+/// The four ways an icon is printed. Solid red is kept for the studios.
+@derive(Copy, Eq, Show)
+pub enum Coat { Red, Wine, Bone, Black }
+
+/// Each tool keeps its own coat, so that a page full of them is easy to tell apart.
+pub fn coat(id: str) -> Coat {
+    let n: u64 = 7
+    for i in 0..id.len() { n = (n * 31 + id.byte(i).to_u64()) % 1_000_003 }
+    match n % 3 { 0 => .Wine, 1 => .Bone, _ => .Black }
+}
+
+priv fn tile(icon: str, coat: Coat, side: f32, mut v: ui.View<Msg>) {
+    let (back, front, edge): (u32, u32, u32) = match coat {
+        .Red => (RED, 0xffffff, 0xf0344e)
+        .Wine => (0x4a0d18, 0xff9aa6, 0x70172a)
+        .Bone => (0xf1ede4, 0xc9152f, 0xd8d2c5)
+        .Black => (0x1b1918, BONE, 0x3b3834)
+    }
+    let box = v.style(ui.Style { bg: .Some(rgb(back)), border: .Some(rgb(edge)), border_w: 1.0, radius: EDGE })
+    let mark = v.style(ui.Style { color: .Some(rgb(front)) })
+    v.row("tile", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: box }) { mut v =>
+        v.system_symbol_styled("symbol", icon, side * 0.8, side * 0.5, 1, .StyleInk, mark)
+    }
+}
+
+/// Slanted lines that fill the space beside a title.
+priv fn hatch(w: f32, h: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.canvas_static("hatch", ui.Size { w, h }) { mut c =>
+        c.set_clip(ui.Rect.new(0.0, 0.0, w, h))
+        let x: f32 = 0.0 - h
+        while x < w {
+            c.line(ui.canvas.Pt.new(x, h), ui.canvas.Pt.new(x + h, 0.0), ui.canvas.StrokeStyle { width: 1.0, ink: t.border })
+            x += 6.0
+        }
+    }
+    v.decorative()
+}
+
+/// `ui.kit.button` in this app's colors.
+priv fn button(mut v: ui.View<Msg>, key: str, label: str, spec: ui.kit.ButtonStyle, theme: ui.tokens.Theme, move msg: Msg) {
+    let t = palette(theme)
+    let m = spec.size.metrics()
+    let (bg, over, down, fg, border) = match spec.kind {
+        .Primary => (t.accent, ui.Color.over_srgb(t.accent, rgb(0x000000), 0.10), ui.Color.over_srgb(t.accent, rgb(0x000000), 0.22), rgb(0xffffff), ui.Color.clear())
+        .Secondary => (t.surface, ui.Color.over_srgb(t.surface, t.text, 0.08), ui.Color.over_srgb(t.surface, t.text, 0.16), t.text, ui.Color.over_srgb(t.border, t.text, 0.14))
+        .Ghost => (ui.Color.clear(), t.text.with_alpha(0.08), t.text.with_alpha(0.16), t.text, ui.Color.clear())
+        .Danger => (ui.Color.clear(), t.accent.with_alpha(0.14), t.accent.with_alpha(0.24), red_ink(theme), t.accent)
+    }
+    let w: ui.Sizing = if spec.fill { .Fill } else { .Hug }
+    let font = ui.Font.aligned(m.font_pt, ui.FACE_MEDIUM, .Center)
+    if spec.disabled {
+        let _ = move msg
+        let box = v.style(ui.Style { bg: .Some(bg), border: .Some(border), border_w: 1.0, radius: EDGE, pad: m.pad, opacity: 0.45 })
+        v.row(key, ui.Box { style: box, w, h: .Fixed(m.h), align: .Center }) { mut v =>
+            v.describe(ui.DISABLED, "")
+            v.text_box("label", label, w, .Hug, v.style(ui.Style { font, color: .Some(fg) }))
+        }
+        return
+    }
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font, bg: .Some(bg), hover_bg: .Some(over), pressed_bg: .Some(down), color: .Some(fg)
+        border: .Some(border), border_w: 1.0, radius: EDGE, pad: m.pad, focus_for: id
+    })
+    v.button_box(key, label, w, .Fixed(m.h), st, move msg)
+}
+
+/// A row of tabs with a red line under the chosen one. Works like `ui.kit.segments`.
+priv fn segments(mut v: ui.View<Msg>, key: str, labels: [str], choice: u64, width: f32, theme: ui.tokens.Theme, pick: |u64| -> Msg) {
+    let t = palette(theme)
+    let w = width / labels.len().to_f32()
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(30.0) }) { mut v =>
+        v.col("rail", ui.Box.fill()) { mut v =>
+            v.decorative()
+            v.spacer("above", .Fill, .Fill)
+            v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border) }) })
+        }
+        v.row("items", ui.Box.fill()) { mut v =>
+            for i in 0..labels.len() {
+                v.stack("tab$i", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+                    let id = v.scope_id().child(labels[i])
+                    let st = v.style(ui.Style {
+                        font: ui.Font.aligned(12.0, if i == choice { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center), focus_for: id
+                        bg: .Some(if i == choice { t.accent.with_alpha(0.10) } else { ui.Color.clear() }), hover_bg: .Some(t.text.with_alpha(0.07))
+                        color: .Some(if i == choice { t.text } else { t.muted })
+                    })
+                    v.button_box(labels[i], labels[i], .Fill, .Fill, st, pick(i))
+                    v.describe(if i == choice { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    if i == choice {
+                        v.col("under", ui.Box.fill()) { mut v =>
+                            v.decorative()
+                            v.spacer("above", .Fill, .Fill)
+                            v.rect("mark", ui.Box { h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(t.accent) }) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

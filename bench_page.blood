@@ -228,26 +228,26 @@ pub fn box_place(s: State, box: u64) -> Option<ui.Id> {
 // The page
 
 priv fn boxed(t: ui.Theme, wrong: bool, mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(t.surface), border: .Some(if wrong { t.accent } else { t.border }), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 0.0) })
+    v.style(ui.Style { bg: .Some(t.surface), border: .Some(if wrong { t.accent } else { t.border }), border_w: 1.0, radius: EDGE, pad: ui.Insets.xy(12.0, 0.0) })
 }
 
 priv fn bench_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let tool = spec(s)
     v.row("top", ui.Box { gap: 14.0, align: .Center }) { mut v =>
         tile(tool.icon, paint(tool), 44.0, mut v)
-        let big = ink(mut v, t.text, 22.0, ui.FACE_BOLD)
+        let big = title_ink(mut v, t, 24.0)
         let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
         v.col("words", ui.Box { gap: 3.0, w: .Fill }) { mut v =>
-            v.text("title", tool.name, big)
+            v.text("title", std.text.upper(tool.name), big)
             v.describe_heading()
             v.text("sub", tool.summary, small)
         }
-        ui.kit.button(mut v, "back", if s.bench.back is .Group(g) { "‹ ${g.label()}" } else { "‹ Back" }, ui.kit.ButtonStyle { size: .Sm }, theme(s), .Escape)
+        button(mut v, "back", if s.bench.back is .Group(g) { "‹ ${g.label()}" } else { "‹ Back" }, ui.kit.ButtonStyle { size: .Sm }, theme(s), .Escape)
     }
     v.col("bench", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
         let big = areas(tool)
         let tabs = has_tabs(tool)
-        if tabs { ui.kit.segments(mut v, "tabs", ["Text", "Options"], if s.bench.options { 1 } else { 0 }, 220.0, theme(s)) { n => Msg.Bench(.Options(n == 1)) } }
+        if tabs { segments(mut v, "tabs", ["Text", "Options"], if s.bench.options { 1 } else { 0 }, 220.0, theme(s)) { n => Msg.Bench(.Options(n == 1)) } }
         if !tabs || s.bench.options { fields(s, tool, t, mut v) }
         if !big.is_empty() && !(tabs && s.bench.options) {
             v.col("areas", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
@@ -256,7 +256,7 @@ priv fn bench_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
                         for n in row * 2..std.num.min<u64>(row * 2 + 2, big.len()) {
                             let f = tool.fields[big[n]]
                             v.col("area$n", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
-                                v.text("label", if f.optional { "${f.label} (optional)" } else { f.label }, ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM))
+                                v.text("label", if f.optional { "${f.label} (optional)" } else { f.label }, ink(mut v, t.muted, 11.0, ui.FACE_MONO))
                                 v.col("box", ui.Box { h: .Fill, min_h: 56.0, style: boxed(t, false, mut v) }) { _v => }
                             }
                         }
@@ -287,7 +287,7 @@ priv fn fields(s: State, tool: complete_blood_work.kit.Spec, t: ui.Theme, mut v:
 
 priv fn field(s: State, f: complete_blood_work.kit.Field, i: u64, t: ui.Theme, mut v: ui.View<Msg>) {
     let value = s.bench.values[i]
-    let label = ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM)
+    let label = ink(mut v, t.muted, 11.0, ui.FACE_MONO)
     let wrong = f.key == s.bench.wrong && !s.bench.problem.is_empty() && !value.trim().is_empty()
     v.col(f.key, ui.Box { h: .Fixed(60.0), gap: 5.0 }) { mut v =>
         if f.kind != .Switch { v.text("label", if f.optional { "${f.label} (optional)" } else { f.label }, label) }
@@ -301,7 +301,7 @@ priv fn field(s: State, f: complete_blood_work.kit.Field, i: u64, t: ui.Theme, m
             _ => {
                 let id = v.scope_id().child("input")
                 let st = v.style(ui.Style {
-                    bg: .Some(t.surface), border: .Some(if wrong { t.accent } else { t.border }), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(11.0, 8.0)
+                    bg: .Some(t.surface), border: .Some(if wrong { t.accent } else { t.border }), border_w: 1.0, radius: EDGE, pad: ui.Insets.xy(11.0, 8.0)
                     font: ui.Font.sized(14.0, ui.FACE_REGULAR), focus_for: id, color: .Some(if value.is_empty() { t.subtle } else { t.text })
                 })
                 let hint = if f.hint.is_empty() { f.label.clone() } else { f.hint.clone() }
@@ -320,7 +320,7 @@ priv fn choice_field(s: State, f: complete_blood_work.kit.Field, i: u64, t: ui.T
         letters += f.choices[n].len() + 3
     }
     if letters <= 34 {
-        ui.kit.segments(mut v, "input", f.choices, at, 290.0, theme(s)) { n => Msg.Bench(.Set { at: i, text: f.choices[n].clone() }) }
+        segments(mut v, "input", f.choices, at, 290.0, theme(s)) { n => Msg.Bench(.Set { at: i, text: f.choices[n].clone() }) }
     } else {
         ui.kit.select(mut v, "input", f.label, f.choices, .Some(at), s.bench.menu == .Some(i), theme(s), .Bench(.Menu(i))) { n => Msg.Bench(.Set { at: i, text: f.choices[n].clone() }) }
     }
@@ -332,8 +332,8 @@ priv fn file_field(s: State, f: complete_blood_work.kit.Field, i: u64, t: ui.The
     let say = if paths.is_empty() { if f.kind == .Files { "Drop files here" } else if f.kind == .Folder { "Pick a folder" } else { "Drop a file here" } } else { files_title(paths) }
     v.row("input", ui.Box { h: .Fixed(36.0), gap: 8.0, align: .Center, style: boxed(t, false, mut v) }) { mut v =>
         v.text_box("name", say, .Fill, .Hug, words)
-        if !paths.is_empty() { ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme(s), .Bench(.Set { at: i, text: "" })) }
-        ui.kit.button(mut v, "choose", if f.kind == .Files && !paths.is_empty() { "Add…" } else { "Choose…" }, ui.kit.ButtonStyle { size: .Sm }, theme(s), .Bench(.Choose(i)))
+        if !paths.is_empty() { button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme(s), .Bench(.Set { at: i, text: "" })) }
+        button(mut v, "choose", if f.kind == .Files && !paths.is_empty() { "Add…" } else { "Choose…" }, ui.kit.ButtonStyle { size: .Sm }, theme(s), .Bench(.Choose(i)))
     }
 }
 
@@ -341,11 +341,11 @@ priv fn go_row(s: State, tool: complete_blood_work.kit.Spec, t: ui.Theme, mut v:
     let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
     v.row("go", ui.Box { h: .Fixed(34.0), gap: 12.0, align: .Center }) { mut v =>
         if s.bench.busy {
-            ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme(s), .Bench(.Cancel))
+            button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme(s), .Bench(.Cancel))
             v.text("busy", if s.bench.done > 0.005 { "Working… ${(s.bench.done * 100.0).to_u64()}%" } else { "Working…" }, small)
             v.describe_live_polite()
         } else {
-            ui.kit.button(mut v, "start", tool.go, ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Bench(.Go))
+            button(mut v, "start", tool.go, ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Bench(.Go))
         }
     }
 }
@@ -373,12 +373,12 @@ priv fn bench_result(s: State, alone: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     if !o.note.is_empty() { need += if o.note.len() > 95 { 46.0 } else { 28.0 } }
     v.col("result", ui.Box { h: if long || alone { .Fill } else { .Hug }, min_h: if long { need } else { 0.0 }, gap: 10.0 }) { mut v =>
         v.row("head", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-            if o.answer.is_empty() { v.text_box("title", if o.files.is_empty() { "Result" } else { "Done" }, .Fill, .Hug, ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM)) }
+            if o.answer.is_empty() { v.text_box("title", if o.files.is_empty() { "Result" } else { "Done" }, .Fill, .Hug, ink(mut v, t.muted, 11.0, ui.FACE_MONO)) }
             else { v.text_box("answer", o.answer, .Fill, .Hug, ink(mut v, t.text, if o.answer.len() > 40 { 17.0 } else { 28.0 }, ui.FACE_SEMIBOLD)) }
             v.describe_live_polite()
             if o.files.is_empty() {
                 v.text("toast", s.toast, muted)
-                ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Bench(.Copy))
+                button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Bench(.Copy))
             }
         }
         if long { v.col("text", ui.Box { h: .Fill, min_h: 90.0, style: boxed(t, false, mut v) }) { _v => } }
@@ -398,7 +398,7 @@ priv fn rows_room(s: State, n: u64) -> f32 {
 priv fn rows(s: State, list: [complete_blood_work.kit.Row], long: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let name = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
     let value = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
-    let line = v.style(ui.Style { hover_bg: .Some(t.surface), bg: .Some(ui.Color.clear()), radius: 7.0, pad: ui.Insets.xy(10.0, 6.0) })
+    let line = v.style(ui.Style { hover_bg: .Some(t.surface), bg: .Some(ui.Color.clear()), radius: EDGE, pad: ui.Insets.xy(10.0, 6.0) })
     v.scroll("rows", ui.Box { h: if long { .Fixed(rows_room(s, list.len())) } else { .Fill } }) { mut v =>
         for i in 0..list.len() {
             v.row("row$i", ui.Box { gap: 12.0, style: line }) { mut v =>
@@ -426,7 +426,7 @@ priv fn swatches(colors: [str], t: ui.Theme, mut v: ui.View<Msg>) {
     v.row("colors", ui.Box { gap: 8.0 }) { mut v =>
         for i in 0..std.num.min<u64>(colors.len(), 8) {
             let .Some(rgb) = hex(colors[i]) else { continue }
-            let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)), radius: 9.0, border: .Some(t.border), border_w: 1.0 })
+            let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)), radius: EDGE, border: .Some(t.border), border_w: 1.0 })
             v.col("color$i", ui.Box { gap: 4.0, align: .Center }) { mut v =>
                 v.row("fill", ui.Box { h: .Fixed(46.0), style: st }) { mut v =>
                     v.on_click(.Bench(.CopyText(colors[i].clone())))
@@ -448,7 +448,7 @@ priv fn made(s: State, files: [str], t: ui.Theme, mut v: ui.View<Msg>) {
             v.text("name", files_title(files), name)
             v.text("where", if folder.len() > 1 { "In ${folder[folder.len() - 2]}" } else { "" }, small)
         }
-        ui.kit.button(mut v, "show", "Show in Finder", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Bench(.Reveal(files[0].clone())))
+        button(mut v, "show", "Show in Finder", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Bench(.Reveal(files[0].clone())))
     }
 }
 
@@ -458,7 +458,7 @@ priv const POPULAR: [str; 12] = ["image-studio", "pdf-studio", "screenshot-studi
 
 /// An icon with its name underneath.
 priv fn icon(tool: complete_blood_work.kit.Spec, i: u64, t: ui.Theme, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { hover_bg: .Some(t.surface), bg: .Some(ui.Color.clear()), radius: 11.0, pad: ui.Insets.xy(4.0, 9.0) })
+    let st = v.style(ui.Style { hover_bg: .Some(t.surface), bg: .Some(ui.Color.clear()), radius: EDGE, pad: ui.Insets.xy(4.0, 9.0) })
     let name = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_align: .Some(.Center) })
     v.col(tool.id, ui.Box { h: .Fixed(92.0), gap: 7.0, align: .Center, style: st }) { mut v =>
         v.on_click(.Bench(.Open(i)))
@@ -468,17 +468,21 @@ priv fn icon(tool: complete_blood_work.kit.Spec, i: u64, t: ui.Theme, mut v: ui.
     }
 }
 
+/// The line that runs from a title to the edge.
+priv fn rule(t: ui.Theme, mut v: ui.View<Msg>) {
+    v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border) }) })
+}
+
 priv const SIX: [ui.GridTrack; 6] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
 
 /// Every category on one long page: its first tools, and a way to see the rest.
 priv fn gallery(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
-    let sub = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    let title = title_ink(mut v, t, 17.0)
     v.scroll("gallery", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
         v.col("popular", ui.Box { gap: 4.0 }) { mut v =>
             v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.text_box("title", "Popular", .Fill, .Hug, title)
-                v.text("count", "${s.all.len()} tools, all on this Mac", sub)
+                v.text("title", "POPULAR", title)
+                rule(t, mut v)
             }
             v.grid("grid", ui.Box { gap: 2.0 }, SIX) { mut v =>
                 for id in POPULAR { if complete_blood_work.registry.find(s.all, id) is .Some(i) { icon(s.all[i], i, t, mut v) } }
@@ -489,8 +493,9 @@ priv fn gallery(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
             if n == 0 { continue }
             v.col(g.key(), ui.Box { gap: 4.0 }) { mut v =>
                 v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.text_box("title", g.label(), .Fill, .Hug, title)
-                    if n > 6 { ui.kit.button(mut v, "all", "See all $n ›", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme(s), .Show(.Group(g))) }
+                    v.text("title", std.text.upper(g.label()), title)
+                    rule(t, mut v)
+                    if n > 6 { button(mut v, "all", "See all $n ›", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme(s), .Show(.Group(g))) }
                 }
                 v.grid("grid", ui.Box { gap: 2.0 }, SIX) { mut v =>
                     let left: u64 = 6
@@ -514,7 +519,7 @@ priv fn count(s: State, g: complete_blood_work.kit.Group) -> u64 {
 priv fn group_page(s: State, g: complete_blood_work.kit.Group, t: ui.Theme, mut v: ui.View<Msg>) {
     let n = count(s, g)
     v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
-        tile(g.symbol(), g.color(), 48.0, mut v)
+        tile(g.symbol(), .Red, 48.0, mut v)
         heading(g.label(), if n == 1 { "1 tool" } else { "$n tools" }, t, mut v)
     }
     v.scroll("list", ui.Box { h: .Fill }) { mut v =>

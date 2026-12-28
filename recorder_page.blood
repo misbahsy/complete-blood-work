@@ -1011,10 +1011,10 @@ priv fn recorder_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 priv fn record_choice(key: str, icon: str, title: str, sub: str, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     let box = v.style(ui.Style {
         bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), border: .Some(t.border), border_w: 1.0
-        radius: 13.0, pad: ui.Insets.xy(16.0, 0.0)
+        radius: EDGE, pad: ui.Insets.xy(16.0, 0.0)
     })
     let mark = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xe03131, 1.0)) })
-    let name = ink(mut v, t.text, 14.0, ui.FACE_SEMIBOLD)
+    let name = title_ink(mut v, t, 16.0)
     let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
     v.row(key, ui.Box { h: .Fixed(76.0), gap: 12.0, align: .Center, style: box }) { mut v =>
         v.on_click(move msg)
@@ -1061,7 +1061,7 @@ priv fn use_camera(i: u64) -> RecorderMsg { .UseCamera(i) }
 
 priv fn sources(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
-    let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 13.0, pad: ui.Insets.xy(16.0, 8.0) })
+    let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.xy(16.0, 8.0) })
     v.col("sources", ui.Box { style: box }) { mut v =>
         source(s, "mic", "Microphone", s.recorder.mic_on, s.recorder.mics, s.recorder.mic, 1, t, mut v, .Recorder(.Microphone), use_mic)
         source(s, "camera", "Camera", s.recorder.camera_on, s.recorder.cameras, s.recorder.camera, 2, t, mut v, .Recorder(.Camera), use_camera)
@@ -1074,7 +1074,7 @@ priv fn sources(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     for i in 0..RECORD_WAITS.len() { if RECORD_WAITS[i] == s.recorder.wait { at = i } }
     v.row("wait", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         v.text("label", "Countdown", small)
-        ui.kit.segments(mut v, "seconds", ["None", "3 seconds", "5 seconds"], at, 250.0, theme(s)) { i => Msg.Recorder(.Wait(RECORD_WAITS[i])) }
+        segments(mut v, "seconds", ["None", "3 seconds", "5 seconds"], at, 250.0, theme(s)) { i => Msg.Recorder(.Wait(RECORD_WAITS[i])) }
         v.text("hint", if s.recorder.hotkey { "or press Control + Option + 5" } else { "" }, small)
     }
 }
@@ -1082,7 +1082,7 @@ priv fn sources(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 priv const RECORD_WAITS: [u64; 3] = [0, 3, 5]
 
 priv fn record_blocked(s: State, what: u32, t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 17.0)
     let text = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
     let (thing, place) = match what {
         1 => ("hear your microphone", "Microphone")
@@ -1093,16 +1093,16 @@ priv fn record_blocked(s: State, what: u32, t: ui.Theme, mut v: ui.View<Msg>) {
         v.text("title", "Your Mac needs your OK first", title)
         v.text("text", "macOS does not let apps $thing until you allow it. Open System Settings and turn on Complete Blood Work under $place. Nothing you record leaves this Mac.", text)
         v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
-            ui.kit.button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Recorder(.Privacy(what)))
+            button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Recorder(.Privacy(what)))
         }
     }
 }
 
 priv fn library(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 17.0)
     let name = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
     let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
-    let row = v.style(ui.Style { bg: .Some(t.surface), radius: 9.0, pad: ui.Insets.xy(12.0, 0.0) })
+    let row = v.style(ui.Style { bg: .Some(t.surface), radius: EDGE, pad: ui.Insets.xy(12.0, 0.0) })
     v.text("title", if s.recorder.opening { "Opening…" } else { "Your recordings" }, title)
     if s.recorder.library.is_empty() {
         v.text("empty", "Nothing yet. Recordings are kept in your Movies folder, under Complete Blood Work.", small)
@@ -1118,11 +1118,11 @@ priv fn library(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
                 }
                 if s.recorder.deleting == .Some(i) {
                     v.text("sure", "Move to the Trash?", small)
-                    ui.kit.button(mut v, "yes", "Move to Trash", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, theme(s), .Recorder(.Delete(i)))
-                    ui.kit.button(mut v, "no", "Keep", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.AskDelete(.None)))
+                    button(mut v, "yes", "Move to Trash", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, theme(s), .Recorder(.Delete(i)))
+                    button(mut v, "no", "Keep", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.AskDelete(.None)))
                 } else {
-                    ui.kit.button(mut v, "open", "Open", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.OpenRecording(folder.clone())))
-                    ui.kit.button(mut v, "finder", "Show in Finder", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, theme(s), .Recorder(.Reveal(folder.clone())))
+                    button(mut v, "open", "Open", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.OpenRecording(folder.clone())))
+                    button(mut v, "finder", "Show in Finder", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, theme(s), .Recorder(.Reveal(folder.clone())))
                     square("Delete", "trash", false, false, t, mut v, .Recorder(.AskDelete(.Some(i))))
                 }
             }
@@ -1146,19 +1146,19 @@ pub fn draw_bar(s: State, mut v: ui.View<Msg>) {
                 v.text("count", if n == 0 { "Get ready…" } else { "Recording in $n…" }, text)
                 v.describe_live_polite()
                 v.spacer("gap", .Fill, .Fixed(1.0))
-                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Stop))
+                button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Stop))
             }
             .Starting => {
                 v.text("wait", "Starting…", text)
                 v.spacer("gap", .Fill, .Fixed(1.0))
-                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Stop))
+                button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Stop))
             }
             .Saving => v.text("wait", "Saving your recording…", text)
             .Recording => if s.recorder.ask_discard {
                 v.text("sure", "Throw this recording away?", text)
                 v.spacer("gap", .Fill, .Fixed(1.0))
-                ui.kit.button(mut v, "keep", "Keep", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Keep))
-                ui.kit.button(mut v, "discard", "Throw away", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, .Dark, .Recorder(.Discard))
+                button(mut v, "keep", "Keep", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Keep))
+                button(mut v, "discard", "Throw away", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, .Dark, .Recorder(.Discard))
             } else {
                 let dot = v.style(ui.Style { color: .Some(if s.recorder.paused { quiet } else { ui.Color.from_rgb(0xff453a, 1.0) }) })
                 v.system_symbol_styled("dot", if s.recorder.paused { "pause.circle.fill" } else { "record.circle.fill" }, 20.0, 16.0, 1, .StyleInk, dot)
@@ -1167,8 +1167,8 @@ pub fn draw_bar(s: State, mut v: ui.View<Msg>) {
                     meter(s.recorder.level, s.recorder.paused, ui.Color.from_rgb(0xffffff, 0.2), mut v)
                 }
                 v.spacer("gap", .Fill, .Fixed(1.0))
-                ui.kit.button(mut v, "pause", if s.recorder.paused { "Resume" } else { "Pause" }, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Pause))
-                ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Recorder(.Stop))
+                button(mut v, "pause", if s.recorder.paused { "Resume" } else { "Pause" }, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Pause))
+                button(mut v, "stop", "Stop", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Recorder(.Stop))
                 square("Throw away", "trash", false, false, dark, mut v, .Recorder(.AskDiscard))
             }
         }

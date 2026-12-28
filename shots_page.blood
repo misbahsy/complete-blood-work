@@ -303,10 +303,10 @@ priv fn screenshot_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 priv fn choice(key: str, icon: str, title: str, sub: str, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     let box = v.style(ui.Style {
         bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), border: .Some(t.border), border_w: 1.0
-        radius: 13.0, pad: ui.Insets.all(18.0)
+        radius: EDGE, pad: ui.Insets.all(18.0)
     })
     let mark = v.style(ui.Style { color: .Some(t.accent) })
-    let name = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let name = title_ink(mut v, t, 17.0)
     let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
     v.col(key, ui.Box { gap: 10.0, style: box }) { mut v =>
         v.on_click(move msg)
@@ -334,15 +334,15 @@ priv fn capture_page(s: State, goal: Goal, t: ui.Theme, mut v: ui.View<Msg>) {
         if s.shots.waiting > 0 {
             v.text("label", "Taking the picture in ${s.shots.waiting}…", ink(mut v, t.text, 15.0, ui.FACE_MEDIUM))
             v.describe_live_polite()
-            ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme(s), .Shots(.Cancel))
+            button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme(s), .Shots(.Cancel))
         } else {
             v.text("label", "Wait first", small)
-            ui.kit.segments(mut v, "seconds", ["No", "3 seconds", "5 seconds", "10 seconds"], at, 380.0, theme(s)) { i => Msg.Shots(.Wait(WAITS[i])) }
+            segments(mut v, "seconds", ["No", "3 seconds", "5 seconds", "10 seconds"], at, 380.0, theme(s)) { i => Msg.Shots(.Wait(WAITS[i])) }
         }
     }
     v.row("open", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-        ui.kit.button(mut v, "file", "Open a picture…", ui.kit.ButtonStyle {}, theme(s), .Shots(.ChooseFile(goal)))
-        if goal == .Edit { ui.kit.button(mut v, "paste", "Paste a picture", ui.kit.ButtonStyle {}, theme(s), .Shots(.Paste)) }
+        button(mut v, "file", "Open a picture…", ui.kit.ButtonStyle {}, theme(s), .Shots(.ChooseFile(goal)))
+        if goal == .Edit { button(mut v, "paste", "Paste a picture", ui.kit.ButtonStyle {}, theme(s), .Shots(.Paste)) }
         v.text("status", if s.shots.reading { "Reading the words…" } else { s.toast }, small)
         v.describe_live_polite()
     }
@@ -353,13 +353,13 @@ priv fn capture_page(s: State, goal: Goal, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn blocked_card(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 17.0)
     let text = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
     v.col("blocked", ui.Box { gap: 12.0, style: card(t, mut v) }) { mut v =>
         v.text("title", "Your Mac needs your OK first", title)
         v.text("text", "macOS hides your screen from apps until you allow it. Open System Settings, turn on Complete Blood Work under Screen Recording, then let macOS reopen the app. Nothing you capture leaves this Mac.", text)
         v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
-            ui.kit.button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Shots(.PrivacySettings))
+            button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Shots(.PrivacySettings))
         }
     }
 }
@@ -371,8 +371,8 @@ priv fn words_card(s: State, words: str, t: ui.Theme, mut v: ui.View<Msg>) {
         v.row("top", ui.Box { gap: 10.0, align: .Center }) { mut v =>
             v.text("title", "The words are copied. Paste them anywhere.", small)
             v.spacer("gap", .Fill, .Fixed(1.0))
-            ui.kit.button(mut v, "copy", "Copy again", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Copy(words.clone()))
-            ui.kit.button(mut v, "close", "Close", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Shots(.CloseWords))
+            button(mut v, "copy", "Copy again", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Copy(words.clone()))
+            button(mut v, "close", "Close", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Shots(.CloseWords))
         }
         v.scroll("scroll", ui.Box { h: .Fill }) { mut v => v.text("words", words, text) }
     }
@@ -396,20 +396,20 @@ priv fn editor_page(s: State, e: complete_blood_work.shots.Editor, t: ui.Theme, 
         }
         v.spacer("gap", .Fill, .Fixed(1.0))
         for c in complete_blood_work.shots.COLORS { color_swatch(c, c == e.color, t, mut v) }
-        ui.kit.segments(mut v, "weight", ["Thin", "Medium", "Thick"], e.weight, 190.0, theme(s)) { i => Msg.Shots(.Weight(i)) }
+        segments(mut v, "weight", ["Thin", "Medium", "Thick"], e.weight, 190.0, theme(s)) { i => Msg.Shots(.Weight(i)) }
     }
     if s.shots.words is .Some(words) { words_card(s, words, t, mut v) } else {
         v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => stage(s, e, t, mut v) }
     }
     v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-        ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Shots(.Copy))
-        ui.kit.button(mut v, "save", "Save…", ui.kit.ButtonStyle {}, theme(s), .Shots(.Save))
-        ui.kit.button(mut v, "read", if s.shots.reading { "Reading…" } else { "Copy the words" }, ui.kit.ButtonStyle { disabled: s.shots.reading }, theme(s), .Shots(.Read))
-        ui.kit.button(mut v, "new", "Start over", ui.kit.ButtonStyle { kind: .Ghost }, theme(s), .Shots(.Discard))
+        button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Shots(.Copy))
+        button(mut v, "save", "Save…", ui.kit.ButtonStyle {}, theme(s), .Shots(.Save))
+        button(mut v, "read", if s.shots.reading { "Reading…" } else { "Copy the words" }, ui.kit.ButtonStyle { disabled: s.shots.reading }, theme(s), .Shots(.Read))
+        button(mut v, "new", "Start over", ui.kit.ButtonStyle { kind: .Ghost }, theme(s), .Shots(.Discard))
         v.text("hint", if s.toast.is_empty() { hint(e) } else { s.toast }, small)
         v.describe_live_polite()
-        if e.selected.is_some() { ui.kit.button(mut v, "delete", "Delete mark", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, theme(s), .Shots(.Delete)) }
-        if e.tool == .Crop && e.doc.cw > 0.0 { ui.kit.button(mut v, "uncrop", "Remove crop", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Shots(.Uncrop)) }
+        if e.selected.is_some() { button(mut v, "delete", "Delete mark", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, theme(s), .Shots(.Delete)) }
+        if e.tool == .Crop && e.doc.cw > 0.0 { button(mut v, "uncrop", "Remove crop", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Shots(.Uncrop)) }
     }
     v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Shots(.Undo))
     v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Shots(.Redo))
@@ -426,7 +426,7 @@ priv fn hint(e: complete_blood_work.shots.Editor) -> str {
 priv fn square(name: str, icon: str, on: bool, off: bool, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     let box = v.style(ui.Style {
         bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.text.with_alpha(0.08) })
-        radius: 8.0, opacity: if off { 0.35 } else { 1.0 }
+        radius: EDGE, opacity: if off { 0.35 } else { 1.0 }
     })
     let mark = v.style(ui.Style { color: .Some(if on { ui.Color.from_rgb(0xffffff, 1.0) } else { t.text }) })
     v.row(name, ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: box }) { mut v =>
@@ -438,7 +438,7 @@ priv fn square(name: str, icon: str, on: bool, off: bool, t: ui.Theme, mut v: ui
 
 priv fn color_swatch(c: u32, on: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let box = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(c, 1.0)), radius: 10.0, border: .Some(if on { t.accent } else { t.border }), border_w: if on { 3.0 } else { 1.0 }
+        bg: .Some(ui.Color.from_rgb(c, 1.0)), radius: EDGE, border: .Some(if on { t.accent } else { t.border }), border_w: if on { 3.0 } else { 1.0 }
     })
     v.row("color$c", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: box }) { mut v =>
         v.on_click(.Shots(.Color(c)))
@@ -448,12 +448,12 @@ priv fn color_swatch(c: u32, on: bool, t: ui.Theme, mut v: ui.View<Msg>) {
 
 priv fn background_swatch(i: u64, on: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let (a, b) = complete_blood_work.shots.BACKGROUNDS[i]
-    let edge = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.border }), radius: 9.0, pad: ui.Insets.all(2.5) })
+    let edge = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.border }), radius: EDGE, pad: ui.Insets.all(2.5) })
     v.row("background$i", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: edge }) { mut v =>
         v.on_click(.Shots(.Background(i)))
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if i == 0 { "No background" } else { "Background $i" })
-        let fill = if i == 0 { v.style(ui.Style { bg: .Some(t.surface), radius: 6.5, border: .Some(t.border), border_w: 1.0 }) } else {
-            v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(a, 1.0), to: ui.Color.from_rgb(b, 1.0) }), radius: 6.5 })
+        let fill = if i == 0 { v.style(ui.Style { bg: .Some(t.surface), radius: EDGE, border: .Some(t.border), border_w: 1.0 }) } else {
+            v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(a, 1.0), to: ui.Color.from_rgb(b, 1.0) }), radius: EDGE })
         }
         let none = v.style(ui.Style { color: .Some(t.muted) })
         v.row("fill", ui.Box { h: .Fill, align: .Center, justify: .Center, style: fill }) { mut v =>

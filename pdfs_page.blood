@@ -978,27 +978,27 @@ priv fn pdf_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn act(key: str, label: str, t: ui.Theme, s: State, mut v: ui.View<Msg>, move msg: Msg) {
-    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { size: .Sm, disabled: !s.pdfs.saving.is_empty() }, theme(s), msg)
+    button(mut v, key, label, ui.kit.ButtonStyle { size: .Sm, disabled: !s.pdfs.saving.is_empty() }, theme(s), msg)
 }
 
 priv fn small_button(s: State, key: str, label: str, mut v: ui.View<Msg>, move msg: Msg) {
-    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { size: .Sm }, theme(s), msg)
+    button(mut v, key, label, ui.kit.ButtonStyle { size: .Sm }, theme(s), msg)
 }
 
 priv fn empty_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = ink(mut v, t.text, 17.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 19.0)
     let sub = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
     if !s.pdfs.locks.is_empty() { lock_card(s, t, mut v) }
     let box = v.style(ui.Style {
         bg: .Some(if s.dragging { t.accent.with_alpha(0.14) } else { t.surface }), border: .Some(if s.dragging { t.accent } else { t.border })
-        border_w: 1.0, radius: 13.0, pad: ui.Insets.all(28.0)
+        border_w: 1.0, radius: EDGE, pad: ui.Insets.all(28.0)
     })
     let mark = v.style(ui.Style { color: .Some(t.accent) })
     // A password question takes the drop area's place, so everything fits the window.
     if s.pdfs.locks.is_empty() { v.col("drop", ui.Box { gap: 14.0, align: .Center, style: box }) { mut v =>
         v.system_symbol_styled("icon", "doc.on.doc", 48.0, 34.0, 1, .StyleInk, mark)
         v.text("title", if s.pdfs.opening > 0 { "Opening…" } else { "Drop PDFs or pictures here" }, title)
-        ui.kit.button(mut v, "add", "Add files…", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Pdfs(.Choose))
+        button(mut v, "add", "Add files…", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Pdfs(.Choose))
     } }
     v.text("about", "Put pages in order, join or split files, sign, and make files smaller. Your own files are never changed: you always save a new one.", sub)
     if !s.pdfs.status.is_empty() {
@@ -1017,7 +1017,7 @@ priv fn empty_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 /// A password box that shows dots. It is not a text field, so nothing keeps what was typed but the state.
 priv fn secret_box(s: State, name: str, box: u64, hint: str, w: f32, t: ui.Theme, mut v: ui.View<Msg>, move enter: Msg) {
     let id = v.scope_id().child(name)
-    let st = v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 0.0), focus_for: id })
+    let st = v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.xy(12.0, 0.0), focus_for: id })
     let count: u64 = 0
     let bytes = match box {
         0 => s.pdfs.secret.view_of()
@@ -1049,12 +1049,12 @@ priv fn secret_box(s: State, name: str, box: u64, hint: str, w: f32, t: ui.Theme
 }
 
 priv fn panel_card(t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 13.0, pad: ui.Insets.all(14.0) })
+    v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.all(14.0) })
 }
 
 priv fn lock_card(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let lock = s.pdfs.locks[0]
-    let title = ink(mut v, t.text, 14.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 16.0)
     let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
     let bad = ink(mut v, ui.Color.from_rgb(RED, 1.0), 12.0, ui.FACE_MEDIUM)
     let box = panel_card(t, mut v)
@@ -1063,7 +1063,7 @@ priv fn lock_card(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         v.text("why", if lock.restricted { "Type the owner password its author set, to rearrange or sign it." } else { "Type it to open the file. It is not saved anywhere." }, small)
         secret_box(s, "box0", 0, "Password", 300.0, t, mut v, .Pdfs(.Unlock))
         v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-            ui.kit.button(mut v, "open", "Open", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: s.pdfs.secret.is_empty() || lock.trying }, theme(s), .Pdfs(.Unlock))
+            button(mut v, "open", "Open", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: s.pdfs.secret.is_empty() || lock.trying }, theme(s), .Pdfs(.Unlock))
             small_button(s, "skip", "Leave this file out", mut v, .Pdfs(.Skip))
             v.text("wrong", if lock.trying { "Checking…" } else if lock.wrong { "That password did not work. Try again." } else if lock.half { "That one only opens it for reading." } else { "" }, bad)
             v.describe_live_polite()
@@ -1160,8 +1160,8 @@ priv fn grid_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     }
     if s.pdfs.panel == .Closed {
         v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            ui.kit.button(mut v, "save", "Save PDF…", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: !s.pdfs.saving.is_empty() }, theme(s), .Pdfs(.Save(false)))
-            ui.kit.button(mut v, "some", "Save selected…", ui.kit.ButtonStyle { size: .Sm, disabled: none || !s.pdfs.saving.is_empty() }, theme(s), .Pdfs(.Save(true)))
+            button(mut v, "save", "Save PDF…", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: !s.pdfs.saving.is_empty() }, theme(s), .Pdfs(.Save(false)))
+            button(mut v, "some", "Save selected…", ui.kit.ButtonStyle { size: .Sm, disabled: none || !s.pdfs.saving.is_empty() }, theme(s), .Pdfs(.Save(true)))
             act("split", "Split…", t, s, mut v, .Pdfs(.Open(.Split)))
             act("smaller", "Make smaller…", t, s, mut v, .Pdfs(.Open(.Smaller)))
             act("password", "Password…", t, s, mut v, .Pdfs(.Open(.Password)))
@@ -1250,7 +1250,7 @@ priv fn cell(s: State, i: u64, cell_h: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = s.pdfs.doc.pages[i]
     let picked = s.pdfs.doc.is_picked(p.key)
     let box = v.style(ui.Style {
-        bg: .Some(if picked { t.accent.with_alpha(0.18) } else { ui.Color.clear() }), radius: 9.0
+        bg: .Some(if picked { t.accent.with_alpha(0.18) } else { ui.Color.clear() }), radius: EDGE
         border: .Some(if picked { t.accent } else { ui.Color.clear() }), border_w: 2.0
     })
     let label = ink(mut v, if picked { t.text } else { t.muted }, 11.0, if picked { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
@@ -1293,7 +1293,7 @@ priv fn panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         let go = "Choose a folder…"
         match s.pdfs.panel {
             .Split => v.row("choices", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.segments(mut v, "kind", ["Every page", "Every few pages"], if s.pdfs.split_some { 1 } else { 0 }, 240.0, theme(s)) { i => Msg.Pdfs(.SplitSome(i == 1)) }
+                segments(mut v, "kind", ["Every page", "Every few pages"], if s.pdfs.split_some { 1 } else { 0 }, 240.0, theme(s)) { i => Msg.Pdfs(.SplitSome(i == 1)) }
                 if s.pdfs.split_some {
                     square("Fewer", "minus", false, s.pdfs.every <= 2, t, mut v, .Pdfs(.Every(-1)))
                     v.text("every", "${s.pdfs.every} pages each", words)
@@ -1306,12 +1306,12 @@ priv fn panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
             .Smaller => {
                 go = "Save a smaller copy…"
                 v.row("choices", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center }) { mut v =>
-                    ui.kit.segments(mut v, "level", ["A little", "Medium", "A lot"], s.pdfs.level - 1, 240.0, theme(s)) { i => Msg.Pdfs(.Level(i + 1)) }
+                    segments(mut v, "level", ["A little", "Medium", "A lot"], s.pdfs.level - 1, 240.0, theme(s)) { i => Msg.Pdfs(.Level(i + 1)) }
                     v.text("note", "Pictures lose some detail. Text stays sharp.", small)
                 }
             }
             .Pictures => v.row("choices", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.segments(mut v, "format", ["PNG", "JPEG"], s.pdfs.format, 180.0, theme(s)) { i => Msg.Pdfs(.Format(i)) }
+                segments(mut v, "format", ["PNG", "JPEG"], s.pdfs.format, 180.0, theme(s)) { i => Msg.Pdfs(.Format(i)) }
                 v.text("note", "One picture for each page. PNG is sharpest, JPEG is smaller.", small)
             }
             .Password => {
@@ -1334,7 +1334,7 @@ priv fn panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         }
         v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>
             let off = !s.pdfs.saving.is_empty() || (s.pdfs.panel == .Password && !passwords_match(s))
-            ui.kit.button(mut v, "go", go.clone(), ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: off }, theme(s), .Pdfs(.Go))
+            button(mut v, "go", go.clone(), ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: off }, theme(s), .Pdfs(.Go))
             small_button(s, "close", "Close", mut v, .Pdfs(.Open(.Closed)))
             if s.pdfs.panel != .Password && loses_password(s) {
                 v.text("open", "The new files will have no password.", small)
@@ -1349,9 +1349,9 @@ priv fn view_page(s: State, view: PageView, i: u64, t: ui.Theme, mut v: ui.View<
     let p = s.pdfs.doc.pages[i]
     let count = s.pdfs.doc.pages.len()
     v.row("tools", ui.Box { h: .Fixed(34.0), gap: 6.0, align: .Center }) { mut v =>
-        ui.kit.button(mut v, "back", "All pages", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Pdfs(.Back))
+        button(mut v, "back", "All pages", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Pdfs(.Back))
         v.spacer("a", .Fixed(4.0), .Fixed(1.0))
-        ui.kit.button(mut v, "sign", "Signature", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Pdfs(.Sign))
+        button(mut v, "sign", "Signature", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Pdfs(.Sign))
         small_button(s, "text", "Text", mut v, .Pdfs(.AddText))
         small_button(s, "date", "Today's date", mut v, .Pdfs(.AddDate))
         square("Undo", "arrow.uturn.backward", false, !s.pdfs.doc.can_undo(), t, mut v, .Pdfs(.Undo))
@@ -1433,15 +1433,15 @@ priv fn stage_of(s: State, view: PageView, i: u64, t: ui.Theme, mut v: ui.View<M
 }
 
 priv fn pad_page(s: State, pad: Pad, t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = ink(mut v, t.text, 20.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 22.0)
     let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
     v.row("top", ui.Box { h: .Fixed(34.0), gap: 16.0, align: .Center }) { mut v =>
         v.text("title", "Your signature", title)
         v.describe_heading()
         v.spacer("gap", .Fill, .Fixed(1.0))
-        ui.kit.segments(mut v, "mode", ["Draw it", "Type it"], pad.mode, 190.0, theme(s)) { i => Msg.Pdfs(.PadMode(i)) }
+        segments(mut v, "mode", ["Draw it", "Type it"], pad.mode, 190.0, theme(s)) { i => Msg.Pdfs(.PadMode(i)) }
     }
-    let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), border: .Some(t.border), border_w: 1.0, radius: 12.0 })
+    let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), border: .Some(t.border), border_w: 1.0, radius: EDGE })
     let gray = ui.Color.from_rgb(0x9a9aa0, 1.0)
     if pad.mode == 0 {
         let down = pad.down
@@ -1471,7 +1471,7 @@ priv fn pad_page(s: State, pad: Pad, t: ui.Theme, mut v: ui.View<Msg>) {
     }
     v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>
         let ready = if pad.mode == 0 { !pad.strokes.is_empty() } else { !std.text.trim(pad.typed).is_empty() }
-        ui.kit.button(mut v, "use", "Use signature", ui.kit.ButtonStyle { kind: .Primary, disabled: !ready }, theme(s), .Pdfs(.PadUse))
+        button(mut v, "use", "Use signature", ui.kit.ButtonStyle { kind: .Primary, disabled: !ready }, theme(s), .Pdfs(.PadUse))
         if pad.mode == 0 {
             small_button(s, "undo", "Undo stroke", mut v, .Pdfs(.PadUndo))
             small_button(s, "clear", "Clear", mut v, .Pdfs(.PadClear))

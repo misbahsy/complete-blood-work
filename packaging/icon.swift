@@ -10,12 +10,13 @@ let ctx = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
 func color(_ r: Int, _ g: Int, _ b: Int) -> CGColor {
     CGColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
 }
-let red = color(214, 40, 57)
+let red = color(220, 31, 58)
+let bone = color(244, 242, 238)
 
 // Tile, on the macOS icon grid (824px inside 1024px)
 ctx.addPath(CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824),
                    cornerWidth: 186, cornerHeight: 186, transform: nil))
-ctx.setFillColor(red)
+ctx.setFillColor(color(14, 13, 13))
 ctx.fillPath()
 
 // Drop and pulse, slightly inset in the tile (origin is bottom left)
@@ -32,7 +33,7 @@ drop.addCurve(to: CGPoint(x: 512, y: 832),
               control1: CGPoint(x: 266, y: 580), control2: CGPoint(x: 452, y: 724))
 drop.closeSubpath()
 ctx.addPath(drop)
-ctx.setFillColor(color(255, 248, 246))
+ctx.setFillColor(red)
 ctx.fillPath()
 
 // Pulse line
@@ -40,7 +41,7 @@ ctx.addLines(between: [
     CGPoint(x: 334, y: 420), CGPoint(x: 424, y: 420), CGPoint(x: 476, y: 522),
     CGPoint(x: 548, y: 322), CGPoint(x: 600, y: 420), CGPoint(x: 690, y: 420),
 ])
-ctx.setStrokeColor(red)
+ctx.setStrokeColor(bone)
 ctx.setLineWidth(54)
 ctx.setLineCap(.round)
 ctx.setLineJoin(.round)

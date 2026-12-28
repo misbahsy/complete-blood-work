@@ -32,19 +32,19 @@ pub fn preview_size(s: State, e: Editing) -> (f32, f32) {
 
 priv fn editor_view(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
     let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
-    let title = ink(mut v, t.text, 14.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 16.0)
     v.col("recording", ui.Box { h: .Fill, gap: GAP }) { mut v =>
         v.row("top", ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
-            ui.kit.button(mut v, "back", "‹ Recordings", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.CloseEditor))
+            button(mut v, "back", "‹ Recordings", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.CloseEditor))
             v.text("name", friendly_name(e.folder), title)
             v.spacer("gap", .Fill, .Fixed(1.0))
             square("Undo", "arrow.uturn.backward", false, !e.project.can_undo(), t, mut v, .Recorder(.Undo))
             square("Redo", "arrow.uturn.forward", false, !e.project.can_redo(), t, mut v, .Recorder(.Redo))
-            ui.kit.button(mut v, "export", "Export", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, disabled: e.output != .Closed }, theme(s), .Recorder(.ExportOpen))
+            button(mut v, "export", "Export", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, disabled: e.output != .Closed }, theme(s), .Recorder(.ExportOpen))
         }
         v.row("middle", ui.Box { h: .Fill, gap: GAP }) { mut v =>
             v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => screen(s, e, t, mut v) }
-            let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 13.0, pad: ui.Insets.all(12.0) })
+            let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.all(12.0) })
             v.col("panel", ui.Box { w: .Fixed(panel_width(s)), h: .Fill, gap: 8.0, style: box }) { mut v =>
                 if e.output == .Closed { settings(s, e, t, mut v) } else { export_panel(s, e, t, mut v) }
             }
@@ -64,7 +64,7 @@ priv fn editor_view(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
 
 priv fn screen(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
     let (w, h) = preview_size(s, e)
-    let dark = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), radius: 6.0, clip_children: true })
+    let dark = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), radius: EDGE, clip_children: true })
     let wait = ink(mut v, t.subtle, 13.0, ui.FACE_REGULAR)
     v.stack("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), style: dark }) { mut v =>
         if preview_slot() is .Some(slot) && e.drawn {
@@ -84,13 +84,13 @@ priv fn transport(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
         v.text("time", "${clock(e.project.film_at(e.at))} / ${clock(e.project.duration())}", time)
         v.spacer("gap", .Fill, .Fixed(1.0))
         match e.picked {
-            .Part(_) => ui.kit.button(mut v, "remove", "Remove this part", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, theme(s), .Recorder(.Remove))
-            .Gap(_) => ui.kit.button(mut v, "back", "Put back", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.PutBack))
-            .Zoom(_) => ui.kit.button(mut v, "unzoom", "Remove zoom", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, theme(s), .Recorder(.Remove))
+            .Part(_) => button(mut v, "remove", "Remove this part", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, theme(s), .Recorder(.Remove))
+            .Gap(_) => button(mut v, "back", "Put back", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.PutBack))
+            .Zoom(_) => button(mut v, "unzoom", "Remove zoom", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, theme(s), .Recorder(.Remove))
             .Nothing => {}
         }
-        ui.kit.button(mut v, "split", "Split", ui.kit.ButtonStyle { size: .Sm, disabled: !e.project.can_split(e.at) }, theme(s), .Recorder(.Split))
-        ui.kit.button(mut v, "zoom", "Zoom in here", ui.kit.ButtonStyle { size: .Sm, disabled: e.project.zoom_at(e.at).is_some() }, theme(s), .Recorder(.ZoomHere))
+        button(mut v, "split", "Split", ui.kit.ButtonStyle { size: .Sm, disabled: !e.project.can_split(e.at) }, theme(s), .Recorder(.Split))
+        button(mut v, "zoom", "Zoom in here", ui.kit.ButtonStyle { size: .Sm, disabled: e.project.zoom_at(e.at).is_some() }, theme(s), .Recorder(.ZoomHere))
     }
 }
 
@@ -103,7 +103,7 @@ priv fn timeline(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
     let slop = 8.0 / k
     v.col("timeline", ui.Box { w: .Fixed(w), h: .Fixed(TIMELINE_H), gap: LANE_GAP }) { mut v =>
         v.stack("pictures", ui.Box { w: .Fixed(w), h: .Fixed(STRIP_H) }) { mut v =>
-            let back = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0, clip_children: true })
+            let back = v.style(ui.Style { bg: .Some(t.surface), radius: EDGE, clip_children: true })
             v.col("strip", ui.Box { w: .Fixed(w), h: .Fixed(STRIP_H), style: back }) { mut v =>
                 if e.strip is .Some(image) { v.image("image", ui.Size { w, h: STRIP_H }, image) }
             }
@@ -174,12 +174,11 @@ priv fn wave(mut c: ui.canvas.Ctx, e: Editing, t: ui.Theme, w: f32, k: f64) {
 }
 
 priv fn zoom_lane(e: Editing, t: ui.Theme, w: f32, k: f64, mut v: ui.View<Msg>) {
-    let back = v.style(ui.Style { bg: .Some(t.surface), radius: 7.0 })
-    let white = ui.Color.from_rgb(0xffffff, 1.0)
-    let label = ink(mut v, white, 11.0, ui.FACE_SEMIBOLD)
+    let back = v.style(ui.Style { bg: .Some(t.surface), radius: EDGE })
+    let label = ink(mut v, t.bg, 11.0, ui.FACE_SEMIBOLD)
     let hint = ink(mut v, t.subtle, 11.0, ui.FACE_REGULAR)
-    let blue = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x4f46e5, 1.0)), radius: 7.0, clip_children: true })
-    let chosen = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x4f46e5, 1.0)), radius: 7.0, clip_children: true, border: .Some(white), border_w: 2.0 })
+    let plain = v.style(ui.Style { bg: .Some(t.text), radius: EDGE, clip_children: true })
+    let chosen = v.style(ui.Style { bg: .Some(t.text), radius: EDGE, clip_children: true, border: .Some(t.accent), border_w: 3.0 })
     v.stack("zooms", ui.Box { w: .Fixed(w), h: .Fixed(ZOOMS_H), style: back }) { mut v =>
         if e.project.edit.zooms.is_empty() {
             v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("text", "No zooms yet. Double click here to add one.", hint) }
@@ -191,7 +190,7 @@ priv fn zoom_lane(e: Editing, t: ui.Theme, w: f32, k: f64, mut v: ui.View<Msg>) 
                 let left = (z.from * k).to_f32()
                 let wide = std.num.max<f32>(4.0, (z.to * k).to_f32() - left - 1.0)
                 if left > drawn { v.spacer("gap$i", .Fixed(left - drawn), .Fixed(1.0)) }
-                v.row_ix(i, ui.Box { w: .Fixed(wide), h: .Fixed(ZOOMS_H), align: .Center, justify: .Center, style: if e.picked == .Zoom(i) { chosen } else { blue } }) { mut v =>
+                v.row_ix(i, ui.Box { w: .Fixed(wide), h: .Fixed(ZOOMS_H), align: .Center, justify: .Center, style: if e.picked == .Zoom(i) { chosen } else { plain } }) { mut v =>
                     if wide > 30.0 { v.text("level", times(z.level), label) }
                 }
                 drawn = std.num.max<f32>(left, drawn) + wide
@@ -221,7 +220,7 @@ priv const REC_TABS: [TabButton; 7] = [
 ]
 
 priv fn settings(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 17.0)
     let width = panel_width(s) - 24.0
     let side: f32 = if width >= 250.0 { 34.0 } else { 28.0 }
     v.row("tabs", ui.Box { gap: (width - side * 7.0) / 6.0 }) { mut v =>
@@ -249,7 +248,7 @@ priv fn settings(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
 
 /// One of the panel's tabs; narrower than `square` so that seven fit a small window.
 priv fn tool_tab(b: TabButton, on: bool, side: f32, t: ui.Theme, mut v: ui.View<Msg>) {
-    let box = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.text.with_alpha(0.08) }), radius: 8.0 })
+    let box = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.text.with_alpha(0.08) }), radius: EDGE })
     let mark = v.style(ui.Style { color: .Some(if on { ui.Color.from_rgb(0xffffff, 1.0) } else { t.text }) })
     v.row(b.name, ui.Box { w: .Fixed(side), h: .Fixed(34.0), align: .Center, justify: .Center, style: box }) { mut v =>
         v.on_click(.Recorder(.Tab(b.tab)))
@@ -300,8 +299,8 @@ priv fn check(on: bool, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn swatch(key: str, a: u32, b: u32, on: bool, name: str, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
-    let edge = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.text.with_alpha(0.25) }), radius: 9.0, pad: ui.Insets.all(2.5) })
-    let paint = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(a, 1.0), to: ui.Color.from_rgb(b, 1.0) }), radius: 7.0, border: .Some(t.border), border_w: 1.0 })
+    let edge = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.text.with_alpha(0.25) }), radius: EDGE, pad: ui.Insets.all(2.5) })
+    let paint = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(a, 1.0), to: ui.Color.from_rgb(b, 1.0) }), radius: EDGE, border: .Some(t.border), border_w: 1.0 })
     v.row(key, ui.Box { h: .Fixed(36.0), style: edge }) { mut v =>
         v.on_click(move msg)
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
@@ -319,7 +318,7 @@ priv fn background_tab(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.
     }
     let parts = std.text.split(look.wallpaper, "/")
     if !look.wallpaper.is_empty() { note("Using ${parts[parts.len() - 1]}", t, mut v) }
-    ui.kit.button(mut v, "picture", "Use your own picture…", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.ChooseWallpaper))
+    button(mut v, "picture", "Use your own picture…", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.ChooseWallpaper))
     dial(s, .Padding, "Space around", look.padding, 0.0, 0.2, percent(look.padding), width, t, mut v)
     dial(s, .Corners, "Rounded corners", look.corners, 0.0, 0.08, percent(look.corners / 0.08), width, t, mut v)
     dial(s, .Shadow, "Shadow", look.shadow, 0.0, 1.0, percent(look.shadow), width, t, mut v)
@@ -335,11 +334,11 @@ priv fn zoom_tab(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.View<M
             dial(s, .ZoomX, "Left to right", z.x, 0.0, 1.0, percent(z.x), width, t, mut v)
             dial(s, .ZoomY, "Top to bottom", z.y, 0.0, 1.0, percent(z.y), width, t, mut v)
         }
-        ui.kit.button(mut v, "remove", "Remove this zoom", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Remove))
+        button(mut v, "remove", "Remove this zoom", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Remove))
     } else {
         note("Click a zoom on the timeline to change it, or press Zoom in here.", t, mut v)
     }
-    ui.kit.button(mut v, "auto", "Zoom in on my clicks", ui.kit.ButtonStyle { size: .Sm, fill: true, disabled: e.project.pointer.clicks.is_empty() }, theme(s), .Recorder(.AutoZooms))
+    button(mut v, "auto", "Zoom in on my clicks", ui.kit.ButtonStyle { size: .Sm, fill: true, disabled: e.project.pointer.clicks.is_empty() }, theme(s), .Recorder(.AutoZooms))
     if e.project.pointer.clicks.is_empty() { note("There were no clicks in this recording.", t, mut v) }
     dial(s, .Blur, "Motion blur", e.project.edit.look.blur, 0.0, 1.0, percent(e.project.edit.look.blur), width, t, mut v)
 }
@@ -364,7 +363,7 @@ priv const CORNERS: [str; 4] = ["Top left", "Top right", "Bottom left", "Bottom 
 
 priv fn option(s: State, label: str, on: bool, mut v: ui.View<Msg>, move msg: Msg) {
     let kind: ui.kit.ButtonKind = if on { .Primary } else { .Secondary }
-    ui.kit.button(mut v, label, label, ui.kit.ButtonStyle { size: .Sm, kind, fill: true }, theme(s), move msg)
+    button(mut v, label, label, ui.kit.ButtonStyle { size: .Sm, kind, fill: true }, theme(s), move msg)
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
@@ -426,7 +425,7 @@ pub fn export_shape(e: Editing) -> (u64, u64, u64) {
 }
 
 priv fn export_panel(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let title = title_ink(mut v, t, 17.0)
     let name = ink(mut v, t.text, 12.0, ui.FACE_MEDIUM)
     let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
     let width = panel_width(s) - 24.0
@@ -435,18 +434,18 @@ priv fn export_panel(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
         .Choosing => {
             v.text("title", "Export your film", title)
             v.scroll("options", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
-                ui.kit.segments(mut v, "format", ["MP4", "Smaller", "GIF"], e.format, width, theme(s)) { i => Msg.Recorder(.ExportFormat(i)) }
+                segments(mut v, "format", ["MP4", "Smaller", "GIF"], e.format, width, theme(s)) { i => Msg.Recorder(.ExportFormat(i)) }
                 v.text("about", match e.format { 0 => "A video that plays everywhere", 1 => "Half the size, for newer devices", _ => "A moving picture without sound" }, small)
                 if e.format != 2 {
-                    ui.kit.segments(mut v, "sizes", ["1080p", "1440p", "4K"], e.size, width, theme(s)) { i => Msg.Recorder(.ExportSize(i)) }
-                    ui.kit.segments(mut v, "fps", ["30 a second", "60 a second"], if e.fps == 30 { 0 } else { 1 }, width, theme(s)) { i => Msg.Recorder(.ExportFps(if i == 0 { 30 } else { 60 })) }
+                    segments(mut v, "sizes", ["1080p", "1440p", "4K"], e.size, width, theme(s)) { i => Msg.Recorder(.ExportSize(i)) }
+                    segments(mut v, "fps", ["30 a second", "60 a second"], if e.fps == 30 { 0 } else { 1 }, width, theme(s)) { i => Msg.Recorder(.ExportFps(if i == 0 { 30 } else { 60 })) }
                 }
                 let (w, h, _) = export_shape(e)
                 v.text("pixels", "$w × $h, ${clock(e.project.duration())} long", small)
             }
             v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
-                v.col("close", ui.Box {}) { mut v => ui.kit.button(mut v, "close", "Cancel", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportClose)) }
-                v.col("go", ui.Box {}) { mut v => ui.kit.button(mut v, "go", "Save as…", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme(s), .Recorder(.ExportStart)) }
+                v.col("close", ui.Box {}) { mut v => button(mut v, "close", "Cancel", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportClose)) }
+                v.col("go", ui.Box {}) { mut v => button(mut v, "go", "Save as…", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme(s), .Recorder(.ExportStart)) }
             }
         }
         .Running(done) => {
@@ -455,7 +454,7 @@ priv fn export_panel(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
             ui.kit.progress_bar(mut v, "bar", done.to_f32(), width, theme(s))
             v.text("done", percent(done.to_f32()), small)
             v.spacer("rest", .Fill, .Fill)
-            ui.kit.button(mut v, "stop", "Stop saving", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportCancel))
+            button(mut v, "stop", "Stop saving", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportCancel))
         }
         .Done { path, bytes } => {
             let parts = std.text.split(path, "/")
@@ -466,18 +465,18 @@ priv fn export_panel(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
             v.spacer("rest", .Fill, .Fill)
             if !e.project.edit.captions.is_empty() {
                 if !e.captions.saved.is_empty() { v.text("srt", "Subtitles: ${e.captions.saved}", small) }
-                ui.kit.button(mut v, "beside", "Save subtitles too", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.Captions(.SaveBeside(path.clone()))))
+                button(mut v, "beside", "Save subtitles too", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.Captions(.SaveBeside(path.clone()))))
             }
-            ui.kit.button(mut v, "finder", "Show in Finder", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme(s), .Recorder(.Reveal(path.clone())))
-            ui.kit.button(mut v, "close", "Done", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportClose))
+            button(mut v, "finder", "Show in Finder", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme(s), .Recorder(.Reveal(path.clone())))
+            button(mut v, "close", "Done", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportClose))
         }
         .Failed(why) => {
             v.text("title", "That did not work", title)
             v.text("why", why, small)
             v.describe_live_polite()
             v.spacer("rest", .Fill, .Fill)
-            ui.kit.button(mut v, "again", "Try again", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme(s), .Recorder(.ExportOpen))
-            ui.kit.button(mut v, "close", "Close", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportClose))
+            button(mut v, "again", "Try again", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme(s), .Recorder(.ExportOpen))
+            button(mut v, "close", "Close", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportClose))
         }
     }
 }
