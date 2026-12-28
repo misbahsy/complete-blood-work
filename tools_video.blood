@@ -1,9 +1,165 @@
 namespace complete_blood_work.tools.video
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+const VIDEOS: str = "mp4 mov m4v"
+
+priv fn tool(id: str, name: str, icon: str, summary: str, keywords: str, go: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    complete_blood_work.kit.Spec {
+        id: id.clone(), name: name.clone(), group: .Video, icon: icon.clone(), summary: summary.clone(), keywords: keywords.clone(), go: go.clone()
+        fields: move fields
+    }
+}
+
+priv fn video() -> complete_blood_work.kit.Field { complete_blood_work.kit.file("file", "Video", VIDEOS) }
+priv fn from_field() -> complete_blood_work.kit.Field { complete_blood_work.kit.line("from", "Start at", "0:00").hinted("Minutes and seconds, such as 1:23.5") }
+priv fn to_field() -> complete_blood_work.kit.Field { complete_blood_work.kit.line("to", "End at").maybe().hinted("Leave empty to go to the end") }
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let compress = tool("compress-video", "Compress a video", "arrow.down.right.and.arrow.up.left", "Make a video file smaller so that it is easier to send", "shrink reduce size smaller mb bitrate", "Make it smaller", [
+        video()
+        complete_blood_work.kit.choice("size", "How small", ["Medium", "Small", "Best quality", "Under 25 MB", "Under 10 MB"])
+    ])
+    let resize = tool("resize-video", "Resize a video", "arrow.up.left.and.arrow.down.right", "Scale a video down to 1080p, 720p or 480p", "resolution scale downscale dimensions", "Resize", [
+        video()
+        complete_blood_work.kit.choice("size", "New size", ["720p", "1080p", "480p"])
+    ])
+    let crop = tool("crop-video", "Crop a video to a shape", "crop", "Cut the edges off to make it tall, square or wide", "aspect ratio vertical reels shorts square portrait", "Crop", [
+        video()
+        complete_blood_work.kit.choice("ratio", "Shape", ["9:16 (tall)", "1:1 (square)", "4:5 (portrait)", "16:9 (wide)"])
+    ])
+    let turn = tool("rotate-video", "Rotate a video", "rotate.right", "Turn a sideways video upright, or mirror it", "turn flip sideways upside down orientation", "Rotate", [
+        video()
+        complete_blood_work.kit.choice("turn", "Which way", ["Right a quarter turn", "Left a quarter turn", "Upside down", "Mirror left to right", "Flip top to bottom"])
+    ])
+    let speed = tool("video-speed", "Change video speed", "gauge.with.needle", "Make a video play faster or slower, with voices kept at their pitch", "fast slow motion timelapse", "Change the speed", [
+        video()
+        complete_blood_work.kit.choice("speed", "Speed", ["2x", "1.5x", "1.25x", "4x", "0.75x", "0.5x", "0.25x"])
+    ])
+    let convert = tool("convert-video", "Convert a video", "arrow.triangle.2.circlepath", "Change a video to MP4 or MOV, in H.264 or HEVC", "mov mp4 hevc h264 h265 format change type webm mkv", "Convert", [
+        video()
+        complete_blood_work.kit.choice("to", "Change to", ["MP4, plays everywhere (H.264)", "MP4, smaller file (HEVC)", "MOV"])
+    ])
+    let frames = tool("video-frames", "Save pictures from a video", "photo.on.rectangle", "Save a picture every few seconds into a new folder", "extract frames stills screenshot images", "Save the pictures", [
+        video()
+        complete_blood_work.kit.choice("mode", "Which pictures", ["Every few seconds", "One moment"])
+        complete_blood_work.kit.number("every", "Seconds between pictures", "1")
+        complete_blood_work.kit.line("at", "The moment", "0:00").hinted("Used for one moment, such as 1:23.5")
+        complete_blood_work.kit.choice("format", "Picture type", ["JPG", "PNG"])
+    ])
+    [
+        tool("trim-video", "Trim a video", "timeline.selection", "Keep only the part you want, from one moment to another", "cut clip shorten split", "Trim", [
+            video()
+            from_field()
+            to_field()
+            complete_blood_work.kit.choice("cut", "How to cut", ["Fast, no quality loss", "Exact, re-encoded"])
+        ])
+        compress.clone()
+        compress.variant("compress-video-for-email", "Video small enough to email", "Get a video under 25 MB, the limit of most email", [("size", "Under 25 MB")])
+        compress.variant("compress-video-for-chat", "Video small enough for chat", "Get a video under 10 MB for chat apps with upload limits", [("size", "Under 10 MB")])
+        resize.clone()
+        resize.variant("video-to-1080p", "Resize a video to 1080p", "Scale a large video down to Full HD", [("size", "1080p")])
+        resize.variant("video-to-720p", "Resize a video to 720p", "Scale a large video down to HD", [("size", "720p")])
+        resize.variant("video-to-480p", "Resize a video to 480p", "Scale a large video down to a small size", [("size", "480p")])
+        crop.clone()
+        crop.variant("video-to-vertical", "Make a video vertical (9:16)", "Crop the middle for phones, stories and short videos", [("ratio", "9:16 (tall)")])
+        crop.variant("video-to-square", "Make a video square (1:1)", "Crop the middle of a video into a square", [("ratio", "1:1 (square)")])
+        crop.variant("video-to-portrait", "Make a video 4:5 portrait", "Crop the middle of a video for social feeds", [("ratio", "4:5 (portrait)")])
+        crop.variant("video-to-widescreen", "Make a video widescreen (16:9)", "Crop the middle of a video into a wide picture", [("ratio", "16:9 (wide)")])
+        turn.clone()
+        turn.variant("mirror-video", "Mirror a video", "Swap left and right, for selfie videos that read backwards", [("turn", "Mirror left to right")])
+        turn.variant("flip-video", "Flip a video upside down", "Swap the top and bottom of the picture", [("turn", "Flip top to bottom")])
+        speed.clone()
+        speed.variant("slow-motion-video", "Slow motion", "Play a video at half speed", [("speed", "0.5x")])
+        speed.variant("speed-up-video", "Speed up a video", "Play a long video four times as fast", [("speed", "4x")])
+        tool("mute-video", "Remove sound from a video", "speaker.slash.fill", "Make a silent copy of a video, with the picture untouched", "mute audio silent", "Remove the sound", [video()])
+        convert.clone()
+        convert.variant("mov-to-mp4", "MOV to MP4", "Turn an iPhone or Mac video into an MP4 that plays anywhere", [("to", "MP4, plays everywhere (H.264)")])
+        convert.variant("video-to-hevc", "Video to HEVC", "Store a video in the newer format that takes less room", [("to", "MP4, smaller file (HEVC)")])
+        convert.variant("mp4-to-mov", "MP4 to MOV", "Turn an MP4 into a QuickTime movie", [("to", "MOV")])
+        tool("join-videos", "Join videos", "rectangle.stack.badge.plus", "Put several videos one after another into one", "merge combine concatenate append", "Join", [
+            complete_blood_work.kit.files("files", "Videos, in order", VIDEOS)
+        ])
+        tool("video-to-gif", "Video to GIF", "photo.stack", "Turn a short part of a video into a moving GIF", "animated meme clip", "Make the GIF", [
+            video()
+            from_field()
+            to_field()
+            complete_blood_work.kit.choice("width", "Width", ["480", "320", "640", "800"])
+            complete_blood_work.kit.choice("fps", "Pictures a second", ["10", "15", "5", "20"])
+        ])
+        frames.clone()
+        frames.variant("save-video-frame", "Save one frame of a video", "Save the picture at one exact moment", [("mode", "One moment"), ("every", "1")])
+        tool("video-thumbnails", "Video thumbnail sheet", "square.grid.3x3.fill", "One picture showing moments from all through a video", "contact sheet preview grid storyboard", "Make the sheet", [
+            video()
+            complete_blood_work.kit.number("across", "Pictures across", "4")
+            complete_blood_work.kit.number("down", "Pictures down", "4")
+        ])
+        tool("video-details", "Video details", "info.circle", "See a video's length, size, format and sound", "metadata info resolution codec fps duration", "Show details", [video()])
+        tool("gif-frames", "Split a GIF into pictures", "square.stack.3d.down.right", "Save every picture of a moving GIF into a new folder", "extract frames animated", "Split it", [
+            complete_blood_work.kit.file("file", "GIF", "gif")
+        ])
+    ]
+}
+
+/// A time as people write it, in seconds: "83.5", "1:23.5" or "1:02:03".
+pub fn seconds(text: str) -> Option<f64> {
+    let parts = std.text.split(text.trim(), ":")
+    if parts.len() > 3 { return .None }
+    let total: f64 = 0.0
+    for i in 0..parts.len() {
+        let last = i == parts.len() - 1
+        if parts[i].is_empty() || parts[i] == "." { return .None }
+        for c in parts[i].chars() { if !((c >= '0' && c <= '9') || (c == '.' && last)) { return .None } }
+        let .Ok(n) = try std.num.parse_f64(parts[i]) else { return .None }
+        if i > 0 && n >= 60.0 { return .None }
+        total = total * 60.0 + n
+    }
+    .Some(total)
+}
+
+/// The seconds in a time field, or the problem to show. An empty one stays empty.
+pub fn time_at(a: complete_blood_work.kit.Args, key: str) -> str fails { complete_blood_work.kit.Problem } {
+    let text = a.get(key).trim().clone()
+    if text.is_empty() { return "" }
+    let .Some(s) = seconds(text) else { fail complete_blood_work.kit.wrong(key, "Write the time like 1:23.5 (minutes and seconds).") }
+    "$s"
+}
+
+/// Hands a tool's answers to the Mac side. `changed` replaces some of them.
+pub fn send(job: str, a: complete_blood_work.kit.Args, changed: [(str, str)]) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let pairs: Vec<str> = []
+    for v in a.values {
+        let value = v.1.clone()
+        for c in changed { if c.0 == v.0 { value = c.1.clone() } }
+        pairs.push("${std.json.encode(v.0)}:${std.json.encode(value)}")
+    }
+    let reply = complete_blood_work.native.kit(job, "{${std.text.join(pairs, ",")}}")?
+    let .Ok(out) = try std.json.decode<complete_blood_work.kit.Out>(reply) else { fail complete_blood_work.kit.problem("That did not work. Please try again.") }
+    out
+}
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     match id {
+        "trim-video" => send("video.trim", a, [("from", time_at(a, "from")?), ("to", time_at(a, "to")?)])?
+        "video-to-gif" => send("video.gif", a, [("from", time_at(a, "from")?), ("to", time_at(a, "to")?)])?
+        "video-frames" => {
+            let every = a.num("every")
+            if every < 0.01 || every > 3600.0 { fail complete_blood_work.kit.wrong("every", "Choose from 0.01 to 3600 seconds.") }
+            send("video.frames", a, [("at", time_at(a, "at")?)])?
+        }
+        "video-thumbnails" => {
+            let _ = a.whole("across", 1, 8)?
+            let _ = a.whole("down", 1, 12)?
+            send("video.sheet", a, [])?
+        }
+        "compress-video" => send("video.compress", a, [])?
+        "resize-video" => send("video.resize", a, [])?
+        "crop-video" => send("video.crop", a, [])?
+        "rotate-video" => send("video.rotate", a, [])?
+        "video-speed" => send("video.speed", a, [])?
+        "mute-video" => send("video.mute", a, [])?
+        "convert-video" => send("video.convert", a, [])?
+        "join-videos" => send("video.join", a, [])?
+        "video-details" => send("video.details", a, [])?
+        "gif-frames" => send("video.gif-frames", a, [])?
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }

@@ -23,7 +23,7 @@ Package {
         macos: Link {
             c_sources: ["native/shell_mac.m", "native/shots_mac.m", "native/pictures_mac.m", "native/pdfs_mac.m", "native/record_mac.m", "native/studio_mac.m", "native/captions_mac.m", "native/kit_mac.m", "native/kit_images_mac.m", "native/kit_pdf_mac.m", "native/kit_video_mac.m", "native/kit_audio_mac.m", "native/kit_files_mac.m", "native/kit_misc_mac.m"]
             c_flags: ["-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "IOKit", "ScreenCaptureKit", "Vision", "CoreImage", "CoreVideo", "UniformTypeIdentifiers", "ImageIO", "PDFKit", "Quartz", "AVFoundation", "CoreMedia", "Metal", "VideoToolbox", "QuartzCore", "Speech"]
+            frameworks: ["AppKit", "IOKit", "ScreenCaptureKit", "Vision", "CoreImage", "CoreVideo", "UniformTypeIdentifiers", "ImageIO", "PDFKit", "Quartz", "AVFoundation", "CoreMedia", "Metal", "VideoToolbox", "QuartzCore", "Speech", "AudioToolbox", "Accelerate", "CoreText"]
         }
     }
 }
