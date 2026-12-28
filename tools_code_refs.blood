@@ -303,9 +303,9 @@ priv fn user_agent(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.O
         else if system.starts_with("Windows") || system == "macOS" || system == "Linux" || system == "ChromeOS" { "Computer" }
         else { "Unknown" }
     let out = complete_blood_work.kit.answer(browser)
-    out.row("Browser", browser.clone())
+    out.row("Browser", browser)
     out.row("Engine", engine)
-    out.row("System", system.clone())
+    out.row("System", system)
     out.row("Device", device)
     out.note = "A user agent can say anything. Browsers on a Mac always report version 10.15.7, so the macOS version is not shown."
     out

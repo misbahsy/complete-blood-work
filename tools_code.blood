@@ -94,4 +94,10 @@ priv fn tool(id: str, name: str, icon: str, summary: str, keywords: str, fields:
 /// The same tool, run by a button instead of on every change.
 priv fn button(move s: complete_blood_work.kit.Spec, go: str) -> complete_blood_work.kit.Spec { s.go = go.clone(); s }
 
+/// A variation that needs its own example to open with.
+priv fn sample(move s: complete_blood_work.kit.Spec, key: str, start: str) -> complete_blood_work.kit.Spec {
+    for f in mut s.fields { if f.key == key { f.start = start.clone() } }
+    s
+}
+
 priv fn bad(field: str, message: str) -> complete_blood_work.kit.Problem { complete_blood_work.kit.wrong(field, message) }

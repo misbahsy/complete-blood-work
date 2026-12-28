@@ -233,7 +233,7 @@ test "YAML and JSON convert both ways without changing values" {
         assert said("yaml-to-json", [("text", back)]).replace("\n", "").replace(" ", "") == j.replace(" ", "")
         assert enc("yaml-format", "a: 1\n  b: 2") == "error: text" && enc("yaml-format", "a: 1\na: 2") == "error: text"
         assert said("yaml-format", [("text", "a:    1 # keep")]).contains("a:    1 # keep")
-        assert said("yaml-format", []).starts_with("Valid YAML\n")
+        assert said("yaml-format", []) == "Valid YAML\nname: demo\nsteps:\n  - build\n  - test\nenv:\n  DEBUG: true\n"
         assert said("yaml-to-json", [("text", "x: .nan")]) == "error: text"
     }
 }
@@ -377,5 +377,22 @@ test "the reference lists can be searched" {
         assert edge.starts_with("Microsoft Edge 131.0.2903.86\n") && edge.contains("Engine: Blink")
         let phone = said("user-agent", [("agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1")])
         assert phone.contains("System: iOS 18.1\nDevice: Phone")
+    }
+}
+
+test "every tool that follows the keyboard opens with a working example" {
+    provide { std.sys.Host } {
+        for s in specs() {
+            if s.go.is_empty() {
+                let answer = said(s.id.clone(), [])
+                assert !answer.starts_with("error:") && !answer.is_empty()
+            }
+        }
+    }
+}
+
+test "exponent numbers stay numbers for older YAML readers" {
+    provide { std.sys.Host } {
+        assert said("json-to-yaml", [("text", "[1e3,1.5E-2,7]")]) == "- 1.0e+3\n- 1.5e-2\n- 7"
     }
 }

@@ -28,10 +28,10 @@ priv fn data_specs() -> Vec<complete_blood_work.kit.Spec> {
         yaml_tool
         convert.clone()
         convert.variant("yaml-to-json", "YAML to JSON", "Turn YAML into JSON", [("direction", "YAML to JSON")])
-        convert.variant("json-to-yaml", "JSON to YAML", "Turn JSON into YAML", [("direction", "JSON to YAML")])
+        sample(convert.variant("json-to-yaml", "JSON to YAML", "Turn JSON into YAML", [("direction", "JSON to YAML")]), "text", "[\n  {\"id\": 1, \"name\": \"Ada\"},\n  {\"id\": 2, \"name\": \"Grace\"}\n]")
         insert.clone()
         insert.variant("csv-to-sql", "CSV to SQL", "Turn a CSV table into SQL INSERT statements", [("from", "CSV")])
-        insert.variant("json-to-sql", "JSON to SQL", "Turn a list of JSON objects into SQL INSERT statements", [("from", "JSON")])
+        sample(insert.variant("json-to-sql", "JSON to SQL", "Turn a list of JSON objects into SQL INSERT statements", [("from", "JSON")]), "text", "[\n  {\"id\": 1, \"name\": \"Ada\"},\n  {\"id\": 2, \"name\": \"Grace\"}\n]")
         tool("sql-in", "SQL IN list maker", "parentheses", "Turn a list of values into IN (...) for a query", "where clause quote comma list", [
             complete_blood_work.kit.area("text", "Values, one per line", "apple\npear\nO'Brien")
             complete_blood_work.kit.choice("quote", "Quote them", ["When not numbers", "Always", "Never"])
@@ -63,6 +63,9 @@ priv fn may_have_comments(t: str) -> bool {
     false
 }
 
+/// What a document says, leaving out whether lists are written with brackets.
+priv fn meaning(doc: yaml.Doc) -> str { doc.to_events().replace("+SEQ []", "+SEQ").replace("+MAP {}", "+MAP") }
+
 priv fn yaml_format(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
     let t = a.get("text")
     let doc = yaml_doc(t)?
@@ -77,7 +80,7 @@ priv fn yaml_format(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.
     let tidy = yaml.emit(doc)
     // Only offer the new layout if it reads back as exactly the same thing.
     let same = match try yaml.parse(tidy) {
-        .Ok(again) => again.to_events() == doc.to_events()
+        .Ok(again) => meaning(again) == meaning(doc)
         .Err(_) => false
     }
     if same { out.text = tidy }
@@ -182,8 +185,20 @@ priv fn yaml_flat(v: std.json.Value) -> Option<str> {
         .Str { value } => .Some(yaml_word(value))
         .List { .. } => if v.len() == 0 { .Some("[]") } else { .None }
         .Object { .. } => if v.len() == 0 { .Some("{}") } else { .None }
+        .Number { value } => .Some(yaml_number(value.text))
         _ => .Some(v.encode())
     }
+}
+
+/// Older YAML readers only see 1e3 as a number when written 1.0e+3.
+priv fn yaml_number(t: str) -> str {
+    let s = std.text.lower(t)
+    let .Ok(e) = try s.find("e") else { return t.clone() }
+    let head = s[0..e].clone()
+    let tail = s[e + 1..s.len()].clone()
+    let point = if head.contains(".") { "" } else { ".0" }
+    let sign = if tail.starts_with("+") || tail.starts_with("-") { "" } else { "+" }
+    "$head${point}e$sign$tail"
 }
 
 priv fn yaml_lines(v: std.json.Value, depth: u64, mut lines: Vec<str>) {

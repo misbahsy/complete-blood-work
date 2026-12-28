@@ -441,7 +441,7 @@ priv fn css_formatted(tokens: [CssToken]) -> str {
             current.push_str(tk.text)
             continue
         }
-        let chunk = utf8(std.mem.replace(mut current, std.bytes.Bytes.new()))
+        let chunk = utf8(std.mem.replace(mut current, std.bytes.Bytes.new())).trim().clone()
         if tk.kind == .Open {
             lines.push("${indent(depth)}${chunk}${if chunk.is_empty() { "{" } else { " {" }}")
             depth += 1
@@ -663,11 +663,13 @@ priv fn html_formatted(nodes: [Node]) -> str {
             // Drop back to the element this closes, ending any that were left open.
             let found: Option<u64> = .None
             for k in 0..open.len() { if open[k] == n.name { found = .Some(k) } }
-            if found is .Some(k) { while open.len() > k { let _ = try open.pop() } }
+            if found is .Some(k) { while open.len() > k { let gone: Option<str> = try open.pop()
+                    if gone.is_none() { break } } }
         } else if n.kind == .Open && !open.is_empty() {
             let top = open[open.len() - 1].clone()
             if (top == "p" && block(n)) || (top == "li" && n.name == "li") || ((top == "td" || top == "th") && (n.name == "td" || n.name == "th" || n.name == "tr")) || (top == "option" && n.name == "option") {
-                let _ = try open.pop()
+                let gone: Option<str> = try open.pop()
+                if gone.is_none() { continue }
             }
         }
         let is_block = block(n)
@@ -800,7 +802,8 @@ priv fn untouchable(pieces: [Piece]) -> Vec<bool> {
             open.push(i)
             if p.text.contains("xml:space=\"preserve\"") || p.text.contains("xml:space='preserve'") { keep[i] = true }
         } else if p.kind is .EndTag {
-            let _ = try open.pop()
+            let gone: Option<u64> = try open.pop()
+            if gone.is_none() { break }
         } else if (p.kind is .Cdata || (p.kind is .Text && !p.text.trim().is_empty())) && !open.is_empty() {
             keep[open[open.len() - 1]] = true
         }

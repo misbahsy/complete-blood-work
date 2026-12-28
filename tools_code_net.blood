@@ -485,23 +485,23 @@ priv fn url_parse(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Ou
     let written = a.get("url").trim().clone()
     let .Ok(u) = try std.url.parse(written) else { fail bad("url", "That is not a whole web address. Start it with something like https://") }
     let out = complete_blood_work.kit.Out {}
-    out.row("Protocol", u.scheme.clone())
+    out.row("Protocol", u.scheme)
     let user = u.username().to_owned()
     let password = u.password().to_owned()
     if !user.is_empty() { out.row("User name", user) }
     if !password.is_empty() { out.row("Password", password) }
-    out.row("Host", u.host.clone())
+    out.row("Host", u.host)
     if u.port is .Some(p) { out.row("Port", "$p") }
-    out.row("Path", u.path.clone())
+    out.row("Path", u.path)
     if u.query is .Some(q) {
-        out.row("Query", q.clone())
+        out.row("Query", q)
         for pair in std.text.split(q, "&") {
             if pair.is_empty() { continue }
             let (k, v) = key_of(pair)
             out.row("   $k", v)
         }
     }
-    if u.fragment is .Some(f) { out.row("Fragment", f.clone()) }
+    if u.fragment is .Some(f) { out.row("Fragment", f) }
     out.answer = u.host.clone()
     let tidy = u.href()
     if tidy != written { out.note = "Browsers read this as $tidy" }
