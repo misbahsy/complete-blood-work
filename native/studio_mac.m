@@ -544,8 +544,14 @@ static CIImage *blurred(CIImage *screen, Layout l, CBWDoc *doc, NSUInteger index
         travel = MAX(travel, hypot(b.ox + px * b.sx - a.ox - px * a.sx, b.oy + py * b.sy - a.oy - py * a.sy) * k);
     }
     if (travel < 2) return nil;
+    // Very fast moves are held to a length that still has enough steps to look smooth.
+    double most = 0.022 * l.w;
+    if (travel > most) {
+        k *= most / travel;
+        travel = most;
+    }
     CGRect card = CGRectMake(l.card.origin.x, l.h - CGRectGetMaxY(l.card), l.card.size.width, l.card.size.height);
-    int n = (int)clampd(ceil(travel / 3), 4, 16);
+    int n = (int)clampd(ceil(travel / 1.6), 4, 24);
     CIImage *sum = nil;
     for (int i = 0; i < n; i++) {
         double t = ((i + 0.5) / n - 0.5) * k;
@@ -1425,43 +1431,138 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
     return writer.status == AVAssetWriterStatusCompleted ? nil : why_it_failed(writer.error, folder);
 }
 
+// ImageIO keeps every picture of an animation in memory until the end, so it is only asked for one at a time: it picks
+// the palette and compresses, and the picture is moved from its small file into the long one.
+// Appends the frame at (x, y) with its delay in hundredths of a second.
+static BOOL append_gif_frame(FILE *file, CGImageRef image, size_t x, size_t y, unsigned delay) {
+    NSMutableData *one = [NSMutableData data];
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)one, CFSTR("com.compuserve.gif"), 1, NULL);
+    if (!to) return NO;
+    CGImageDestinationAddImage(to, image, NULL);
+    BOOL made = CGImageDestinationFinalize(to);
+    CFRelease(to);
+    const uint8_t *p = one.bytes;
+    size_t n = one.length, i = 13;
+    if (!made || n < 14) return NO;
+    const uint8_t *table = NULL;
+    unsigned bits = 0;
+    if (p[10] & 0x80) {
+        bits = p[10] & 7;
+        table = p + i;
+        i += (size_t)3 << (bits + 1);
+    }
+    int clear = -1; // The color that lets the picture before show through
+    while (i + 2 < n && p[i] == 0x21) { // Extensions
+        if (p[i + 1] == 0xF9 && i + 6 < n && (p[i + 3] & 1)) clear = p[i + 6];
+        for (i += 2; i < n && p[i]; i += p[i] + 1) {}
+        i++;
+    }
+    if (i + 10 >= n || p[i] != 0x2C) return NO;
+    const uint8_t *picture = p + i;
+    i += 10;
+    if (picture[9] & 0x80) {
+        bits = picture[9] & 7;
+        table = p + i;
+        i += (size_t)3 << (bits + 1);
+    }
+    size_t data = i;
+    for (i += 1; i < n && p[i]; i += p[i] + 1) {}
+    if (!table || i >= n) return NO;
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    uint8_t head[18] = {0x21, 0xF9, 4, 0x04 /* stays on screen */ | (clear >= 0), delay & 255, delay >> 8, clear >= 0 ? clear : 0, 0,
+                        0x2C, x & 255, x >> 8, y & 255, y >> 8, w & 255, w >> 8, h & 255, h >> 8,
+                        (uint8_t)(0x80 | (picture[9] & 0x40) | bits)};
+    fwrite(head, 1, sizeof head, file);
+    fwrite(table, 1, (size_t)3 << (bits + 1), file);
+    fwrite(p + data, 1, i + 1 - data, file);
+    return !ferror(file);
+}
+
+// The part of `now` that differs from `before`, or an empty rect.
+static CGRect changed_part(const uint32_t *now, const uint32_t *before, size_t w, size_t h) {
+    size_t x0 = w, x1 = 0, y0 = h, y1 = 0;
+    for (size_t y = 0; y < h; y++) {
+        const uint32_t *a = now + y * w, *b = before + y * w;
+        if (!memcmp(a, b, w * 4)) continue;
+        y0 = MIN(y0, y);
+        y1 = y + 1;
+        size_t x = 0, end = w;
+        while (a[x] == b[x]) x++;
+        while (a[end - 1] == b[end - 1]) end--;
+        x0 = MIN(x0, x);
+        x1 = MAX(x1, end);
+    }
+    return y1 ? CGRectMake(x0, y0, x1 - x0, y1 - y0) : CGRectZero;
+}
+
 static NSString *write_gif(CBWRec *rec, CBWDoc *doc, NSString *temp, CBWExport *job) {
     double total = doc.count / doc.fps, rate = MIN(doc.fps, 15);
     size_t w = MIN(doc.w, (size_t)960), h = (size_t)llround((double)doc.h * w / doc.w);
     NSUInteger n = (NSUInteger)MAX(1, ceil(total * rate - 1e-6));
     NSString *folder = temp.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
-    CGImageDestinationRef gif = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:temp], CFSTR("com.compuserve.gif"), n, NULL);
-    if (!gif) return why_it_failed(nil, folder);
-    CGImageDestinationSetProperties(gif, (__bridge CFDictionaryRef)@{(id)kCGImagePropertyGIFDictionary: @{(id)kCGImagePropertyGIFLoopCount: @0}});
+    FILE *file = fopen(temp.fileSystemRepresentation, "wbx");
+    if (!file) return why_it_failed([NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil], folder);
+    const uint8_t header[] = {'G', 'I', 'F', '8', '9', 'a', w & 255, w >> 8, h & 255, h >> 8, 0, 0, 0,
+        0x21, 0xFF, 11, 'N', 'E', 'T', 'S', 'C', 'A', 'P', 'E', '2', '.', '0', 3, 1, 0, 0, 0}; // Repeats for ever
+    fwrite(header, 1, sizeof header, file);
     CBWSource *source = [[CBWSource alloc] initWithRec:rec];
     CVPixelBufferPoolRef pool = new_pool(w, h);
+    // The picture being drawn, the one waiting to be written (which lasts longer while nothing changes), and the one
+    // written before it. Only what differs from that one is stored.
+    NSMutableData *now = [NSMutableData dataWithLength:w * h * 4], *held = [NSMutableData dataWithLength:w * h * 4],
+                  *shown = [NSMutableData dataWithLength:w * h * 4], *cut = [NSMutableData dataWithLength:w * h * 4];
+    CGRect part = CGRectZero;
     double told = 0;
-    for (NSUInteger i = 0; i < n && !atomic_load(&job->cancel); i++) @autoreleasepool {
-        CVPixelBufferRef b = new_buffer(pool);
-        if (!b) break;
-        [[source draw:doc index:(NSUInteger)llround(i * doc.fps / rate) into:b] waitUntilCompletedAndReturnError:nil];
-        CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
-        CGContextRef c = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(b), w, h, 8, CVPixelBufferGetBytesPerRow(b), srgb(),
-                                               (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
-        CGImageRef image = CGBitmapContextCreateImage(c);
+    unsigned long long start = 0;
+    BOOL ok = YES;
+    for (NSUInteger i = 0; i <= n && ok && !atomic_load(&job->cancel); i++) @autoreleasepool {
+        CGRect differs = CGRectZero;
+        if (i < n) {
+            CVPixelBufferRef b = new_buffer(pool);
+            if (!b) { ok = NO; break; }
+            [[source draw:doc index:(NSUInteger)llround(i * doc.fps / rate) into:b] waitUntilCompletedAndReturnError:nil];
+            CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+            const uint8_t *from = CVPixelBufferGetBaseAddress(b);
+            for (size_t y = 0; y < h; y++) memcpy((uint8_t *)now.mutableBytes + y * w * 4, from + y * CVPixelBufferGetBytesPerRow(b), w * 4);
+            CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+            CVPixelBufferRelease(b);
+            differs = i ? changed_part(now.bytes, held.bytes, w, h) : CGRectMake(0, 0, w, h);
+            if (CGRectIsEmpty(differs)) continue;
+        }
         // Delays are whole hundredths of a second; rounding the running total keeps the length right.
-        double delay = (llround((i + 1) * 100 / rate) - llround(i * 100 / rate)) / 100.0;
-        CGImageDestinationAddImage(gif, image, (__bridge CFDictionaryRef)@{(id)kCGImagePropertyGIFDictionary: @{
-            (id)kCGImagePropertyGIFDelayTime: @(delay), (id)kCGImagePropertyGIFUnclampedDelayTime: @(delay)}});
-        CGImageRelease(image);
-        CGContextRelease(c);
-        CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
-        CVPixelBufferRelease(b);
+        unsigned long long end = (unsigned long long)llround(MIN(i, n) * 100 / rate);
+        if (i) {
+            size_t pw = (size_t)part.size.width, ph = (size_t)part.size.height, px = (size_t)part.origin.x, py = (size_t)part.origin.y;
+            uint32_t *to = cut.mutableBytes;
+            for (size_t y = py; y < py + ph; y++) {
+                const uint32_t *a = (const uint32_t *)held.bytes + y * w, *b = (const uint32_t *)shown.bytes + y * w;
+                for (size_t x = px; x < px + pw; x++) *to++ = a[x] == b[x] ? 0 : a[x] | 0xff000000;
+            }
+            CGContextRef c = CGBitmapContextCreate(cut.mutableBytes, pw, ph, 8, pw * 4, srgb(),
+                                                   (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+            CGImageRef image = CGBitmapContextCreateImage(c);
+            ok = append_gif_frame(file, image, px, py, (unsigned)MIN(end - start, 65535ull));
+            CGImageRelease(image);
+            CGContextRelease(c);
+        }
+        start = end;
+        part = differs;
+        NSMutableData *free_one = shown;
+        shown = held;
+        held = now;
+        now = free_one;
         if (CACurrentMediaTime() - told > 0.1) {
             told = CACurrentMediaTime();
-            progress(0.8 * (i + 1) / n);
+            progress(0.99 * i / n);
         }
     }
     CVPixelBufferPoolRelease(pool);
-    BOOL ok = !atomic_load(&job->cancel) && CGImageDestinationFinalize(gif);
-    CFRelease(gif);
+    fputc(0x3B, file);
+    ok = ok && !ferror(file);
+    int error = errno;
+    if (fclose(file)) ok = NO, error = errno;
     if (atomic_load(&job->cancel)) return @"";
-    return ok ? nil : why_it_failed(nil, folder);
+    return ok ? nil : why_it_failed(error == ENOSPC || error == EDQUOT ? [NSError errorWithDomain:NSPOSIXErrorDomain code:error userInfo:nil] : nil, folder);
 }
 
 void cbw_studio_export(const uint8_t *path, uint64_t len, uint32_t kind) {
