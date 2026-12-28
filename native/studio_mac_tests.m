@@ -840,6 +840,15 @@ static void test_export(void) {
     NSString *sync = [out stringByAppendingPathComponent:@"sync.mp4"];
     export_to(sync, 1);
     wait_for(@"exported", 30);
+    for (int i = 0; i < 4; i++) {
+        uint64_t frame = (uint64_t[]){4, 59, 61, 113}[i];
+        Shot shown = still(frame, 0), written = film_frame(sync, (frame + 0.1) / fps);
+        double d = difference(shown, written);
+        printf("frame %llu: preview and HEVC film differ by %.2f of 255\n", frame, d);
+        CHECK(d < 2.5);
+        free(shown.p);
+        free(written.p);
+    }
     BOOL lit = NO;
     for (size_t i = 0; i < n; i++) @autoreleasepool {
         Shot p = film_frame(sync, (i + 0.5) / fps);
@@ -922,6 +931,18 @@ static void test_export(void) {
     wait_for(@"exported", 30);
     open_folder(g_fixture);
     wait_for(@"opened", 20);
+    // So is opening another one.
+    CHECK(set(look, r, n * CBW_STUDIO_ROW) == 1);
+    export_to([out stringByAppendingPathComponent:@"reopened.mp4"], 1);
+    open_folder(g_fixture);
+    BOOL opened = NO, exported = NO;
+    while (!opened || !exported) {
+        NSDictionary *result = next_result(30);
+        CHECK(result && ![result[@"kind"] isEqual:@"failed"]);
+        opened = opened || [result[@"kind"] isEqual:@"opened"];
+        exported = exported || [result[@"kind"] isEqual:@"exported"];
+    }
+    CHECK(fabs(seconds_of([out stringByAppendingPathComponent:@"reopened.mp4"]) - 3.8) < 0.001);
 }
 
 // The loudest step between two neighboring samples, and the loudest sample.
@@ -1238,8 +1259,43 @@ static void samples(NSString *dir) {
         save_png(p, [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"frame%d.png", i + 1]]);
         free(p.p);
     }
-    // Every pointer shape, large, on a tall film with a plain wide card.
+    // Pieces at full size: the same text unzoomed and zoomed, a corner with its shadow, and the pointer.
+    struct { size_t w, h; } sizes[] = {{1920, 1080}, {3840, 2160}};
+    for (int k = 0; k < 2; k++) {
+        size_t w = sizes[k].w, h = sizes[k].h;
+        look = rich_look(w, h, 30, cuts);
+        for (int zoom = 1; zoom <= 2; zoom++) {
+            float one[CBW_STUDIO_ROW];
+            plain_row(one, 1);
+            one[1] = (float)zoom;
+            one[2] = 0.42f;
+            one[3] = 0.33f;
+            one[4] = 0.47f;
+            one[5] = 0.36f;
+            one[6] = 1.6f;
+            CHECK(set(look, one, CBW_STUDIO_ROW) == 1);
+            NSString *film = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%zu zoom %d.mp4", h, zoom]];
+            unlink(film.fileSystemRepresentation);
+            export_to(film, 1);
+            wait_for(@"exported", 60);
+            Shot p = film_frame(film, 0);
+            CGContextRef c = CGBitmapContextCreate(p.p, p.w, p.h, 8, p.w * 4, srgb(), (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+            CGImageRef whole = CGBitmapContextCreateImage(c);
+            CGRect pieces[] = {CGRectMake(w / 2 - 450, h / 2 - 250, 900, 500), CGRectMake(0, 0, 500, 300)};
+            for (int j = 0; j < (zoom == 1 ? 2 : 1); j++) {
+                CGImageRef part = CGImageCreateWithImageInRect(whole, pieces[j]);
+                Shot s = shot_of(part);
+                save_png(s, [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %zu zoom %d.png", j ? @"corner" : @"text", h, zoom]]);
+                free(s.p);
+                CGImageRelease(part);
+            }
+            CGImageRelease(whole);
+            CGContextRelease(c);
+            free(p.p);
+        }
+    }
     look = rich_look(1080, 1920, 30, cuts);
+    // Every pointer shape, large, on a tall film with a plain wide card.
     float row[CBW_STUDIO_ROW];
     plain_row(row, 1);
     row[1] = 3;
