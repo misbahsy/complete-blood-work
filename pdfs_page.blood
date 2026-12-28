@@ -657,8 +657,15 @@ priv fn erase(mut s: State, box: u64) {
     if box == 2 { erase_last(mut s.pdfs.again) } else { erase_last(mut s.pdfs.secret) }
 }
 
+/// PDF passwords hold at most 32 plain characters; macOS refuses others, or silently cuts them short.
+priv fn password_problem(s: State) -> str {
+    for b in s.pdfs.secret { if b < 32 || b > 126 { return "Use plain letters, numbers and symbols only, without accents or emoji." } }
+    if s.pdfs.secret.len() > 32 { return "Use 32 characters or fewer." }
+    ""
+}
+
 pub fn passwords_match(s: State) -> bool {
-    !s.pdfs.secret.is_empty() && s.pdfs.secret == s.pdfs.again
+    !s.pdfs.secret.is_empty() && s.pdfs.secret == s.pdfs.again && password_problem(s).is_empty()
 }
 
 priv fn go_panel(mut s: State) {
@@ -1263,7 +1270,8 @@ priv fn panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
                     secret_box(s, "box1", 1, "Password", w, t, mut v, .Pdfs(.Go))
                     secret_box(s, "box2", 2, "Type it again", w, t, mut v, .Pdfs(.Go))
                 }
-                let note = if s.pdfs.again.is_empty() || passwords_match(s) {
+                let problem = password_problem(s)
+                let note = if !problem.is_empty() { problem } else if s.pdfs.again.is_empty() || passwords_match(s) {
                     "Keep it safe. If you forget it, the file cannot be opened again."
                 } else {
                     "The two passwords are not the same yet."

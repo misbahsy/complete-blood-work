@@ -138,6 +138,11 @@ test "saving asks for what was chosen" {
     assert job.mode == "split" && job.every == 3 && job.pages.len() == 4 && job.base == "report"
 }
 
+priv fn say_both(mut s: State, text: str) {
+    tap(mut s, .Type { box: 1, text: text.clone() })
+    tap(mut s, .Type { box: 2, text: text.clone() })
+}
+
 test "a password copy needs the same password twice" {
     let s = with_pages(1)
     let _ = work(mut s)
@@ -154,6 +159,9 @@ test "a password copy needs the same password twice" {
         return
     }
     assert locked && job.base == "report locked" && !std.json.encode(job).contains("abc")
+    // macOS cannot write other characters, so they are refused before trying.
+    say_both(mut s, "é")
+    assert !passwords_match(s)
     // Closing the panel forgets what was typed.
     tap(mut s, .Open(.Closed))
     assert s.pdfs.secret.is_empty() && s.pdfs.again.is_empty()
