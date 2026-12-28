@@ -73,6 +73,14 @@ pub fn usable(all: [complete_blood_work.kit.Spec]) -> u64 {
 
 priv fn unknown(all: [complete_blood_work.kit.Spec], name: str) -> str {
     let near = found(all, name.replace("-", " "))
+    // A slip of the finger is usually near the end.
+    let end = name.len()
+    while near.is_empty() && end > 3 {
+        end -= 1
+        if !name.is_char_boundary(end) { continue }
+        let start = name[0..end].clone()
+        near = found(all, start.replace("-", " "))
+    }
     if near.is_empty() { "There is no tool called \"$name\". Try: cbw find WORDS" } else { "There is no tool called \"$name\". Did you mean:\n$near" }
 }
 
