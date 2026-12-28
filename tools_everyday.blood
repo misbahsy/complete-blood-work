@@ -217,11 +217,11 @@ priv fn date_specs() -> Vec<complete_blood_work.kit.Spec> {
         tool("date-difference", "Days between dates", "calendar", "Count the days, weeks, months and work days between two dates", "date difference duration how long",
             [date("from", "From", "2026-01-01"), date("to", "To", "today")])
         tool("days-until", "Days until a date", "hourglass.bottomhalf.filled", "How long until a holiday or deadline, or since it passed", "countdown count down christmas",
-            [date("date", "Date", "2027-12-25")])
+            [date("date", "Date", "tomorrow")])
         shift.clone()
         shift.variant("subtract-days", "Take days from a date", "Find the date some days, weeks or months before another", [("direction", "Before")])
         tool("working-days", "Working days between dates", "briefcase", "Count Monday to Friday between two dates, less holidays", "business days weekdays",
-            [date("from", "From", "today"), date("to", "To", "2027-01-31"), box("holidays", "Holidays (dates, one per line)", "2027-01-01").maybe()])
+            [date("from", "From", "2027-01-01"), date("to", "To", "2027-01-31"), box("holidays", "Holidays (dates, one per line)", "2027-01-01").maybe()])
         tool("add-working-days", "Add working days", "calendar.badge.clock", "Find the date a number of working days from now or any date", "business days deadline delivery",
             [date("date", "Start date", "today"), num("amount", "Working days", "10"), box("holidays", "Holidays (dates, one per line)", "2027-01-01").maybe()])
         tool("age", "Age calculator", "birthday.cake.fill", "Exact age in years, months and days, and the next birthday", "birthday born how old",
@@ -404,23 +404,26 @@ priv fn duration(term: str, field: str) -> i64 fails { complete_blood_work.kit.P
         return if parts.len() == 2 { total * 60 } else { total }
     }
     let total: i64 = 0
-    let digits = ""
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        if is_digit(b) { digits.push(s[i..i + 1]); continue }
-        if b == ' ' { continue }
-        let unit: i64 = if b == 'w' { 604800 } else if b == 'd' { 86400 } else if b == 'h' { 3600 } else if b == 'm' { 60 } else if b == 's' { 1 } else { 0 }
-        // The rest of a word such as "hours" or "min" is skipped.
-        if unit == 0 || digits.is_empty() {
-            if digits.is_empty() && i > 0 && ((b >= 'a' && b <= 'z')) { continue }
-            fail no(field, help)
-        }
-        let .Some(n) = small(digits) else { fail no(field, help) }
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == ' ' { i += 1; continue }
+        let start = i
+        while i < s.len() && is_digit(s.byte(i)) { i += 1 }
+        let .Some(n) = small(s[start..i]) else { fail no(field, help) }
         if n > 1000000000 { fail no(field, help) }
+        while i < s.len() && s.byte(i) == ' ' { i += 1 }
+        let from = i
+        while i < s.len() && s.byte(i) >= 'a' && s.byte(i) <= 'z' { i += 1 }
+        let unit: i64 = match s[from..i].clone() {
+            "w" | "wk" | "wks" | "week" | "weeks" => 604800
+            "d" | "day" | "days" => 86400
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600
+            "m" | "min" | "mins" | "minute" | "minutes" => 60
+            "s" | "sec" | "secs" | "second" | "seconds" => 1
+            _ => fail no(field, help)
+        }
         total += n * unit
-        digits = ""
     }
-    if !digits.is_empty() { fail no(field, help) }
     total
 }
 
@@ -577,7 +580,7 @@ priv fn time_specs() -> Vec<complete_blood_work.kit.Spec> {
         tool("unix-timestamp", "Unix timestamp converter", "number.square", "Turn a timestamp into a date and back, in every common format", "epoch iso 8601 rfc 2822 date format",
             [line("value", "Timestamp or date", "now").hinted("1798450000 or 2026-12-28 14:30"), line("zone", "Your place", "here").maybe()])
         tool("relative-time", "How long ago", "clock.arrow.circlepath", "Say a date as 3 days ago or in 2 hours", "relative time since until",
-            [line("value", "Date or time", "2027-01-01 00:00").hinted("2026-12-28 14:30")])
+            [line("value", "Date or time", "tomorrow").hinted("2026-12-28 14:30")])
         tool("add-time", "Add and subtract time", "plus.forwardslash.minus", "Add up hours, minutes and seconds", "duration sum timesheet iso 8601",
             [box("times", "Times, joined with + or -", "1h 30m + 2:20:00 - 15m")])
         tool("hours-worked", "Hours worked", "person.badge.clock", "Time between a start and an end, less a break, with pay", "timesheet shift wages",
@@ -612,10 +615,10 @@ priv fn world_clock(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.
     out
 }
 
-/// A timestamp, "now", or a date with an optional time and offset.
-priv fn when(typed: str, zone: str, field: str) -> Moment needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+/// The question to put to the Mac for a timestamp, "now", or a date with an optional time and offset.
+priv fn ask_for(typed: str, zone: str, today: std.time.Date, field: str) -> Ask fails { complete_blood_work.kit.Problem } {
     let s = typed.trim()
-    if std.text.lower(s) == "now" { return moment(Ask { kind: "now", from: zone.clone(), to: ["UTC"] })? }
+    if std.text.lower(s) == "now" { return Ask { kind: "now", from: zone.clone(), to: ["UTC"] } }
     let digits = if s.starts_with("-") { s[1..s.len()].clone() } else { s.clone() }
     let point = std.text.split(digits, ".")
     if point.len() <= 2 && small(point[0]).is_some() && (point.len() == 1 || small(point[1]).is_some()) {
@@ -623,10 +626,21 @@ priv fn when(typed: str, zone: str, field: str) -> Moment needs { complete_blood
         let .Ok(x) = read else { fail no(field, "That timestamp cannot be read.") }
         // Past the year 5000 in seconds, so it must be in milliseconds.
         let seconds = if std.f64.abs(x) >= 100000000000.0 { x / 1000.0 } else { x }
-        if std.f64.abs(seconds) > 250000000000.0 { fail no(field, "That timestamp is too far away.") }
-        return moment(Ask { kind: "unix", from: zone.clone(), to: ["UTC"], unix: seconds })?
+        // The first moment of year 1 and the last of year 9999.
+        if seconds < -62135596800.0 || seconds > 253402300799.0 { fail no(field, "Use a time between the years 1 and 9999.") }
+        return Ask { kind: "unix", from: zone.clone(), to: ["UTC"], unix: seconds }
     }
-    let words = std.text.split_whitespace(s.replace("T", " ").replace(",", " "))
+    // The T of 2026-12-28T14:30 parts two numbers; the one in "UTC" or "today" does not.
+    let spaced = ""
+    for i in 0..s.len() {
+        if s.byte(i) == 'T' && i > 0 && i + 1 < s.len() && is_digit(s.byte(i - 1)) && is_digit(s.byte(i + 1)) { spaced.push(" ") }
+        else if s.is_char_boundary(i) {
+            let end = i + 1
+            while !s.is_char_boundary(end) { end += 1 }
+            spaced.push(s[i..end])
+        }
+    }
+    let words = std.text.split_whitespace(spaced.replace(",", " "))
     if words.is_empty() { fail no(field, "Type a timestamp or a date.") }
     let from = zone.clone()
     let clock = ""
@@ -643,8 +657,12 @@ priv fn when(typed: str, zone: str, field: str) -> Moment needs { complete_blood
     if clock.contains(".") && clock.contains(":") { clock = std.text.split(clock, ".")[0].clone() }
     let midnight: (i64, i64, i64) = (0, 0, 0)
     let (h, mi, sec) = if clock.is_empty() { midnight } else { clock_time(clock, field)? }
-    let day = read_date(words[0], today()?, field)?
-    moment(Ask { kind: "clock", from, to: ["UTC"], y: day.year.to_i64(), mo: day.month.to_i64(), d: day.day.to_i64(), h, mi, s: sec })?
+    let day = read_date(words[0], today, field)?
+    Ask { kind: "clock", from, to: ["UTC"], y: day.year.to_i64(), mo: day.month.to_i64(), d: day.day.to_i64(), h, mi, s: sec }
+}
+
+priv fn when(typed: str, zone: str, field: str) -> Moment needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    moment(ask_for(typed, zone, today()?, field)?)?
 }
 
 priv fn stamp(p: Place) -> str {

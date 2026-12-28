@@ -138,23 +138,45 @@ static NSTimeZone *zone_named(NSString *typed) {
     return nil;
 }
 
-static NSCalendar *calendar_in(NSTimeZone *zone) {
-    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
-    calendar.timeZone = zone;
-    return calendar;
+static NSInteger offset_at(NSTimeZone *zone, double unix_) {
+    return [zone secondsFromGMTForDate:[NSDate dateWithTimeIntervalSince1970:unix_]];
 }
 
-static const NSCalendarUnit PARTS = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
-
-static NSDictionary *shown_in(NSDate *date, NSTimeZone *zone, NSString *name) {
-    NSDateComponents *c = [calendar_in(zone) components:PARTS fromDate:date];
-    return @{@"name": name, @"zone": zone.name, @"y": @(c.year), @"mo": @(c.month), @"d": @(c.day), @"h": @(c.hour), @"mi": @(c.minute), @"s": @(c.second),
-             @"offset": @([zone secondsFromGMTForDate:date]), @"dst": @([zone isDaylightSavingTimeForDate:date])};
+// NSCalendar turns Julian before 1582, so the clock is worked out with the C calendar, which does not.
+static NSDictionary *shown_in(double unix_, NSTimeZone *zone, NSString *name) {
+    NSInteger offset = offset_at(zone, unix_);
+    time_t local = (time_t)unix_ + offset;
+    struct tm c;
+    gmtime_r(&local, &c);
+    // Summer time is only worth naming where the clocks are further back at some other time of year.
+    BOOL summer = NO;
+    if ([zone isDaylightSavingTimeForDate:[NSDate dateWithTimeIntervalSince1970:unix_]])
+        for (int step = -3; step <= 3 && !summer; step++) summer = offset_at(zone, unix_ + step * 61 * 86400.0) < offset;
+    return @{@"name": name, @"zone": zone.name, @"y": @(c.tm_year + 1900), @"mo": @(c.tm_mon + 1), @"d": @(c.tm_mday), @"h": @(c.tm_hour), @"mi": @(c.tm_min), @"s": @(c.tm_sec),
+             @"offset": @(offset), @"dst": @(summer)};
 }
 
-static BOOL same_clock(NSCalendar *calendar, NSDate *date, NSDateComponents *asked) {
-    NSDateComponents *c = [calendar components:PARTS fromDate:date];
-    return c.day == asked.day && c.hour == asked.hour && c.minute == asked.minute;
+// Days from 1970 to a date (month 1 to 12). timegm gives up on early years.
+static long long day_number(long long y, long long m, long long d) {
+    y -= m <= 2;
+    long long era = (y >= 0 ? y : y - 399) / 400, of_era = y - era * 400;
+    long long of_year = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    return era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468;
+}
+
+// The moment at which the clock in `zone` reads `wall`, counted as if it were UTC.
+static double moment_of(double wall, NSTimeZone *zone, NSString **warning) {
+    NSInteger before = offset_at(zone, wall - 86400), after = offset_at(zone, wall + 86400);
+    double early = wall - MAX(before, after), late = wall - MIN(before, after);
+    BOOL first = offset_at(zone, early) == wall - early, second = offset_at(zone, late) == wall - late;
+    if (first && second) {
+        if (early != late) *warning = @"The clocks go back then, so that time happens twice there. The first one is used.";
+        return early;
+    }
+    if (first) return early;
+    if (second) return late;
+    *warning = @"The clocks jump forward then, so that time does not happen there. The time shown is just after the jump.";
+    return wall - before;
 }
 
 // A moment is "now", seconds since 1970, or the clock on the wall in `from`. It comes back as that
@@ -163,38 +185,22 @@ static NSDictionary *moment(NSDictionary *args, NSString **why) {
     NSTimeZone *from = zone_named(args[@"from"] ?: @"");
     if (!from) { *why = [NSString stringWithFormat:@"I do not know the place \"%@\". Try a big city, such as London, or a zone such as +05:30.", args[@"from"]]; return nil; }
     NSString *kind = args[@"kind"], *warning = @"";
-    NSDate *date = NSDate.date;
+    double unix_ = NSDate.date.timeIntervalSince1970;
     if ([kind isEqualToString:@"unix"]) {
-        date = [NSDate dateWithTimeIntervalSince1970:[args[@"unix"] doubleValue]];
+        unix_ = [args[@"unix"] doubleValue];
     } else if ([kind isEqualToString:@"clock"]) {
-        NSCalendar *calendar = calendar_in(from);
-        NSDateComponents *asked = [NSDateComponents new];
-        asked.year = [args[@"y"] integerValue];
-        asked.month = [args[@"mo"] integerValue];
-        asked.day = [args[@"d"] integerValue];
-        asked.hour = [args[@"h"] integerValue];
-        asked.minute = [args[@"mi"] integerValue];
-        asked.second = [args[@"s"] integerValue];
-        date = [calendar dateFromComponents:asked];
-        if (!date) { *why = @"That date and time could not be read."; return nil; }
-        if (!same_clock(calendar, date, asked)) warning = @"The clocks jump forward then, so that time does not happen there. The time shown is just after the jump.";
-        else {
-            for (NSNumber *step in @[@-3600, @3600, @-1800, @1800]) {
-                NSDate *other = [date dateByAddingTimeInterval:step.doubleValue];
-                if (!same_clock(calendar, other, asked)) continue;
-                warning = @"The clocks go back then, so that time happens twice there. The first one is used.";
-                if (step.doubleValue < 0) date = other;
-                break;
-            }
-        }
+        long long days = day_number([args[@"y"] longLongValue], [args[@"mo"] longLongValue], [args[@"d"] longLongValue]);
+        long long wall = days * 86400 + [args[@"h"] longLongValue] * 3600 + [args[@"mi"] longLongValue] * 60 + [args[@"s"] longLongValue];
+        unix_ = moment_of((double)wall, from, &warning);
     }
+    unix_ = floor(unix_);
     NSMutableArray *rows = [NSMutableArray array];
     for (NSString *name in args[@"to"]) {
         NSTimeZone *zone = zone_named(name);
         if (!zone) { *why = [NSString stringWithFormat:@"I do not know the place \"%@\". Try a big city, such as London, or a zone such as +05:30.", name]; return nil; }
-        [rows addObject:shown_in(date, zone, name.length ? name : zone.name)];
+        [rows addObject:shown_in(unix_, zone, name.length ? name : zone.name)];
     }
-    return @{@"unix": @(floor(date.timeIntervalSince1970)), @"here": shown_in(date, from, args[@"from"] ?: @""), @"rows": rows, @"warning": warning};
+    return @{@"unix": @(unix_), @"here": shown_in(unix_, from, args[@"from"] ?: @""), @"rows": rows, @"warning": warning};
 }
 
 NSDictionary *cbw_kit_misc(NSString *job, NSDictionary *args, NSString **why) {

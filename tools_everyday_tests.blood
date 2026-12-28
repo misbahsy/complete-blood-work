@@ -83,8 +83,8 @@ test "adding to a date keeps to real days" {
 
 test "working days skip weekends and holidays" {
     // 2027-01-01 is a Friday.
-    assert answered("working-days", [("holidays", "")]) == "25 working days" && answered("working-days", []) == "24 working days"
-    assert answered("working-days", [("holidays", "2027-01-01\n2027-01-02\n2027-01-01")]) == "24 working days"
+    assert answered("working-days", [("holidays", "")]) == "21 working days" && answered("working-days", []) == "20 working days"
+    assert answered("working-days", [("holidays", "2027-01-01\n2027-01-02\n2027-01-01")]) == "20 working days"
     assert answered("working-days", [("from", "2027-01-02"), ("to", "2027-01-03"), ("holidays", "")]) == "0 working days"
     assert row("add-working-days", [("amount", "4"), ("holidays", "")], "Date") == "2027-01-01"
     assert row("add-working-days", [("amount", "4")], "Date") == "2027-01-04"
@@ -109,7 +109,7 @@ test "times are added and shifts are measured" {
     assert answered("add-time", [("times", "1 hour 30 min\n45s")]) == "1:30:45"
     assert answered("add-time", [("times", "1:00 - 2:30")]) == "-1:30:00"
     assert row("add-time", [("times", "2d 1h")], "ISO 8601") == "PT49H0M0S"
-    for bad in ["1:75", "h", "5", "1h 2", "é", "+"] { assert answered("add-time", [("times", bad.clone())]) == "refused: times" }
+    for bad in ["1:75", "h", "5", "1h 2", "é", "+", "1 month", "5 ms", "3 mo"] { assert answered("add-time", [("times", bad.clone())]) == "refused: times" }
     assert answered("hours-worked", []) == "8h 00m" && answered("hours-worked", [("start", "22:00"), ("end", "6:00"), ("break", "0")]) == "8h 00m"
     assert row("hours-worked", [("rate", "20")], "Pay") == "160.00"
     assert answered("hours-worked", [("start", "13:00 pm")]) == "refused: start"
@@ -211,4 +211,19 @@ test "the Code 128 and Code 39 tables are whole" {
         assert c39[i].len() == 9 && c39[i].replace("n", "").len() == 3
         for j in 0..i { assert c39[i] != c39[j] }
     }
+}
+
+priv fn asked(typed: str) -> str {
+    match try ask_for(typed, "here", day(2026, 12, 28), "value") {
+        .Ok(a) => if a.kind == "clock" { "${a.y}-${a.mo}-${a.d} ${a.h}:${a.mi}:${a.s} ${a.from}" } else { "${a.kind} ${a.from} ${a.unix.to_i64()}" }
+        .Err(_) => "refused"
+    }
+}
+
+test "timestamps and written dates" {
+    assert asked("2026-12-28 14:30 UTC") == "2026-12-28 14:30:0 UTC" && asked("2026-12-28 14:30 GMT") == "2026-12-28 14:30:0 UTC"
+    assert asked("2026-12-28T14:30:05Z") == "2026-12-28 14:30:5 UTC" && asked("2026-12-28T14:30:05.123+02:00") == "2026-12-28 14:30:5 +02:00"
+    assert asked("Today") == "2026-12-28 0:0:0 here" && asked("Tomorrow 9:00") == "2026-12-29 9:0:0 here" && asked("2026-12-28, 2:30 pm") == "2026-12-28 14:30:0 here"
+    assert asked("now") == "now here 0" && asked("1798450000") == "unix here 1798450000" && asked("1798450000123") == "unix here 1798450000"
+    assert asked("-99999999999") == "refused" && asked("é") == "refused" && asked("2026-12-28 25:00") == "refused" && asked("") == "refused"
 }
