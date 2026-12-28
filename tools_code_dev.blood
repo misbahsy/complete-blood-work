@@ -1,0 +1,513 @@
+/// File permissions, schedules, version numbers and git helpers.
+namespace complete_blood_work.tools.code
+
+priv fn dev_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let ignore = tool("gitignore", ".gitignore maker", "eye.slash", "List the files git should leave out of your project", "ignore template node python swift", [
+        complete_blood_work.kit.switch("macos", "macOS", true)
+        complete_blood_work.kit.switch("secrets", "Passwords and .env files", true)
+        complete_blood_work.kit.switch("editors", "Editors (VS Code, JetBrains, Vim)")
+        complete_blood_work.kit.switch("node", "Node and web")
+        complete_blood_work.kit.switch("nextjs", "Next.js")
+        complete_blood_work.kit.switch("python", "Python")
+        complete_blood_work.kit.switch("go", "Go")
+        complete_blood_work.kit.switch("rust", "Rust")
+        complete_blood_work.kit.switch("java", "Java and Kotlin")
+        complete_blood_work.kit.switch("swift", "Swift and Xcode")
+        complete_blood_work.kit.switch("terraform", "Terraform")
+        complete_blood_work.kit.switch("windows", "Windows")
+        complete_blood_work.kit.switch("linux", "Linux")
+    ])
+    [
+        tool("chmod", "chmod calculator", "lock.rotation", "Turn file permissions like 755 into words, and back", "unix permissions octal rwx umask", [
+            complete_blood_work.kit.line("mode", "Permissions", "755").hinted("755, rwxr-xr-x or u=rwx,g=rx,o=rx")
+        ])
+        tool("cron", "Cron schedule explainer", "calendar.badge.clock", "Say a cron line in words and show when it runs next", "crontab job timer schedule", [
+            complete_blood_work.kit.line("cron", "Cron line", "*/15 9-17 * * mon-fri")
+            complete_blood_work.kit.choice("zone", "Time zone", ["This Mac", "UTC"])
+        ])
+        tool("semver", "Version number reader", "number", "Split a version such as 2.4.1-beta into its parts and bump it", "semantic versioning semver parse", [
+            complete_blood_work.kit.line("version", "Version", "2.4.1-beta.2+build.7")
+        ])
+        tool("semver-compare", "Version comparer", "lessthan.circle", "Put version numbers in order, oldest first", "semver sort newer older", [
+            complete_blood_work.kit.area("versions", "Versions, one per line", "1.10.0\n1.9.3\n2.0.0\n2.0.0-rc.1")
+        ])
+        tool("semver-range", "Version range checker", "checklist", "See which versions a range such as ^1.2 lets in", "npm semver caret tilde", [
+            complete_blood_work.kit.line("range", "Range", "^1.2.3 || >=3.0.0 <3.5.0")
+            complete_blood_work.kit.area("versions", "Versions, one per line", "1.2.0\n1.4.9\n2.0.0\n3.1.0")
+        ])
+        tool("git-branch", "Git branch name maker", "arrow.triangle.pull", "Make a tidy branch name from a ticket and a few words", "slug feature fix", [
+            complete_blood_work.kit.choice("type", "Kind of work", ["feature", "fix", "chore", "docs", "refactor", "test", "hotfix", "release", "none"])
+            complete_blood_work.kit.line("ticket", "Ticket number", "ABC-123").maybe()
+            complete_blood_work.kit.line("title", "What it is about", "Add a dark mode (for settings)")
+        ])
+        tool("commit-message", "Conventional commit writer", "text.bubble", "Write a commit message in the feat: and fix: style", "git conventional commits changelog breaking", [
+            complete_blood_work.kit.choice("type", "Type", ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert"])
+            complete_blood_work.kit.line("scope", "Part of the project").maybe()
+            complete_blood_work.kit.line("summary", "What changed", "add dark mode")
+            complete_blood_work.kit.area("body", "More detail").maybe()
+            complete_blood_work.kit.line("breaking", "What breaks, if anything").maybe()
+            complete_blood_work.kit.line("issue", "Issue it closes").maybe()
+        ])
+        ignore.clone()
+        ignore.variant("gitignore-node", ".gitignore for Node", "A ready list of files to leave out of a Node project", [("node", "yes"), ("nextjs", "no"), ("python", "no"), ("go", "no"), ("rust", "no"), ("java", "no"), ("swift", "no"), ("terraform", "no")])
+        ignore.variant("gitignore-python", ".gitignore for Python", "A ready list of files to leave out of a Python project", [("python", "yes"), ("node", "no"), ("nextjs", "no"), ("go", "no"), ("rust", "no"), ("java", "no"), ("swift", "no"), ("terraform", "no")])
+    ]
+}
+
+// ---- chmod
+
+priv fn triad(v: u64) -> str {
+    "${if v & 4 != 0 { "r" } else { "-" }}${if v & 2 != 0 { "w" } else { "-" }}${if v & 1 != 0 { "x" } else { "-" }}"
+}
+
+priv fn can(v: u64) -> str {
+    let parts: Vec<str> = []
+    if v & 4 != 0 { parts.push("read") }
+    if v & 2 != 0 { parts.push("change") }
+    if v & 1 != 0 { parts.push("run or open") }
+    if parts.is_empty() { "nothing" } else { std.text.join(parts, ", ") }
+}
+
+priv fn symbolic(mode: u64) -> str {
+    let out = ""
+    let special: [u64; 3] = [2048, 1024, 512]
+    for i in 0..3 {
+        let v = (mode >> (6 - 3 * i)) & 7
+        let part = triad(v)
+        if mode & special[i] != 0 {
+            let letter = if i == 2 { "t" } else { "s" }
+            part = "${part[0..2]}${if v & 1 != 0 { letter } else { std.text.upper(letter) }}"
+        }
+        out.push(part)
+    }
+    out
+}
+
+/// 755, rwxr-xr-x (with or without the file type letter), or u=rwx,go+x.
+priv fn mode_of(written: str) -> Option<u64> {
+    let s = written.trim().clone()
+    if s.len() >= 3 && s.len() <= 4 {
+        if number_in(s, 8) is .Some(n) { return .Some(n.to_u64()) }
+    }
+    if (s.len() == 9 || s.len() == 10) && !s.contains("=") && !s.contains(",") && !s.contains("+") {
+        let p = s[s.len() - 9..s.len()].clone()
+        let mode: u64 = 0
+        for i in 0..9 {
+            let c = p.byte(i)
+            let bit: u64 = 1 << (8 - i)
+            let special: u64 = if i == 2 { 2048 } else if i == 5 { 1024 } else { 512 }
+            if c == '-' { continue }
+            if i % 3 == 0 && c == 'r' || i % 3 == 1 && c == 'w' || i % 3 == 2 && c == 'x' { mode |= bit }
+            else if i % 3 == 2 && i < 8 && (c == 's' || c == 'S') { mode |= special; if c == 's' { mode |= bit } }
+            else if i == 8 && (c == 't' || c == 'T') { mode |= special; if c == 't' { mode |= bit } }
+            else { return .None }
+        }
+        return .Some(mode)
+    }
+    let mode: u64 = 0
+    for clause in std.text.split(s, ",") {
+        let at: u64 = 0
+        let who: u64 = 0
+        while at < clause.len() {
+            let c = clause.byte(at)
+            if c == 'u' { who |= 0o4700 } else if c == 'g' { who |= 0o2070 } else if c == 'o' { who |= 0o1007 } else if c == 'a' { who |= 0o7777 } else { break }
+            at += 1
+        }
+        if who == 0 { who = 0o7777 }
+        if at >= clause.len() { return .None }
+        let op = clause.byte(at)
+        if !(op == '=' || op == '+' || op == '-') { return .None }
+        let bits: u64 = 0
+        for i in at + 1..clause.len() {
+            let c = clause.byte(i)
+            if c == 'r' { bits |= 0o444 } else if c == 'w' { bits |= 0o222 } else if c == 'x' { bits |= 0o111 } else if c == 's' { bits |= 0o6000 } else if c == 't' { bits |= 0o1000 } else { return .None }
+        }
+        if op == '=' { mode = (mode & (0o7777 ^ who)) | (bits & who) }
+        else if op == '+' { mode |= bits & who }
+        else { mode &= 0o7777 ^ (bits & who) }
+    }
+    .Some(mode)
+}
+
+priv fn chmod(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let .Some(mode) = mode_of(a.get("mode")) else { fail bad("mode", "Write it like 755, rwxr-xr-x or u=rwx,g=rx,o=rx.") }
+    let octal = in_base(mode, 8, if mode > 0o777 { 4 } else { 3 })
+    let out = complete_blood_work.kit.answer(octal)
+    out.row("Letters", symbolic(mode))
+    out.row("Owner can", can((mode >> 6) & 7))
+    out.row("Group can", can((mode >> 3) & 7))
+    out.row("Everyone else can", can(mode & 7))
+    if mode & 2048 != 0 { out.row("Set user ID", "runs as the file's owner") }
+    if mode & 1024 != 0 { out.row("Set group ID", "runs as the file's group") }
+    if mode & 512 != 0 { out.row("Sticky", "in a folder, only owners can delete their files") }
+    out.row("Command", "chmod $octal filename")
+    out.row("Matching umask", in_base(0o777 ^ (mode & 0o777), 8, 3))
+    if mode & 2 != 0 { out.note = "Anyone on the computer could change this file." }
+    out
+}
+
+// ---- cron
+
+priv struct Part {
+    /// Which values are wanted, by value.
+    on: Vec<bool>
+    every: bool
+}
+
+priv const MONTHS: str = "jan feb mar apr may jun jul aug sep oct nov dec"
+priv const WEEKDAYS: str = "sun mon tue wed thu fri sat"
+
+priv fn cron_number(s: str, names: str, base: u64) -> Option<u64> {
+    let list = std.text.split_whitespace(names)
+    for i in 0..list.len() { if list[i] == s { return .Some(base + i) } }
+    if !digits_only(s) || s.len() > 4 { return .None }
+    let got: Option<u64> = try std.num.parse_u64(s)
+    got
+}
+
+priv fn cron_part(written: str, low: u64, high: u64, names: str, what: str) -> Part fails { complete_blood_work.kit.Problem } {
+    let on: Vec<bool> = [false for _i in 0..high + 1]
+    for item in std.text.split(written, ",") {
+        let pieces = std.text.split(item, "/")
+        let step: u64 = 1
+        if pieces.len() == 2 {
+            let .Some(n) = cron_number(pieces[1], "", 0) else { fail bad("cron", "In the $what, the step after / has to be a number.") }
+            step = n
+        }
+        if pieces.len() > 2 || step == 0 { fail bad("cron", "The $what \"$item\" is not understood.") }
+        let range = pieces[0].clone()
+        let from = low
+        let to = high
+        if range != "*" && range != "?" {
+            let ends = std.text.split(range, "-")
+            let .Some(first) = cron_number(ends[0], names, low) else { fail bad("cron", "The $what \"$item\" is not understood.") }
+            from = first
+            to = if pieces.len() == 2 { high } else { first }
+            if ends.len() == 2 {
+                let .Some(last) = cron_number(ends[1], names, low) else { fail bad("cron", "The $what \"$item\" is not understood.") }
+                to = last
+            }
+            if ends.len() > 2 || from < low || to > high || from > to { fail bad("cron", "The $what runs from $low to $high.") }
+        }
+        loop (v: u64 = from) {
+            if v > to { break }
+            on[v] = true
+            continue(v + step)
+        }
+    }
+    Part { on, every: written.starts_with("*") || written == "?" }
+}
+
+priv fn chosen(p: Part) -> Vec<u64> { [i for i in 0..p.on.len() if p.on[i]] }
+
+priv fn listed_words(items: [str]) -> str {
+    if items.len() < 2 { return std.text.join([i.clone() for i in items], "") }
+    let head = std.text.join([items[i].clone() for i in 0..items.len() - 1], ", ")
+    "$head and ${items[items.len() - 1]}"
+}
+
+/// Consecutive values become "a to b".
+priv fn ranges(values: [u64], name: u64 -> str) -> str {
+    let parts: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= values.len() { break }
+        let end = i
+        while end + 1 < values.len() && values[end + 1] == values[end] + 1 { end += 1 }
+        if end >= i + 2 {
+            parts.push("${name(values[i])} to ${name(values[end])}")
+            continue(end + 1)
+        }
+        parts.push(name(values[i]))
+        continue(i + 1)
+    }
+    listed_words(parts.view_of())
+}
+
+priv fn month_name(n: u64) -> str {
+    let names: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    names[n - 1].clone()
+}
+
+priv fn weekday_name(n: u64) -> str {
+    let names: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    names[n % 7].clone()
+}
+
+/// The step that makes exactly these values from the first to the end of the range.
+priv fn step_of(values: [u64], low: u64, high: u64) -> Option<u64> {
+    if values.len() < 3 || values[0] != low { return .None }
+    let step = values[1] - values[0]
+    if step < 2 { return .None }
+    for i in 1..values.len() { if values[i] - values[i - 1] != step { return .None } }
+    if values[values.len() - 1] + step <= high { return .None }
+    .Some(step)
+}
+
+priv fn time_words(minutes: Part, hours: Part) -> str {
+    let m = chosen(minutes)
+    let h = chosen(hours)
+    let all_hours = h.len() == 24
+    if m.len() == 1 && !all_hours && h.len() <= 6 {
+        let times = ["${two(x)}:${two(m[0])}" for x in h]
+        return "At ${listed_words(times.view_of())}"
+    }
+    let first = if m.len() == 60 { "Every minute" }
+        else if step_of(m.view_of(), 0, 59) is .Some(s) { "Every $s minutes" }
+        else if m.len() == 1 { if m[0] == 0 { "On the hour" } else { "At ${m[0]} ${if m[0] == 1 { "minute" } else { "minutes" }} past the hour" } }
+        else { "At minutes ${ranges(m.view_of(), { x => "$x" })} past the hour" }
+    if all_hours { return if m.len() == 1 { "$first, every hour" } else { first } }
+    if step_of(h.view_of(), 0, 23) is .Some(s) { return "$first, every $s hours" }
+    if h.len() > 1 && h[h.len() - 1] - h[0] + 1 == h.len() { return "$first, from ${two(h[0])}:00 to ${two(h[h.len() - 1])}:59" }
+    let hour_words = ["${two(x)}" for x in h]
+    "$first, during the ${listed_words(hour_words.view_of())} ${if h.len() == 1 { "hour" } else { "hours" }}"
+}
+
+priv fn cron(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Clock } fails { complete_blood_work.kit.Problem } {
+    let line = std.text.lower(a.get("cron").trim())
+    let shortcuts: [(str, str); 7] = [("@yearly", "0 0 1 1 *"), ("@annually", "0 0 1 1 *"), ("@monthly", "0 0 1 * *"), ("@weekly", "0 0 * * 0"), ("@daily", "0 0 * * *"), ("@midnight", "0 0 * * *"), ("@hourly", "0 * * * *")]
+    for s in shortcuts { if line == s.0 { line = s.1.clone() } }
+    if line == "@reboot" { return complete_blood_work.kit.answer("Once, each time the computer starts") }
+    let fields = std.text.split_whitespace(line)
+    if fields.len() != 5 { fail bad("cron", "A cron line has five parts: minute, hour, day of the month, month and day of the week.") }
+    let minutes = cron_part(fields[0], 0, 59, "", "minute")?
+    let hours = cron_part(fields[1], 0, 23, "", "hour")?
+    let days = cron_part(fields[2], 1, 31, "", "day of the month")?
+    let months = cron_part(fields[3], 1, 12, MONTHS, "month")?
+    let weekdays = cron_part(fields[4], 0, 7, WEEKDAYS, "day of the week")?
+    // Both 0 and 7 mean Sunday.
+    if weekdays.on[7] { weekdays.on[0] = true }
+    weekdays.on[7] = false
+
+    let words = time_words(minutes, hours)
+    let day_list = chosen(days)
+    let week_list = chosen(weekdays)
+    let day_words = if day_list.len() == 31 { "" } else { "on day ${ranges(day_list.view_of(), { x => "$x" })} of the month" }
+    let week_words = if week_list.len() == 7 { "" } else { "on ${ranges(week_list.view_of(), { x => weekday_name(x) })}" }
+    // With both days given and neither starting with *, cron runs when either one matches.
+    let either = !days.every && !weekdays.every
+    if either && (day_words.is_empty() || week_words.is_empty()) { day_words = ""; week_words = "" }
+    let when: Vec<str> = []
+    when.push(words)
+    if !day_words.is_empty() { when.push(day_words.clone()) }
+    if !week_words.is_empty() { when.push("${if day_words.is_empty() { "" } else if either { "and also " } else { "if it is " }}$week_words".replace("if it is on ", "if it is a ")) }
+    let month_list = chosen(months)
+    if month_list.len() != 12 { when.push("in ${ranges(month_list.view_of(), { x => month_name(x) })}") }
+    else if day_words.is_empty() && week_words.is_empty() { when.push("every day") }
+    let out = complete_blood_work.kit.answer(std.text.join(when, ", "))
+
+    let utc = a.get("zone") == "UTC"
+    let now = std.i64.div_floor(std.sys.Clock.wall().ns, 1000000000)
+    let offset_now = if utc { 0 } else { offset_at(std.time.Timestamp { ns: now * 1000000000 }) }
+    let today = std.i64.div_floor(now + offset_now, 86400)
+    let found: u64 = 0
+    let skipped = false
+    // Long enough for the 29th of February on a chosen weekday.
+    for n in 0..11000 {
+        if found >= 5 { break }
+        let number = today + n.to_i64()
+        let date = std.time.civil_from_days(number)
+        if !months.on[date.month.to_u64()] { continue }
+        let by_day = days.on[date.day.to_u64()]
+        let week: u64 = std.i64.rem_floor(number + 4, 7).to_u64()
+        let by_week = weekdays.on[week]
+        if !(if either { by_day || by_week } else { by_day && by_week }) { continue }
+        for h in chosen(hours) {
+            if found >= 5 { break }
+            for m in chosen(minutes) {
+                if found >= 5 { break }
+                let civil = number * 86400 + (h * 3600 + m * 60).to_i64()
+                let at = if utc { civil } else { from_local(civil) }
+                if at <= now { continue }
+                let offset = if utc { 0 } else { offset_at(std.time.Timestamp { ns: at * 1000000000 }) }
+                // A time the clocks jump over does not exist that day.
+                if at + offset != civil { skipped = true; continue }
+                found += 1
+                out.row("Run $found", "${std.time.weekday_short(std.time.weekday(date))} ${std.time.format_date(date)} ${two(h)}:${two(m)}")
+            }
+        }
+    }
+    let zone = if utc { "UTC" } else { "this Mac's time (now ${zone_text(offset_now)})" }
+    out.note = "Times are in $zone.${if skipped { " A time skipped by the clock change was left out." } else { "" }}"
+    if found == 0 { out.note = "This schedule never runs: the date does not exist." }
+    out
+}
+
+// ---- Versions
+
+priv fn version_of(field: str, written: str) -> semver.Version fails { complete_blood_work.kit.Problem } {
+    let s = written.trim().clone()
+    if s.starts_with("v") || s.starts_with("V") { s = s[1..s.len()].clone() }
+    let .Ok(v) = try semver.Version.parse(s) else { fail bad(field, "\"${written.trim()}\" is not a full version number such as 1.4.2 or 2.0.0-beta.1.") }
+    v
+}
+
+priv fn semver_parts(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = version_of("version", a.get("version"))?
+    let pre = "${v.pre}"
+    let build = "${v.build}"
+    let out = complete_blood_work.kit.answer(v.to_str())
+    out.row("Major", "${v.major}")
+    out.row("Minor", "${v.minor}")
+    out.row("Patch", "${v.patch}")
+    out.row("Pre-release", if pre.is_empty() { "none" } else { pre.clone() })
+    out.row("Build", if build.is_empty() { "none" } else { build })
+    if v.major < std.u64.MAX && v.minor < std.u64.MAX && v.patch < std.u64.MAX {
+        // Finishing a pre-release does not need a new number.
+        out.row("Next major", if !pre.is_empty() && v.minor == 0 && v.patch == 0 { "${v.major}.0.0" } else { "${v.major + 1}.0.0" })
+        out.row("Next minor", if !pre.is_empty() && v.patch == 0 { "${v.major}.${v.minor}.0" } else { "${v.major}.${v.minor + 1}.0" })
+        out.row("Next patch", if !pre.is_empty() { "${v.major}.${v.minor}.${v.patch}" } else { "${v.major}.${v.minor}.${v.patch + 1}" })
+    }
+    out
+}
+
+priv fn semver_compare(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let versions: Vec<semver.Version> = []
+    for line in a.lines("versions") {
+        if !line.trim().is_empty() { versions.push(version_of("versions", line)?) }
+    }
+    if versions.is_empty() { fail bad("versions", "Put at least one version in the list.") }
+    versions.sort_by { x, y => x.cmp_precedence(y) }
+    let out = complete_blood_work.kit.text(std.text.join([v.to_str() for v in versions], "\n"))
+    out.answer = "Newest: ${versions[versions.len() - 1].to_str()}"
+    out
+}
+
+/// One side of an npm range, rewritten the way the version library writes ranges.
+priv fn requirement(part: str) -> str {
+    let words = std.text.split_whitespace(part.replace(",", " "))
+    if words.len() == 3 && words[1] == "-" { return ">=${words[0].replace("v", "")}, <=${words[2].replace("v", "")}" }
+    let out: Vec<str> = []
+    let operator = ""
+    for w in words {
+        if w == ">=" || w == "<=" || w == ">" || w == "<" || w == "=" || w == "^" || w == "~" { operator = w.clone(); continue }
+        let c = "$operator$w".replace("~>", "~")
+        operator = ""
+        let at: u64 = 0
+        while at < c.len() && has_byte("<>=^~", c.byte(at)) { at += 1 }
+        let number = c[at..c.len()].clone()
+        if number.starts_with("v") { number = number[1..number.len()].clone() }
+        if at == 0 {
+            // npm reads a bare "1.2.3" as exactly that, and "1.2" or "1.x" as any that start so.
+            let wild = number.replace(".x", ".*").replace(".X", ".*")
+            out.push(if number == "*" || number == "x" || number == "X" { "*" } else if wild.contains("*") { wild } else { "=$number" })
+        } else {
+            out.push("${c[0..at]}$number")
+        }
+    }
+    std.text.join(out, ", ")
+}
+
+priv fn semver_range(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let requirements: Vec<semver.VersionReq> = []
+    for part in std.text.split(a.get("range"), "||") {
+        let written = requirement(part)
+        let .Ok(r) = try semver.VersionReq.parse(if written.is_empty() { "*" } else { written }) else { fail bad("range", "\"${part.trim()}\" is not a range this tool understands.") }
+        requirements.push(r)
+    }
+    let out = complete_blood_work.kit.Out {}
+    let inside: u64 = 0
+    for line in a.lines("versions") {
+        if line.trim().is_empty() { continue }
+        let v = version_of("versions", line)?
+        let yes = false
+        for r in requirements { if r.matches(v) { yes = true } }
+        if yes { inside += 1 }
+        out.row(line.trim(), if yes { "✓ in the range" } else { "✗ outside" })
+    }
+    out.answer = "$inside of ${out.rows.len()} allowed"
+    out.note = "A pre-release such as 2.0.0-rc.1 is only let in when the range names that same number."
+    out
+}
+
+// ---- git
+
+priv const ACCENTED: str = "à á â ã ä å ā ç č ć è é ê ë ē ě ì í î ï ī ñ ń ò ó ô õ ö ø ō ù ú û ü ū ý ÿ ž ź ż š ś ł đ ß æ œ"
+priv const UNACCENTED: str = "a a a a a a a c c c e e e e e e i i i i i n n o o o o o o o u u u u u y y z z z s s l d ss ae oe"
+
+/// Small letters, digits and single dashes.
+priv fn slug(text: str) -> str {
+    let low = std.text.lower(text).replace("'", "").replace("’", "")
+    let from = std.text.split_whitespace(ACCENTED)
+    let to = std.text.split_whitespace(UNACCENTED)
+    for i in 0..from.len() { low = low.replace(from[i], to[i]) }
+    let out = std.bytes.Bytes.new()
+    let dash = false
+    for i in 0..low.len() {
+        let b = low.byte(i)
+        if std.text.is_ascii_alnum(b) || b >= 128 {
+            if dash && !out.is_empty() { out.push_byte('-') }
+            dash = false
+            out.push_byte(b)
+        } else { dash = true }
+    }
+    utf8(move out)
+}
+
+priv fn git_branch(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let title = slug(a.get("title"))
+    if title.len() > 60 {
+        title = title[0..title.floor_char_boundary(60)].clone()
+        while title.ends_with("-") { title = title[0..title.len() - 1].clone() }
+    }
+    let ticket_text = a.get("ticket").replace("#", "")
+    let ticket = std.text.join([w.clone() for w in std.text.split_whitespace(ticket_text)], "-")
+    ticket = if ticket.is_empty() { "" } else if digits_only(ticket) { ticket } else { std.text.upper(slug(ticket)) }
+    let name = if ticket.is_empty() { title } else if title.is_empty() { ticket } else { "$ticket-$title" }
+    if name.is_empty() { fail bad("title", "Use some letters or numbers.") }
+    if a.get("type") != "none" { name = "${a.get("type")}/$name" }
+    let out = complete_blood_work.kit.text(name)
+    out.row("Command", "git switch -c $name")
+    out
+}
+
+priv fn commit_message(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let scope = a.get("scope").trim().clone()
+    if scope.contains("(") || scope.contains(")") || scope.contains("\n") { fail bad("scope", "Use a single short word, without brackets.") }
+    let summary = a.get("summary").trim().replace("\n", " ")
+    while summary.ends_with(".") { summary = summary[0..summary.len() - 1].clone() }
+    let breaking = a.get("breaking").trim().clone()
+    let head = "${a.get("type")}${if scope.is_empty() { "" } else { "($scope)" }}${if breaking.is_empty() { "" } else { "!" }}: $summary"
+    let parts: Vec<str> = []
+    parts.push(head.clone())
+    let body = a.get("body").trim().clone()
+    if !body.is_empty() { parts.push(body) }
+    let footers: Vec<str> = []
+    if !breaking.is_empty() { footers.push("BREAKING CHANGE: $breaking") }
+    let issue = a.get("issue").trim().clone()
+    if !issue.is_empty() { footers.push("Closes ${if digits_only(issue) { "#$issue" } else { issue }}") }
+    if !footers.is_empty() { parts.push(std.text.join(footers, "\n")) }
+    let out = complete_blood_work.kit.text(std.text.join(parts, "\n\n"))
+    let letters: u64 = 0
+    for _c in head.chars() { letters += 1 }
+    if letters > 72 { out.note = "The first line is $letters letters long. Under 72 is easier to read." }
+    out
+}
+
+priv const IGNORES: [(str, str, str); 13] = [
+    ("macos", "macOS", ".DS_Store\n._*\n.Spotlight-V100\n.Trashes")
+    ("secrets", "Passwords and keys", ".env\n.env.*\n!.env.example\n*.pem\n*.p12\n*.key")
+    ("editors", "Editors", ".vscode/*\n!.vscode/extensions.json\n.idea/\n*.iml\n*.swp\n*~")
+    ("node", "Node", "node_modules/\ndist/\nbuild/\ncoverage/\n*.log\n.cache/\n*.tsbuildinfo")
+    ("nextjs", "Next.js", ".next/\nout/\nnext-env.d.ts\n.vercel")
+    ("python", "Python", "__pycache__/\n*.py[cod]\n.venv/\nvenv/\n*.egg-info/\nbuild/\ndist/\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n.coverage")
+    ("go", "Go", "*.exe\n*.test\n*.out\nbin/")
+    ("rust", "Rust", "target/\n**/*.rs.bk")
+    ("java", "Java and Kotlin", "*.class\n*.jar\n*.war\ntarget/\nbuild/\n.gradle/\nhs_err_pid*")
+    ("swift", "Swift and Xcode", ".build/\nDerivedData/\nxcuserdata/\n*.xcuserstate\n*.ipa\n*.dSYM.zip")
+    ("terraform", "Terraform", ".terraform/\n*.tfstate\n*.tfstate.*\n*.tfvars\ncrash.log")
+    ("windows", "Windows", "Thumbs.db\nDesktop.ini\n$$RECYCLE.BIN/")
+    ("linux", "Linux", ".directory\n.Trash-*\n.nfs*")
+]
+
+priv fn gitignore(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let seen: Set<str> = Set.new()
+    let blocks: Vec<str> = []
+    for t in IGNORES {
+        if !a.on(t.0) { continue }
+        let lines: Vec<str> = []
+        for l in std.text.split(t.2, "\n") { if seen.insert(l.clone()) { lines.push(l.clone()) } }
+        if !lines.is_empty() { blocks.push("# ${t.1}\n${std.text.join(lines, "\n")}") }
+    }
+    if blocks.is_empty() { fail complete_blood_work.kit.problem("Turn on at least one kind of project.") }
+    complete_blood_work.kit.text("${std.text.join(blocks, "\n\n")}\n")
+}

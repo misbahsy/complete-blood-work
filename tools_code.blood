@@ -8,6 +8,7 @@ pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
     for s in format_specs() { out.push(s.clone()) }
     for s in data_specs() { out.push(s.clone()) }
     for s in net_specs() { out.push(s.clone()) }
+    for s in dev_specs() { out.push(s.clone()) }
     out
 }
 
@@ -64,6 +65,14 @@ priv fn work(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
         "github-url" => github_url(a)?
         "curl-convert" => curl_convert(a)?
         "curl-generator" => curl_generator(a)?
+        "chmod" => chmod(a)?
+        "cron" => cron(a)?
+        "semver" => semver_parts(a)?
+        "semver-compare" => semver_compare(a)?
+        "semver-range" => semver_range(a)?
+        "git-branch" => git_branch(a)?
+        "commit-message" => commit_message(a)?
+        "gitignore" => gitignore(a)?
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }

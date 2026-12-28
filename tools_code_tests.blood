@@ -321,3 +321,43 @@ test "curl commands turn into code that sends the same request" {
         assert said("axios-code", []).contains("method: \"get\"") && said("fetch-code", []).contains("\"Accept\": \"application/json\"")
     }
 }
+
+test "permissions, versions, branch names and commit messages" {
+    provide { std.sys.Host } {
+        assert said("chmod", []).starts_with("755\nLetters: rwxr-xr-x\n") && said("chmod", [("mode", "rwxr-xr-x")]).starts_with("755\n")
+        assert said("chmod", [("mode", "-rw-r-----")]).starts_with("640\n") && said("chmod", [("mode", "u=rwx,g=rx,o=")]).starts_with("750\n")
+        assert said("chmod", [("mode", "4755")]).contains("rwsr-xr-x") && said("chmod", [("mode", "rwSr--r-T")]).starts_with("5644\n")
+        assert said("chmod", [("mode", "888")]) == "error: mode" && said("chmod", [("mode", "hello")]) == "error: mode"
+        assert said("semver", []).contains("Pre-release: beta.2\nBuild: build.7\nNext major: 3.0.0\nNext minor: 2.5.0\nNext patch: 2.4.1")
+        assert said("semver", [("version", "v1.2")]) == "error: version"
+        assert said("semver-compare", []) == "Newest: 2.0.0\n1.9.3\n1.10.0\n2.0.0-rc.1\n2.0.0"
+        assert said("semver-range", []).starts_with("2 of 4 allowed\n1.2.0: ✗ outside\n1.4.9: ✓") && said("semver-range", []).contains("3.1.0: ✓")
+        assert said("semver-range", [("range", "1.2.3 - 2.0.0"), ("versions", "2.0.0\n2.0.1")]).starts_with("1 of 2")
+        assert said("semver-range", [("range", "1.x"), ("versions", "1.9.0\n2.0.0")]).starts_with("1 of 2")
+        assert said("semver-range", [("range", ">= 1.2.3 < 2"), ("versions", "1.2.3\n2.0.0")]).starts_with("1 of 2")
+        assert said("semver-range", [("range", "1.2.3"), ("versions", "1.3.0")]).starts_with("0 of 1")
+        assert said("git-branch", []).starts_with("feature/ABC-123-add-a-dark-mode-for-settings")
+        assert said("git-branch", [("title", "Don't crash: café!"), ("ticket", "#42"), ("type", "fix")]).starts_with("fix/42-dont-crash-cafe\n")
+        assert said("commit-message", []) == "feat: add dark mode"
+        assert said("commit-message", [("scope", "ui"), ("summary", "Drop it."), ("breaking", "old files"), ("issue", "7")]) == "feat(ui)!: Drop it\n\nBREAKING CHANGE: old files\nCloses #7"
+        assert said("gitignore-python", []).contains("__pycache__/") && !said("gitignore-python", []).contains("node_modules")
+        assert said("gitignore", [("macos", "no"), ("secrets", "no")]) == "error: "
+    }
+}
+
+test "cron lines are said in words and run on the right days" {
+    provide { std.sys.Host } {
+        assert said("cron", []).starts_with("Every 15 minutes, from 09:00 to 17:59, on Monday to Friday\n")
+        assert said("cron", [("cron", "@daily"), ("zone", "UTC")]).starts_with("At 00:00, every day\n")
+        assert said("cron", [("cron", "30 6,18 1 jan,jul *")]).starts_with("At 06:30 and 18:30, on day 1 of the month, in January and July\n")
+        assert said("cron", [("cron", "0 0 13 * 5"), ("zone", "UTC")]).starts_with("At 00:00, on day 13 of the month, and also on Friday\n")
+        let leap = said("cron", [("cron", "0 0 29 2 *"), ("zone", "UTC")])
+        assert leap.contains("-02-29 00:00") && !leap.contains("-03-") && leap.contains("Run 5: ")
+        assert !said("cron", [("cron", "0 0 30 2 *")]).contains("Run 1")
+        let sundays = said("cron", [("cron", "0 12 * * 7"), ("zone", "UTC")])
+        assert sundays.contains("Run 5: Sun ") && !sundays.contains("Mon ")
+        for wrong_one in ["* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "*/0 * * * *", "5-1 * * * *", "a * * * *"] {
+            assert said("cron", [("cron", wrong_one.clone())]) == "error: cron"
+        }
+    }
+}
