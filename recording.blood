@@ -1,0 +1,864 @@
+/// The recording studio's logic: what is kept, where it zooms, how it looks, and the motion of every
+/// output frame. Times are seconds of the recording; positions are 0 to 1 of the recorded screen.
+namespace complete_blood_work.recording
+
+@derive(Eq, Show, std.Json)
+pub struct Info {
+    pub version: u64 = 1
+    pub w: u64
+    pub h: u64
+    pub scale: f64 = 2.0
+    pub fps: u64 = 60
+    pub seconds: f64
+    pub camera: bool = false
+    pub mic: bool = false
+    pub system: bool = false
+    pub name: str = ""
+}
+
+/// pointer.json as written: moves are [t,x,y], clicks [t,x,y,button] and shapes [t,"arrow"].
+@derive(std.Json)
+pub struct RawPointer {
+    pub moves: Vec<Vec<f64>> = []
+    pub clicks: Vec<Vec<f64>> = []
+    pub shapes: Vec<std.json.Value> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct Move { pub t: f64, pub x: f32, pub y: f32 }
+
+@derive(Copy, Eq, Show)
+pub struct Cursor { pub t: f64, pub kind: u64 }
+
+pub struct Pointer {
+    pub moves: Vec<Move> = []
+    pub clicks: Vec<Move> = []
+    pub cursors: Vec<Cursor> = []
+}
+
+priv const CURSORS: [str; 7] = ["arrow", "text", "hand", "cross", "resize_h", "resize_v", "grab"]
+
+pub fn pointer(raw: RawPointer) -> Pointer {
+    let out = Pointer {}
+    for m in raw.moves { if m.len() >= 3 { out.moves.push(Move { t: m[0], x: m[1].to_f32(), y: m[2].to_f32() }) } }
+    for c in raw.clicks { if c.len() >= 3 { out.clicks.push(Move { t: c[0], x: c[1].to_f32(), y: c[2].to_f32() }) } }
+    for s in raw.shapes {
+        let .Some(at) = s.at_view(0) else { continue }
+        let .Some(name) = s.at_view(1) else { continue }
+        let .Some(t) = at.as_f64() else { continue }
+        let .Some(word) = name.as_str() else { continue }
+        let kind: u64 = 0
+        for i in 0..CURSORS.len() { if CURSORS[i] == word { kind = i } }
+        out.cursors.push(Cursor { t, kind })
+    }
+    out
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Span { pub from: f64, pub to: f64 }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Zoom {
+    pub from: f64
+    pub to: f64
+    pub level: f32 = 1.9
+    /// Follows the pointer, or else stays on `x`, `y`.
+    pub follow: bool = true
+    pub x: f32 = 0.5
+    pub y: f32 = 0.5
+    pub auto: bool = false
+}
+
+/// The shape of the film.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Aspect { Wide, Tall, Square, Classic, Original }
+
+/// The share of the picture cut away from each side.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Crop {
+    pub left: f32 = 0.0
+    pub top: f32 = 0.0
+    pub right: f32 = 0.0
+    pub bottom: f32 = 0.0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Look {
+    /// An index into `BACKGROUNDS`, unless `wallpaper` names a picture.
+    pub background: u64 = 0
+    pub wallpaper: str = ""
+    pub padding: f32 = 0.07
+    pub corners: f32 = 0.025
+    pub shadow: f32 = 0.6
+    pub shape: Aspect = .Wide
+    pub crop: Crop = Crop {}
+    pub blur: f32 = 0.5
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct PointerLook {
+    pub size: f32 = 1.5
+    pub smooth: f32 = 0.5
+    pub hide_still: bool = true
+    pub click_effect: bool = true
+    pub click_color: u64 = 0
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct CameraLook {
+    /// 0 top left, 1 top right, 2 bottom left, 3 bottom right.
+    pub corner: u64 = 3
+    /// Share of the shorter side of the film.
+    pub size: f32 = 0.24
+    pub round: bool = true
+    pub mirror: bool = true
+    pub hidden: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Sound { pub mic: f32 = 1.0, pub system: f32 = 1.0 }
+
+pub const VERSION: u64 = 1
+
+/// What edit.json holds.
+@derive(Eq, Show, std.Json)
+pub struct Edit {
+    pub version: u64 = 1
+    pub parts: Vec<Span> = []
+    pub zooms: Vec<Zoom> = []
+    pub look: Look = Look {}
+    pub pointer: PointerLook = PointerLook {}
+    pub camera: CameraLook = CameraLook {}
+    pub sound: Sound = Sound {}
+}
+
+pub const BACKGROUNDS: [(u32, u32); 8] = [
+    (0x7c3aed, 0x22d3ee), (0xf97316, 0xec4899), (0x0ea5e9, 0x22c55e), (0x4f46e5, 0xec4899),
+    (0x334155, 0x0f172a), (0xfda4af, 0xfde68a), (0xf1f5f9, 0xcbd5e1), (0x000000, 0x000000),
+]
+
+pub const CLICK_COLORS: [u32; 4] = [0xffffff, 0x2563eb, 0xf59e0b, 0xf43f36]
+
+pub struct Project {
+    pub info: Info
+    pub pointer: Pointer
+    pub edit: Edit
+    priv undo: Vec<Edit> = []
+    priv redo: Vec<Edit> = []
+    priv tag: str = ""
+}
+
+/// A recording as it was made, with zooms where the clicks are.
+pub fn new(move info: Info, move pointer: Pointer) -> Project {
+    let edit = Edit {}
+    edit.parts.push(Span { from: 0.0, to: max64(info.seconds, 0.001) })
+    edit.zooms = auto_zooms(pointer.clicks, edit.parts)
+    Project { info, pointer, edit }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Problem {
+    Unreadable
+    Newer
+}
+
+/// The project with what was saved earlier. Times outside the recording are pulled inside it.
+pub fn load(move info: Info, move pointer: Pointer, json: str) -> Project fails { Problem } {
+    let decoded = try std.json.decode<Edit>(json)
+    let .Ok(edit) = decoded else { fail .Unreadable }
+    if edit.version > VERSION { fail .Newer }
+    let end = max64(info.seconds, 0.001)
+    let parts: Vec<Span> = []
+    let after = 0.0
+    for p in edit.parts {
+        let s = Span { from: max64(after, p.from), to: min64(end, p.to) }
+        if s.to - s.from > 0.001 {
+            parts.push(s)
+            after = s.to
+        }
+    }
+    if parts.is_empty() { parts.push(Span { from: 0.0, to: end }) }
+    edit.parts = parts
+    let zooms: Vec<Zoom> = []
+    let after = 0.0
+    for saved in edit.zooms {
+        let z = saved
+        z.from = max64(after, z.from)
+        z.to = min64(end, z.to)
+        z.level = clamp32(z.level, 1.0, 4.0)
+        if z.to - z.from > 0.001 {
+            zooms.push(z)
+            after = z.to
+        }
+    }
+    edit.zooms = zooms
+    edit.look.background = std.num.min<u64>(edit.look.background, BACKGROUNDS.len() - 1)
+    edit.pointer.click_color = std.num.min<u64>(edit.pointer.click_color, CLICK_COLORS.len() - 1)
+    Project { info, pointer, edit }
+}
+
+pub fn Project.json(p: Project) -> str { std.json.encode(p.edit) }
+
+// ---- Undo ----
+
+/// Call before changing `edit`. Changes in a row with the same non-empty tag undo together.
+pub fn Project.remember(mut p: Project, tag: str) {
+    if !tag.is_empty() && p.tag == tag { return }
+    p.tag = tag.clone()
+    if p.undo.len() == 100 { let _ = try p.undo.remove(0) }
+    p.undo.push(p.edit.clone())
+    p.redo.clear()
+}
+
+/// Ends a run of changes with the same tag.
+pub fn Project.settle(mut p: Project) { p.tag = "" }
+
+pub fn Project.can_undo(p: Project) -> bool { !p.undo.is_empty() }
+pub fn Project.can_redo(p: Project) -> bool { !p.redo.is_empty() }
+
+pub fn Project.undo_last(mut p: Project) {
+    let .Ok(before) = try p.undo.pop() else { return }
+    p.redo.push(std.mem.replace(mut p.edit, move before))
+    p.tag = ""
+}
+
+pub fn Project.redo_last(mut p: Project) {
+    let .Ok(after) = try p.redo.pop() else { return }
+    p.undo.push(std.mem.replace(mut p.edit, move after))
+    p.tag = ""
+}
+
+// ---- Parts that are kept ----
+
+priv const SHORTEST: f64 = 0.3
+
+/// Seconds of the finished film.
+pub fn Project.duration(p: Project) -> f64 {
+    let sum = 0.0
+    for s in p.edit.parts { sum += s.to - s.from }
+    sum
+}
+
+pub fn Project.frames(p: Project, fps: u64) -> u64 {
+    let n = (p.duration() * fps.to_f64() + 0.5).to_u64()
+    if n == 0 { 1 } else { n }
+}
+
+/// The moment of the recording shown at this moment of the film.
+pub fn Project.source_at(p: Project, t: f64) -> f64 {
+    let left = max64(t, 0.0)
+    for s in p.edit.parts {
+        if left < s.to - s.from { return s.from + left }
+        left -= s.to - s.from
+    }
+    p.edit.parts[p.edit.parts.len() - 1].to
+}
+
+/// Where in the film this moment of the recording is. A removed moment gives the next kept one.
+pub fn Project.film_at(p: Project, source: f64) -> f64 {
+    let before = 0.0
+    for s in p.edit.parts {
+        if source < s.to { return before + max64(0.0, source - s.from) }
+        before += s.to - s.from
+    }
+    before
+}
+
+pub fn Project.part_at(p: Project, source: f64) -> Option<u64> {
+    for i in 0..p.edit.parts.len() {
+        if source >= p.edit.parts[i].from && source < p.edit.parts[i].to { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Project.can_split(p: Project, source: f64) -> bool {
+    let .Some(i) = p.part_at(source) else { return false }
+    source - p.edit.parts[i].from >= SHORTEST && p.edit.parts[i].to - source >= SHORTEST
+}
+
+pub fn Project.split(mut p: Project, source: f64) {
+    if !p.can_split(source) { return }
+    let .Some(i) = p.part_at(source) else { return }
+    p.remember("")
+    let parts: Vec<Span> = []
+    for j in 0..p.edit.parts.len() {
+        let s = p.edit.parts[j]
+        if j == i {
+            parts.push(Span { from: s.from, to: source })
+            parts.push(Span { from: source, to: s.to })
+        } else {
+            parts.push(s)
+        }
+    }
+    p.edit.parts = parts
+}
+
+/// Removes a part, unless it is the only one.
+pub fn Project.delete_part(mut p: Project, i: u64) {
+    if p.edit.parts.len() < 2 || i >= p.edit.parts.len() { return }
+    p.remember("")
+    let _ = try p.edit.parts.remove(i)
+}
+
+/// The removed stretches, in order.
+pub fn Project.gaps(p: Project) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let at = 0.0
+    for s in p.edit.parts {
+        if s.from - at > 0.001 { out.push(Span { from: at, to: s.from }) }
+        at = s.to
+    }
+    if p.info.seconds - at > 0.001 { out.push(Span { from: at, to: p.info.seconds }) }
+    out
+}
+
+/// Puts back a removed stretch, joining it to the parts that touch it.
+pub fn Project.restore(mut p: Project, gap: Span) {
+    p.remember("")
+    let parts: Vec<Span> = []
+    let back = gap
+    let placed = false
+    for s in p.edit.parts {
+        if s.to >= back.from - 0.001 && s.from <= back.to + 0.001 {
+            back = Span { from: min64(back.from, s.from), to: max64(back.to, s.to) }
+        } else if s.to < back.from {
+            parts.push(s)
+        } else {
+            if !placed {
+                parts.push(back)
+                placed = true
+            }
+            parts.push(s)
+        }
+    }
+    if !placed { parts.push(back) }
+    p.edit.parts = parts
+}
+
+/// Drags the very start of the film. `tag` keeps one drag as one step of undo.
+pub fn Project.trim_start(mut p: Project, source: f64, tag: str) {
+    p.remember(tag)
+    let end = p.edit.parts[0].to
+    p.edit.parts[0].from = max64(0.0, min64(source, end - SHORTEST))
+}
+
+pub fn Project.trim_end(mut p: Project, source: f64, tag: str) {
+    p.remember(tag)
+    let last = p.edit.parts.len() - 1
+    let start = p.edit.parts[last].from
+    p.edit.parts[last].to = min64(p.info.seconds, max64(source, start + SHORTEST))
+}
+
+// ---- Zooms ----
+
+priv const LEAD: f64 = 0.6
+priv const HOLD: f64 = 2.0
+priv const MERGE: f64 = 1.5
+priv const SHORTEST_ZOOM: f64 = 0.5
+
+/// Zooms around the clicks: nearby clicks share one, which starts just before the first and holds after
+/// the last. A click right at the end of a part (such as the one that stops recording) gets none.
+pub fn auto_zooms(clicks: [Move], parts: [Span]) -> Vec<Zoom> {
+    let out: Vec<Zoom> = []
+    for part in parts {
+        let here: u64 = out.len()
+        for c in clicks {
+            if c.t < part.from || c.t > part.to - SHORTEST_ZOOM { continue }
+            let from = max64(part.from, c.t - LEAD)
+            let to = min64(part.to, c.t + HOLD)
+            if out.len() > here && from - out[out.len() - 1].to < MERGE {
+                out[out.len() - 1].to = to
+            } else {
+                out.push(Zoom { from, to, auto: true })
+            }
+        }
+    }
+    out
+}
+
+/// Replaces the automatic zooms with fresh ones, keeping those made by hand.
+pub fn Project.zoom_on_clicks(mut p: Project) {
+    p.remember("")
+    let fresh = auto_zooms(p.pointer.clicks, p.edit.parts)
+    let next: u64 = 0
+    let out: Vec<Zoom> = []
+    let by_hand: Vec<Zoom> = []
+    for z in p.edit.zooms { if !z.auto { by_hand.push(z) } }
+    for h in by_hand {
+        while next < fresh.len() && fresh[next].from < h.from {
+            if fresh[next].to <= h.from { out.push(fresh[next]) }
+            next += 1
+        }
+        out.push(h)
+        while next < fresh.len() && fresh[next].from < h.to { next += 1 }
+    }
+    while next < fresh.len() {
+        out.push(fresh[next])
+        next += 1
+    }
+    p.edit.zooms = out
+}
+
+pub fn Project.zoom_at(p: Project, source: f64) -> Option<u64> {
+    for i in 0..p.edit.zooms.len() {
+        if source >= p.edit.zooms[i].from && source < p.edit.zooms[i].to { return .Some(i) }
+    }
+    .None
+}
+
+/// Adds a three second zoom starting here, or as much of one as fits before the next. Returns its place.
+pub fn Project.add_zoom(mut p: Project, source: f64) -> Option<u64> {
+    if p.zoom_at(source).is_some() { return .None }
+    let at: u64 = 0
+    while at < p.edit.zooms.len() && p.edit.zooms[at].from <= source { at += 1 }
+    let low = if at == 0 { 0.0 } else { p.edit.zooms[at - 1].to }
+    let high = if at == p.edit.zooms.len() { p.info.seconds } else { p.edit.zooms[at].from }
+    if high - low < SHORTEST_ZOOM { return .None }
+    let from = max64(low, min64(source, high - SHORTEST_ZOOM))
+    let to = min64(high, from + 3.0)
+    p.remember("")
+    let zooms: Vec<Zoom> = []
+    for i in 0..at { zooms.push(p.edit.zooms[i]) }
+    zooms.push(Zoom { from, to })
+    for i in at..p.edit.zooms.len() { zooms.push(p.edit.zooms[i]) }
+    p.edit.zooms = zooms
+    .Some(at)
+}
+
+/// How far zoom `i` can reach without touching its neighbours.
+priv fn Project.room(p: Project, i: u64) -> (f64, f64) {
+    let low = if i == 0 { 0.0 } else { p.edit.zooms[i - 1].to }
+    let high = if i + 1 == p.edit.zooms.len() { p.info.seconds } else { p.edit.zooms[i + 1].from }
+    (low, high)
+}
+
+pub fn Project.move_zoom(mut p: Project, i: u64, from: f64, tag: str) {
+    if i >= p.edit.zooms.len() { return }
+    p.remember(tag)
+    let (low, high) = p.room(i)
+    let long = p.edit.zooms[i].to - p.edit.zooms[i].from
+    let start = max64(low, min64(from, high - long))
+    p.edit.zooms[i].from = start
+    p.edit.zooms[i].to = start + long
+    p.edit.zooms[i].auto = false
+}
+
+/// Drags one end of a zoom.
+pub fn Project.resize_zoom(mut p: Project, i: u64, to: f64, left: bool, tag: str) {
+    if i >= p.edit.zooms.len() { return }
+    p.remember(tag)
+    let (low, high) = p.room(i)
+    let z = p.edit.zooms[i]
+    if left {
+        p.edit.zooms[i].from = max64(low, min64(to, z.to - SHORTEST_ZOOM))
+    } else {
+        p.edit.zooms[i].to = min64(high, max64(to, z.from + SHORTEST_ZOOM))
+    }
+    p.edit.zooms[i].auto = false
+}
+
+pub fn Project.delete_zoom(mut p: Project, i: u64) {
+    if i >= p.edit.zooms.len() { return }
+    p.remember("")
+    let _ = try p.edit.zooms.remove(i)
+}
+
+// ---- Output size and look ----
+
+/// Width and height of the film, both even, with `short` pixels on the shorter side.
+pub fn Project.size(p: Project, short: u64) -> (u64, u64) {
+    let c = p.edit.look.crop
+    let cw = p.info.w.to_f64() * (1.0 - c.left - c.right).to_f64()
+    let ch = p.info.h.to_f64() * (1.0 - c.top - c.bottom).to_f64()
+    let ratio: f64 = match p.edit.look.shape {
+        .Wide => 16.0 / 9.0
+        .Tall => 9.0 / 16.0
+        .Square => 1.0
+        .Classic => 4.0 / 3.0
+        // The picture's own shape, with the background the same width on every side.
+        .Original => {
+            let edge = p.edit.look.padding.to_f64() * min64(cw, ch)
+            max64(0.2, min64(5.0, (cw + 2.0 * edge) / max64(1.0, ch + 2.0 * edge)))
+        }
+    }
+    let stretch: f64 = if ratio >= 1.0 { ratio } else { 1.0 / ratio }
+    let long = (short.to_f64() * stretch / 2.0 + 0.5).to_u64() * 2
+    let even = short / 2 * 2
+    if ratio >= 1.0 { (long, even) } else { (even, long) }
+}
+
+@derive(std.Json)
+priv struct LookJson {
+    w: u64
+    h: u64
+    fps: u64
+    back: Vec<u32>
+    wallpaper: str
+    pad: f32
+    corner: f32
+    shadow: f32
+    crop: Vec<f32>
+    click_color: u32
+    mirror_camera: bool
+    mic: f32
+    system: f32
+    cuts: Vec<Vec<f64>>
+}
+
+/// What `cbw_studio_set` takes besides the rows.
+pub fn Project.look_json(p: Project, w: u64, h: u64, fps: u64) -> str {
+    let l = p.edit.look.clone()
+    let (a, b) = BACKGROUNDS[l.background]
+    let cuts: Vec<Vec<f64>> = []
+    for s in p.edit.parts { cuts.push([s.from, s.to]) }
+    let c = l.crop
+    std.json.encode(LookJson {
+        w, h, fps, back: [a, b], wallpaper: l.wallpaper.clone(), pad: l.padding, corner: l.corners, shadow: l.shadow
+        crop: [c.left, c.top, 1.0 - c.left - c.right, 1.0 - c.top - c.bottom]
+        click_color: CLICK_COLORS[p.edit.pointer.click_color], mirror_camera: p.edit.camera.mirror
+        mic: p.edit.sound.mic, system: p.edit.sound.system, cuts
+    })
+}
+
+// ---- Motion ----
+
+pub const ROW: u64 = 19
+
+/// Motion is worked out on a fixed grid, so every frame rate shows the same movement.
+priv const RATE: u64 = 120
+priv const STEP: f32 = 0.008333333
+
+priv fn max64(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+priv fn min64(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+priv fn max32(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+priv fn min32(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+priv fn clamp32(x: f32, low: f32, high: f32) -> f32 { max32(low, min32(high, x)) }
+priv fn ease(x: f32) -> f32 {
+    let u = clamp32(x, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// A critically damped spring: it never swings past a target that stays still.
+@derive(Copy)
+priv struct Spring { at: f32, speed: f32 = 0.0 }
+
+/// `pull` sets how quick the spring is; `fade` is what is left of it after one step.
+@derive(Copy)
+priv struct Damping { pull: f32, fade: f32 }
+
+priv fn damping(pull: f32) -> Damping { Damping { pull, fade: std.f32.exp(-pull * STEP) } }
+
+priv fn Spring.step(mut s: Spring, target: f32, d: Damping) {
+    let off = s.at - target
+    let push = (s.speed + d.pull * off) * STEP
+    s.at = target + (off + push) * d.fade
+    s.speed = (s.speed - d.pull * push) * d.fade
+}
+
+/// Where each grid step is in the recording, and where the pointer is then.
+priv struct Track {
+    src: Vec<f64>
+    part: Vec<u32>
+    x: Vec<f32>
+    y: Vec<f32>
+}
+
+priv fn track(p: Project, steps: u64) -> Track {
+    let out = Track { src: Vec.filled<f64>(steps, 0.0), part: Vec.filled<u32>(steps, 0), x: Vec.filled<f32>(steps, 0.5), y: Vec.filled<f32>(steps, 0.5) }
+    let part: u64 = 0
+    let before = 0.0
+    let next: u64 = 0
+    let moves = p.pointer.moves.len()
+    for k in 0..steps {
+        let t = k.to_f64() / 120.0
+        while part + 1 < p.edit.parts.len() && t - before >= p.edit.parts[part].to - p.edit.parts[part].from - 1e-9 {
+            before += p.edit.parts[part].to - p.edit.parts[part].from
+            part += 1
+        }
+        let src = min64(p.edit.parts[part].from + (t - before), p.edit.parts[part].to)
+        out.src[k] = src
+        out.part[k] = part.to_u32()
+        if moves == 0 { continue }
+        while next < moves && p.pointer.moves[next].t <= src { next += 1 }
+        if next == 0 || next == moves {
+            let m = p.pointer.moves[if next == 0 { 0 } else { next - 1 }]
+            out.x[k] = m.x
+            out.y[k] = m.y
+        } else {
+            let a = p.pointer.moves[next - 1]
+            let b = p.pointer.moves[next]
+            // Nothing is written while the pointer rests, so a long gap ends in a short move.
+            let start = max64(a.t, b.t - 0.1)
+            let u: f32 = if src <= start || b.t - start <= 0.0 { 0.0 } else { ((src - start) / (b.t - start)).to_f32() }
+            out.x[k] = a.x + (b.x - a.x) * u
+            out.y[k] = a.y + (b.y - a.y) * u
+        }
+    }
+    out
+}
+
+/// True where a part starts after something was left out.
+priv fn cut_before(p: Project, part: [u32], k: u64) -> bool {
+    k > 0 && part[k] != part[k - 1] && p.edit.parts[part[k].to_u64()].from - p.edit.parts[part[k - 1].to_u64()].to > 0.01
+}
+
+/// Smooths forwards then backwards, which leaves no lag.
+priv fn smooth(mut values: Vec<f32>, from: u64, to: u64, k: f32) {
+    let at = values[from]
+    for i in from..to {
+        at += (values[i] - at) * k
+        values[i] = at
+    }
+    let i = to
+    let back = values[to - 1]
+    while i > from {
+        i -= 1
+        back += (values[i] - back) * k
+        values[i] = back
+    }
+}
+
+/// A click that is in the film, at its grid step.
+priv struct Hit { k: u64, x: f32, y: f32 }
+
+priv fn hits(p: Project, tr: Track) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    let next: u64 = 0
+    let n = tr.src.len()
+    let half = 1.0 / 240.0
+    for c in p.pointer.clicks {
+        while next < n && tr.src[next] < c.t - half { next += 1 }
+        if next == n { break }
+        // A click in a removed stretch has no step near it.
+        if tr.src[next] - c.t <= half * 2.0 { out.push(Hit { k: next, x: c.x, y: c.y }) }
+    }
+    out
+}
+
+/// Pulls the smoothed path back so that it passes exactly through each click.
+priv fn pin(mut tr: Track, clicks: [Hit]) {
+    if clicks.is_empty() { return }
+    let n = tr.x.len()
+    let off_x: Vec<f32> = []
+    let off_y: Vec<f32> = []
+    for c in clicks {
+        off_x.push(c.x - tr.x[c.k])
+        off_y.push(c.y - tr.y[c.k])
+    }
+    let reach: u64 = 24
+    let x = Vec.filled<f32>(n, 0.0)
+    let y = Vec.filled<f32>(n, 0.0)
+    for i in 0..clicks.len() {
+        let k = clicks[i].k
+        if i > 0 && clicks[i - 1].k == k { continue }
+        // Each correction fades out before the neighbouring click, so both stay exact.
+        let left = if i > 0 { std.num.min<u64>(reach, k - clicks[i - 1].k) } else { reach }
+        let after = i + 1
+        while after < clicks.len() && clicks[after].k == k { after += 1 }
+        let right = if after < clicks.len() { std.num.min<u64>(reach, clicks[after].k - k) } else { reach }
+        let from = if k > left { k - left } else { 0 }
+        for j in from..std.num.min<u64>(n, k + right + 1) {
+            let span = if j < k { left } else { right }
+            let off = if j < k { k - j } else { j - k }
+            let w: f32 = if off == 0 { 1.0 } else { ease(1.0 - off.to_f32() / span.to_f32()) }
+            x[j] += off_x[i] * w
+            y[j] += off_y[i] * w
+        }
+    }
+    for j in 0..n {
+        tr.x[j] += x[j]
+        tr.y[j] += y[j]
+    }
+}
+
+/// How visible the pointer is on each step when a resting one is hidden.
+priv fn resting(tr: Track, clicks: [Hit]) -> Vec<f32> {
+    let n = tr.x.len()
+    let busy = Vec.filled<u8>(n, 0)
+    let ax = tr.x[0]
+    let ay = tr.y[0]
+    for k in 0..n {
+        let dx = tr.x[k] - ax
+        let dy = tr.y[k] - ay
+        if dx * dx + dy * dy > 0.000016 {
+            busy[k] = 1
+            ax = tr.x[k]
+            ay = tr.y[k]
+        }
+    }
+    for c in clicks { busy[c.k] = 1 }
+    let out = Vec.filled<f32>(n, 0.0)
+    let since: f32 = 0.0
+    for k in 0..n {
+        since = if busy[k] == 1 { 0.0 } else { since + STEP }
+        // Stays for a second and a half, then fades.
+        out[k] = 1.0 - ease((since - 1.5) / 0.3)
+    }
+    let until: f32 = 1000.0
+    let k = n
+    while k > 0 {
+        k -= 1
+        until = if busy[k] == 1 { 0.0 } else { until + STEP }
+        out[k] = max32(out[k], 1.0 - ease(until / 0.25))
+    }
+    out
+}
+
+/// The six camera values of a row: middle x and y, height, shape, roundness, visibility. A later
+/// layout that changes over time belongs here.
+priv fn camera_row(p: Project, w: u64, h: u64) -> [f32; 6] {
+    let c = p.edit.camera
+    if !p.info.camera || c.hidden { return [0.5, 0.5, c.size, 1.0, 0.0, 0.0] }
+    let (wide, high) = (w.to_f32(), h.to_f32())
+    let short = min32(wide, high)
+    let side = c.size * short
+    let gap = 0.035 * short + side / 2.0
+    let x = if c.corner % 2 == 0 { gap } else { wide - gap }
+    let y = if c.corner < 2 { gap } else { high - gap }
+    [x / wide, y / high, side / high, 1.0, if c.round { 1.0 } else { 0.22 }, 1.0]
+}
+
+/// One row of `ROW` numbers per output frame, as `native/studio_mac.h` describes them.
+pub fn Project.bake(p: Project, fps: u64, w: u64, h: u64) -> Vec<f32> {
+    let frames = p.frames(fps)
+    // The same whatever the frame rate, because smoothing also looks backwards from the last step.
+    let steps = (p.duration() * 120.0).to_u64() + 1
+    let tr = track(p, steps)
+    let soft = p.edit.pointer.smooth
+    if soft > 0.0 && !p.pointer.moves.is_empty() {
+        let k = 1.0 - std.f32.exp(-STEP / (0.09 * soft))
+        let start: u64 = 0
+        for i in 1..=steps {
+            if i == steps || cut_before(p, tr.part, i) {
+                smooth(mut tr.x, start, i, k)
+                smooth(mut tr.y, start, i, k)
+                start = i
+            }
+        }
+    }
+    let clicks = hits(p, tr)
+    pin(mut tr, clicks)
+    let seen = if p.edit.pointer.hide_still { resting(tr, clicks) } else { Vec.filled<f32>(steps, 1.0) }
+
+    let c = p.edit.look.crop
+    let left = c.left
+    let top = c.top
+    let cw = 1.0 - c.left - c.right
+    let ch = 1.0 - c.top - c.bottom
+    let mx = left + cw / 2.0
+    let my = top + ch / 2.0
+    let pull = damping(7.5)
+    let zoom = Spring { at: 0.0 }
+    let px = Spring { at: mx }
+    let py = Spring { at: my }
+    // Where the view is heading.
+    let fx = mx
+    let fy = my
+    let current: u64 = std.u64.MAX
+    let wait_until = 0.0
+    let zoom_next: u64 = 0
+    let click_next: u64 = 0
+    let cursor_next: u64 = 0
+    let camera = camera_row(p, w, h)
+    let effect = p.edit.pointer.click_effect
+    let out = Vec.filled<f32>(frames * ROW, 0.0)
+    let frame: u64 = 0
+    let want: u64 = 0
+    let last_x = mx
+    let last_y = my
+    let last_z: f32 = 0.0
+    let fresh = false
+    for k in 0..steps {
+        let src = tr.src[k]
+        let cut = cut_before(p, tr.part, k)
+        if cut { fresh = true }
+        while zoom_next < p.edit.zooms.len() && p.edit.zooms[zoom_next].to <= src { zoom_next += 1 }
+        let level: f32 = 1.0
+        if zoom_next < p.edit.zooms.len() && p.edit.zooms[zoom_next].from <= src {
+            let z = p.edit.zooms[zoom_next]
+            level = z.level
+            if current != zoom_next || cut {
+                current = zoom_next
+                fx = tr.x[k]
+                fy = tr.y[k]
+                wait_until = z.from
+                // Aim at where the click will be, not where the pointer is on its way there.
+                for click in p.pointer.clicks {
+                    if click.t >= src && click.t < z.to {
+                        fx = click.x
+                        fy = click.y
+                        wait_until = click.t
+                        break
+                    }
+                }
+            }
+            if !z.follow {
+                fx = z.x
+                fy = z.y
+            } else if src >= wait_until {
+                // Only moves when the pointer leaves the middle of the view.
+                let dx = 0.28 * cw / level
+                let dy = 0.28 * ch / level
+                fx = clamp32(fx, tr.x[k] - dx, tr.x[k] + dx)
+                fy = clamp32(fy, tr.y[k] - dy, tr.y[k] + dy)
+            }
+            fx = clamp32(fx, left + cw / (2.0 * level), left + cw - cw / (2.0 * level))
+            fy = clamp32(fy, top + ch / (2.0 * level), top + ch - ch / (2.0 * level))
+        } else {
+            current = std.u64.MAX
+            fx = mx
+            fy = my
+        }
+        let target: f32 = if level == 1.0 { 0.0 } else { std.f32.ln(level) }
+        if k == 0 || cut {
+            zoom = Spring { at: target }
+            px = Spring { at: fx }
+            py = Spring { at: fy }
+        } else {
+            zoom.step(target, pull)
+            px.step(fx, pull)
+            py.step(fy, pull)
+        }
+        while click_next < clicks.len() && clicks[click_next].k <= k { click_next += 1 }
+
+        while frame < frames && want == k {
+            let z = max32(1.0, std.f32.exp(zoom.at))
+            let x = clamp32(px.at, left + cw / (2.0 * z), left + cw - cw / (2.0 * z))
+            let y = clamp32(py.at, top + ch / (2.0 * z), top + ch - ch / (2.0 * z))
+            let at = frame * ROW
+            out[at] = src.to_f32()
+            out[at + 1] = z
+            out[at + 2] = x
+            out[at + 3] = y
+            out[at + 4] = tr.x[k]
+            out[at + 5] = tr.y[k]
+            let inside = tr.x[k] > -0.02 && tr.x[k] < 1.02 && tr.y[k] > -0.02 && tr.y[k] < 1.02
+            out[at + 6] = if p.pointer.moves.is_empty() || !inside { 0.0 } else { p.edit.pointer.size * seen[k] }
+            while cursor_next < p.pointer.cursors.len() && p.pointer.cursors[cursor_next].t <= src { cursor_next += 1 }
+            out[at + 7] = if cursor_next == 0 { 0.0 } else { p.pointer.cursors[cursor_next - 1].kind.to_f32() }
+            out[at + 8] = -1.0
+            if effect && click_next > 0 {
+                let hit = clicks[click_next - 1]
+                let age = (k - hit.k).to_f32() * STEP
+                if age < 0.45 && tr.part[hit.k] == tr.part[k] {
+                    out[at + 8] = age / 0.45
+                    out[at + 9] = hit.x
+                    out[at + 10] = hit.y
+                }
+            }
+            out[at + 11] = 1.0
+            for i in 0..6u64 { out[at + 12 + i] = camera[i] }
+            if frame > 0 && !fresh {
+                let moved = std.f32.abs(x - last_x) + std.f32.abs(y - last_y) + std.f32.abs(zoom.at - last_z) * 0.5
+                out[at + 18] = p.edit.look.blur * ease(moved * fps.to_f32() / 0.8)
+            }
+            fresh = false
+            last_x = x
+            last_y = y
+            last_z = zoom.at
+            frame += 1
+            want = (frame * RATE + fps / 2) / fps
+        }
+    }
+    out
+}
