@@ -43,6 +43,16 @@ pub extern service Pictures {
 pub extern service Pdfs {
     fn result_len() -> u64 = "cbw_pdfs_result_len"
     fn take_result(mut out: [u8]) -> u64 = "cbw_pdfs_take_result"
+    fn add(paths: [u8]) = "cbw_pdfs_add"
+    fn unlock(source: u64, password: [u8]) = "cbw_pdfs_unlock"
+    fn reset() = "cbw_pdfs_reset"
+    fn render(token: u64, max_w: u64, max_h: u64, page: [u8]) = "cbw_pdfs_render"
+    fn take_pixels(token: u64, mut out: [u8]) -> u64 = "cbw_pdfs_take_pixels"
+    fn save(job: [u8], password: [u8]) = "cbw_pdfs_save"
+    fn cancel() = "cbw_pdfs_cancel"
+    fn text_shape(script: u64, text: [u8]) -> f64 = "cbw_pdfs_text_shape"
+    fn today(mut out: [u8]) -> u64 = "cbw_pdfs_today"
+    fn clipboard(mut out: [u8]) -> u64 = "cbw_pdfs_clipboard"
 }
 
 pub const TOGGLE: u32 = 't'

@@ -1,0 +1,247 @@
+namespace complete_blood_work.app
+
+priv fn tap(mut s: State, move msg: PdfMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Pdfs(move msg), mut cmds)
+}
+
+/// The result text the native code would send.
+priv fn result(kind: str, more: str) -> str {
+    let base = "{\"kind\":\"$kind\",\"token\":0,\"w\":0,\"h\":0,\"files\":[],\"name\":\"\",\"count\":0,\"before\":0,\"after\":0,\"problem\":\"\"}"
+    if more.is_empty() { return base }
+    let at = more.find(":") catch { _ => 0 }
+    let key = more[0..at]
+    let start = base.find(key) catch { _ => 0 }
+    let end = base.find_from(",\"", start) catch { _ => base.len() - 1 }
+    "${base[0..start]}$more${base[end..base.len()]}"
+}
+
+priv fn file(id: u64, name: str, pages: u64, locked: bool) -> str {
+    let sizes: Vec<str> = []
+    for _ in 0..pages {
+        sizes.push("612")
+        sizes.push("792")
+    }
+    "{\"id\":$id,\"name\":\"$name\",\"locked\":$locked,\"restricted\":false,\"wrong\":false,\"error\":\"\",\"sizes\":[${std.text.join(sizes, ",")}]}"
+}
+
+priv fn open(mut s: State, files: str) { tap(mut s, .Result(result("opened", "\"files\":[$files]"))) }
+
+priv fn with_pages(pages: u64) -> State {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    s.page = .Tool(.Pdf)
+    open(mut s, file(1, "report.pdf", pages, false))
+    s
+}
+
+priv fn image() -> Option<ui.ImageId> {
+    if ui.ExternalSlot.new(3) is .Some(slot) { return .Some(ui.ImageId.external(slot)) }
+    .None
+}
+
+/// Does what `main` does with drawing jobs, and returns the last save job.
+priv fn work(mut s: State) -> Option<PdfJob> {
+    let save: Option<PdfJob> = .None
+    while !s.todo.pdfs.is_empty() {
+        let jobs = std.mem.replace(mut s.todo.pdfs, [])
+        for job in jobs {
+            match job {
+                .Render { token, w, h, .. } => tap(mut s, .Result("{\"kind\":\"drawn\",\"token\":$token,\"w\":$w,\"h\":$h,\"files\":[],\"name\":\"\",\"count\":0,\"before\":0,\"after\":0,\"problem\":\"\"}"))
+                .Take { token, w, h } => pdfs_drawn(mut s, token, image(), w, h)
+                .Save { .. } => save = .Some(job.clone())
+                _ => {}
+            }
+        }
+    }
+    save
+}
+
+priv fn renders(s: State) -> u64 {
+    let n: u64 = 0
+    for job in s.todo.pdfs { if job is .Render { n += 1 } }
+    n
+}
+
+test "a big file only draws the pages near the ones on screen and keeps a bounded number" {
+    let s = with_pages(500)
+    assert s.pdfs.doc.pages.len() == 500 && renders(s) == 6
+    let _ = work(mut s)
+    // Two rows of five on screen, and one row below.
+    assert s.pdfs.thumbs.len() == 15
+    for _ in 0..200u64 {
+        tap(mut s, .Scroll(40.0))
+        let _ = work(mut s)
+        assert s.pdfs.thumbs.len() <= 80
+    }
+    assert s.pdfs.top == 98
+    assert s.pdfs.thumbs.contains(s.pdfs.doc.pages[499].stamp) && !s.pdfs.thumbs.contains(s.pdfs.doc.pages[0].stamp)
+}
+
+test "pressing and dragging reorders, a plain click on a group picks one" {
+    let s = with_pages(6)
+    let _ = work(mut s)
+    tap(mut s, .Down { x: 10.0, y: 10.0, cmd: false, shift: false, twice: false })
+    tap(mut s, .Up)
+    tap(mut s, .Down { x: 130.0, y: 10.0, cmd: false, shift: true, twice: false })
+    tap(mut s, .Up)
+    assert s.pdfs.doc.picked_at() == [0, 1]
+    // Drag both to after the fourth page.
+    tap(mut s, .Down { x: 10.0, y: 10.0, cmd: false, shift: false, twice: false })
+    tap(mut s, .Drag { x: 480.0, y: 40.0 })
+    tap(mut s, .Up)
+    assert s.pdfs.doc.pages[0].index == 2 && s.pdfs.doc.pages[2].index == 0 && s.pdfs.doc.pages[3].index == 1
+    tap(mut s, .Down { x: 260.0, y: 10.0, cmd: false, shift: false, twice: false })
+    tap(mut s, .Up)
+    assert s.pdfs.doc.picked_at() == [2]
+}
+
+test "a locked file asks for its password, which never travels in a job" {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    s.page = .Tool(.Pdf)
+    open(mut s, file(7, "secret.pdf", 0, true))
+    assert s.pdfs.locks.len() == 1 && s.pdfs.doc.pages.is_empty()
+    tap(mut s, .Type { box: 0, text: "hunter2é" })
+    tap(mut s, .Erase(0))
+    assert s.pdfs.secret.len() == 7
+    tap(mut s, .Unlock)
+    assert s.todo.pdfs == [PdfJob.Unlock(7)]
+    s.todo = Todo {}
+    open(mut s, "{\"id\":7,\"name\":\"secret.pdf\",\"locked\":true,\"restricted\":false,\"wrong\":true,\"error\":\"\",\"sizes\":[]}")
+    assert s.pdfs.locks[0].wrong && !s.pdfs.locks[0].trying
+    open(mut s, file(7, "secret.pdf", 2, false))
+    assert s.pdfs.locks.is_empty() && s.pdfs.doc.pages.len() == 2 && s.pdfs.secured.contains(7)
+}
+
+test "saving asks for what was chosen" {
+    let s = with_pages(4)
+    let _ = work(mut s)
+    s.pdfs.doc.click(1, false, false)
+    tap(mut s, .Save(true))
+    let .Some(.Save { job, locked }) = work(mut s) else {
+        assert false
+        return
+    }
+    assert !locked && job.mode == "one" && job.base == "report pages" && job.pages.len() == 1 && job.pages[0].index == 1
+    // A second save waits until the first one is done.
+    tap(mut s, .Save(false))
+    assert work(mut s).is_none()
+    tap(mut s, .Result(result("saved", "\"name\":\"report pages.pdf\"")))
+    assert s.pdfs.status == "Saved “report pages.pdf”." && s.pdfs.saving.is_empty()
+    tap(mut s, .Open(.Split))
+    tap(mut s, .SplitSome(true))
+    tap(mut s, .Every(1))
+    tap(mut s, .Go)
+    let .Some(.Save { job, .. }) = work(mut s) else {
+        assert false
+        return
+    }
+    assert job.mode == "split" && job.every == 3 && job.pages.len() == 4 && job.base == "report"
+}
+
+test "a password copy needs the same password twice" {
+    let s = with_pages(1)
+    let _ = work(mut s)
+    tap(mut s, .Open(.Password))
+    tap(mut s, .Type { box: 1, text: "abc" })
+    tap(mut s, .Type { box: 2, text: "abd" })
+    tap(mut s, .Go)
+    assert work(mut s).is_none() && !passwords_match(s)
+    tap(mut s, .Erase(2))
+    tap(mut s, .Type { box: 2, text: "c" })
+    tap(mut s, .Go)
+    let .Some(.Save { job, locked }) = work(mut s) else {
+        assert false
+        return
+    }
+    assert locked && job.base == "report locked" && !std.json.encode(job).contains("abc")
+    // Closing the panel forgets what was typed.
+    tap(mut s, .Open(.Closed))
+    assert s.pdfs.secret.is_empty() && s.pdfs.again.is_empty()
+}
+
+test "a smaller copy that is not smaller is not claimed as success" {
+    let s = with_pages(2)
+    s.pdfs.saving = "smaller"
+    tap(mut s, .Result(result("not_smaller", "")))
+    assert s.pdfs.status.contains("did not get smaller")
+    s.pdfs.saving = "smaller"
+    tap(mut s, .Result("{\"kind\":\"saved\",\"token\":0,\"w\":0,\"h\":0,\"files\":[],\"name\":\"a.pdf\",\"count\":1,\"before\":4200000,\"after\":310000,\"problem\":\"\"}"))
+    assert s.pdfs.status == "Saved “a.pdf”: 4.2 MB is now 310 KB."
+}
+
+test "text on a page is placed, dragged, resized and undone" {
+    let s = with_pages(2)
+    let _ = work(mut s)
+    s.pdfs.doc.click(1, false, false)
+    tap(mut s, .View)
+    tap(mut s, .AddText)
+    assert s.todo.pdfs.contains(.Measure { page: s.pdfs.doc.pages[1].key, mark: s.pdfs.doc.pages[1].marks[0].id })
+    pdfs_measured(mut s, s.pdfs.doc.pages[1].key, s.pdfs.doc.pages[1].marks[0].id, 4.0)
+    let _ = work(mut s)
+    let p = s.pdfs.doc.pages[1].clone()
+    let (l, t, w, h) = p.box_of(p.marks[0])
+    assert w == 72.0 && h == 18.0
+    let (_, _, k) = view_size(s, p)
+    let k = k.to_f64()
+    // Drag by its middle, then by its corner.
+    let x = ((l + w / 2.0) * k).to_f32()
+    let y = ((t + h / 2.0) * k).to_f32()
+    tap(mut s, .PointDown { x, y })
+    tap(mut s, .PointDrag { x: x - 30.0, y })
+    tap(mut s, .PointUp)
+    let moved = s.pdfs.doc.pages[1].marks[0].clone()
+    assert moved.cx < p.marks[0].cx - 20.0 && moved.cy == p.marks[0].cy
+    let (l, t, w, h) = s.pdfs.doc.pages[1].box_of(moved)
+    tap(mut s, .PointDown { x: ((l + w) * k).to_f32(), y: ((t + h) * k).to_f32() })
+    tap(mut s, .PointDrag { x: ((l + w * 2.0) * k).to_f32(), y: ((t + h) * k).to_f32() })
+    tap(mut s, .PointUp)
+    let big = s.pdfs.doc.pages[1].marks[0].clone()
+    assert big.w > moved.w * 1.9 && big.w < moved.w * 2.1 && big.h > moved.h * 1.9
+    tap(mut s, .Undo)
+    assert s.pdfs.doc.pages[1].marks[0] == moved
+    tap(mut s, .RemoveMark)
+    assert s.pdfs.doc.pages[1].marks.is_empty()
+}
+
+test "a drawn signature is kept and can be placed again" {
+    let s = with_pages(2)
+    let _ = work(mut s)
+    tap(mut s, .Sign)
+    assert s.pdfs.view.is_some() && s.pdfs.pad.is_some()
+    tap(mut s, .PadDown { x: 100.0, y: 100.0 })
+    tap(mut s, .PadDrag { x: 200.0, y: 60.0 })
+    tap(mut s, .PadDrag { x: 300.0, y: 120.0 })
+    tap(mut s, .PadUp)
+    tap(mut s, .PadUse)
+    assert s.pdfs.pad.is_none() && s.pdfs.doc.pages[0].marks.len() == 1 && s.pdfs.doc.pages[0].marks[0].kind == "draw"
+    tap(mut s, .Turned(1))
+    tap(mut s, .Sign)
+    assert s.pdfs.pad.is_none() && s.pdfs.doc.pages[1].marks.len() == 1
+    // Starting over keeps the signature for this session and frees every picture.
+    tap(mut s, .Back)
+    tap(mut s, .StartOver)
+    s.todo = Todo {}
+    tap(mut s, .StartOver)
+    assert s.pdfs.doc.pages.is_empty() && s.pdfs.signature.is_some() && s.todo.pdfs.contains(.Reset)
+}
+
+test "escape closes the pad, the page, then the selection, and only then leaves" {
+    let s = with_pages(2)
+    let _ = work(mut s)
+    tap(mut s, .Sign)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Escape, mut cmds)
+    assert s.pdfs.pad.is_none() && s.pdfs.view.is_some()
+    update(mut s, .Escape, mut cmds)
+    assert s.pdfs.view.is_none() && s.page == .Tool(.Pdf)
+    update(mut s, .Escape, mut cmds)
+    assert s.pdfs.doc.picked.is_empty()
+    update(mut s, .Escape, mut cmds)
+    assert s.page == .Home
+}
+
+test "a file that cannot be read is named and nothing is added" {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    open(mut s, "{\"id\":0,\"name\":\"bad.pdf\",\"locked\":false,\"restricted\":false,\"wrong\":false,\"error\":\"damaged\",\"sizes\":[]}")
+    assert s.pdfs.doc.pages.is_empty() && s.pdfs.status.contains("bad.pdf") && !s.pdfs.doc.can_undo()
+}

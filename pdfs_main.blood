@@ -1,5 +1,129 @@
 namespace complete_blood_work
 
+/// Sends one message of our own making through the app, so the page reacts like to any other.
+priv fn send_pdfs(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, move msg: complete_blood_work.app.Msg) needs { ui.desktop.Host, ui.WindowHost } {
+    let _ = r.send(mut s, complete_blood_work.app.Win.Main, move msg) { mut s, move m, mut cmds =>
+        complete_blood_work.app.update(mut s, move m, mut cmds)
+    }
+}
+
+/// Puts a drawn page on the graphics card. `.None` when it could not be drawn.
+priv fn upload(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, token: u64, w: u64, h: u64) -> Option<ui.ImageId> needs { complete_blood_work.native.Pdfs, ui.WindowHost } {
+    if w == 0 || h == 0 { return .None }
+    let pixels = Vec.filled<u8>(w * h * 4, 0)
+    if complete_blood_work.native.Pdfs.take_pixels(token, mut pixels) == 0 { return .None }
+    let image: Option<ui.ImageId> = .None
+    let _ = r.with_window(complete_blood_work.app.Win.Main) { mut win => image = .Some(win.upload_image(pixels, w, h)) }
+    image
+}
+
+priv fn today() -> str needs { complete_blood_work.native.Pdfs } {
+    let bytes = Vec.filled<u8>(64, 0)
+    let n = complete_blood_work.native.Pdfs.today(mut bytes)
+    std.text.from_utf8(bytes.slice(0, n)) ?? ""
+}
+
+/// Asks for a folder to put several files in. `.None` when nothing was chosen.
+priv fn choose_folder() -> Option<str> needs { ui.desktop.Host } {
+    let options = ui.desktop.OpenFileOptions { can_choose_files: false, can_choose_directories: true }
+    match try ui.desktop.open_files(options) {
+        .Ok(.Some(paths)) => if paths.is_empty() { .None } else { .Some(paths[0].clone()) }
+        _ => .None
+    }
+}
+
+/// Asks where to save, then hands the job to the drawing code.
+priv fn save_pdfs(mut s: complete_blood_work.app.State, job: complete_blood_work.pdfs.Job, locked: bool) needs { complete_blood_work.native.Pdfs, ui.desktop.Host } {
+    let out = job.clone()
+    if job.mode == "one" {
+        let options = ui.desktop.SaveFileOptions { default_name: .Some("${job.base}.pdf"), allowed_extensions: ["pdf"] }
+        match try ui.desktop.save_file(options) {
+            .Ok(.Some(path)) => out.path = path
+            .Ok(.None) => {
+                complete_blood_work.app.pdfs_not_saved(mut s, "")
+                return
+            }
+            .Err(_) => {
+                complete_blood_work.app.pdfs_not_saved(mut s, "The save window could not be opened. Please try again.")
+                return
+            }
+        }
+    } else {
+        let .Some(folder) = choose_folder() else {
+            complete_blood_work.app.pdfs_not_saved(mut s, "")
+            return
+        }
+        out.path = folder
+    }
+    let secret: Vec<u8> = []
+    if locked { secret = s.pdfs.secret.clone() }
+    complete_blood_work.native.Pdfs.save(std.json.encode(out), secret.view_of())
+    for i in 0..secret.len() { secret[i] = 0 }
+    if locked {
+        for i in 0..s.pdfs.secret.len() {
+            s.pdfs.secret[i] = 0
+            s.pdfs.again[i] = 0
+        }
+        s.pdfs.secret.clear()
+        s.pdfs.again.clear()
+        s.pdfs.panel = .Closed
+    }
+}
+
 /// Does the work on PDFs that the app asked for in this turn.
-pub fn do_pdfs(mut _r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut _s: complete_blood_work.app.State, _jobs: [complete_blood_work.app.PdfJob]) needs { complete_blood_work.native.Pdfs, ui.desktop.Host, ui.WindowHost } {
+pub fn do_pdfs(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, jobs: [complete_blood_work.app.PdfJob]) needs { complete_blood_work.native.Pdfs, ui.desktop.Host, ui.WindowHost } {
+    for job in jobs {
+        match job {
+            .Add(paths) => {
+                s.pdfs.opening += 1
+                complete_blood_work.native.Pdfs.add(std.text.join(paths, "\0"))
+            }
+            .ChooseFiles => {
+                let options = ui.desktop.OpenFileOptions {
+                    allows_multiple: true
+                    allowed_extensions: ["pdf", "png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "gif", "bmp", "webp"]
+                }
+                if (try ui.desktop.open_files(options)) is .Ok(.Some(paths)) && !paths.is_empty() {
+                    s.pdfs.opening += 1
+                    complete_blood_work.native.Pdfs.add(std.text.join(paths, "\0"))
+                }
+            }
+            .Unlock(source) => {
+                complete_blood_work.native.Pdfs.unlock(source, s.pdfs.secret.view_of())
+                for i in 0..s.pdfs.secret.len() { s.pdfs.secret[i] = 0 }
+                s.pdfs.secret.clear()
+            }
+            .Render { token, w, h, page } => complete_blood_work.native.Pdfs.render(token, w, h, page)
+            .Take { token, w, h } => {
+                let image = upload(mut r, token, w, h)
+                complete_blood_work.app.pdfs_drawn(mut s, token, image, w, h)
+            }
+            .Release(image) => { let _ = r.with_window(complete_blood_work.app.Win.Main) { mut win => win.release_image(image) } }
+            .Save { job, locked } => save_pdfs(mut s, job, locked)
+            .Cancel => complete_blood_work.native.Pdfs.cancel()
+            .Reset => complete_blood_work.native.Pdfs.reset()
+            .Paste(box) => {
+                let bytes = Vec.filled<u8>(1024, 0)
+                let n = complete_blood_work.native.Pdfs.clipboard(mut bytes)
+                if n > 0 { send_pdfs(mut r, mut s, .Pdfs(.Type { box, text: std.text.from_utf8(bytes.slice(0, n)) ?? "" })) }
+                for i in 0..bytes.len() { bytes[i] = 0 }
+            }
+            .Date => complete_blood_work.app.pdfs_add_text(mut s, today())
+            .Measure { page, mark } => if s.pdfs.doc.find(page) is .Some(i) && s.pdfs.doc.pages[i].mark(mark) is .Some(at) {
+                let m = s.pdfs.doc.pages[i].marks[at].clone()
+                let shape = complete_blood_work.native.Pdfs.text_shape(if m.kind == "script" { 1 } else { 0 }, m.text)
+                complete_blood_work.app.pdfs_measured(mut s, page, mark, shape)
+            }
+            .SignTyped { page, text } => {
+                let shape = complete_blood_work.native.Pdfs.text_shape(1, text)
+                complete_blood_work.app.pdfs_signed(mut s, page, text, shape)
+            }
+        }
+    }
+    // Work done here can ask for more, such as the next thumbnails.
+    r.invalidate_all()
+    if !s.todo.pdfs.is_empty() {
+        let more = std.mem.replace(mut s.todo.pdfs, [])
+        do_pdfs(mut r, mut s, more)
+    }
 }

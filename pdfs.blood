@@ -1,0 +1,398 @@
+/// The PDF studio's logic: one ordered list of pages, the selection, undo, marks, and the geometry of
+/// the grid and the page view. `native/pdfs_mac.m` keeps the opened files, draws pages and writes them.
+namespace complete_blood_work.pdfs
+
+/// Something put on a page: a drawn signature, a typed one, or plain text. Positions are points from
+/// the top left of the page as its file shows it.
+@derive(Eq, Show, std.Json)
+pub struct Mark {
+    pub id: u64
+    /// "draw", "script" or "text".
+    pub kind: str
+    pub cx: f64
+    pub cy: f64
+    /// Size the way it was placed, before any later turning of the page.
+    pub w: f64
+    pub h: f64
+    /// Quarter turns the page had when the mark was placed, so it was upright then.
+    pub turn: u64
+    /// Each stroke is x, y pairs from 0 to 1 inside the mark.
+    pub strokes: Vec<Vec<f64>> = []
+    pub text: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Page {
+    /// Stays with the page when it moves.
+    pub key: u64
+    /// Changes whenever the page looks different; thumbnails are kept by it.
+    pub stamp: u64
+    pub source: u64
+    pub index: u64
+    /// Quarter turns clockwise added here.
+    pub turn: u64 = 0
+    pub w: f64
+    pub h: f64
+    pub marks: Vec<Mark> = []
+}
+
+/// What the drawing code needs for one page. A `source` of 0 is a blank sheet of `w` by `h`.
+@derive(Eq, Show, std.Json)
+pub struct Spec {
+    pub source: u64
+    pub index: u64
+    pub turn: u64
+    pub w: f64
+    pub h: f64
+    pub marks: Vec<Mark>
+}
+
+/// What to write. `mode` is "one", "split" or "images".
+@derive(Eq, Show, std.Json)
+pub struct Job {
+    pub mode: str
+    pub path: str = ""
+    pub base: str = ""
+    pub format: str = "png"
+    pub level: u64 = 0
+    pub every: u64 = 1
+    pub pages: Vec<Spec> = []
+}
+
+pub struct Doc {
+    pub pages: Vec<Page> = []
+    /// Keys of the selected pages.
+    pub picked: Vec<u64> = []
+    priv anchor: u64 = 0
+    priv undo: Vec<Vec<Page>> = []
+    priv redo: Vec<Vec<Page>> = []
+    priv last_id: u64 = 0
+}
+
+pub fn Doc.new() -> Doc { Doc {} }
+
+pub fn Doc.new_id(mut d: Doc) -> u64 {
+    d.last_id += 1
+    d.last_id
+}
+
+pub fn Doc.remember(mut d: Doc) {
+    if d.undo.len() == 100 { let _ = try d.undo.remove(0) }
+    d.undo.push(d.pages.clone())
+    d.redo.clear()
+}
+
+pub fn Doc.can_undo(d: Doc) -> bool { !d.undo.is_empty() }
+pub fn Doc.can_redo(d: Doc) -> bool { !d.redo.is_empty() }
+
+pub fn Doc.undo(mut d: Doc) {
+    let .Ok(old) = try d.undo.pop() else { return }
+    d.redo.push(std.mem.replace(mut d.pages, move old))
+    d.drop_missing()
+}
+
+pub fn Doc.redo(mut d: Doc) {
+    let .Ok(next) = try d.redo.pop() else { return }
+    d.undo.push(std.mem.replace(mut d.pages, move next))
+    d.drop_missing()
+}
+
+priv fn Doc.drop_missing(mut d: Doc) {
+    let keep: Vec<u64> = []
+    for k in d.picked { if d.find(k).is_some() { keep.push(k) } }
+    d.picked = keep
+}
+
+pub fn Doc.find(d: Doc, key: u64) -> Option<u64> {
+    for i in 0..d.pages.len() { if d.pages[i].key == key { return .Some(i) } }
+    .None
+}
+
+pub fn Doc.is_picked(d: Doc, key: u64) -> bool { d.picked.contains(key) }
+
+/// Adds every page of one opened file at the end. `sizes` is width, height, width, height...
+pub fn Doc.add(mut d: Doc, source: u64, sizes: [f64]) {
+    for i in 0..sizes.len() / 2 {
+        let key = d.new_id()
+        d.pages.push(Page { key, stamp: key, source, index: i, w: sizes[i * 2], h: sizes[i * 2 + 1] })
+    }
+}
+
+/// A click selects one page, Command adds or removes one, Shift takes everything in between.
+pub fn Doc.click(mut d: Doc, i: u64, cmd: bool, shift: bool) {
+    if i >= d.pages.len() {
+        if !cmd && !shift { d.picked.clear() }
+        return
+    }
+    let key = d.pages[i].key
+    if shift && d.find(d.anchor) is .Some(from) {
+        if !cmd { d.picked.clear() }
+        let (a, b) = if from < i { (from, i) } else { (i, from) }
+        for j in a..=b {
+            let k = d.pages[j].key
+            if !d.picked.contains(k) { d.picked.push(k) }
+        }
+        return
+    }
+    d.anchor = key
+    if cmd {
+        if d.picked.contains(key) {
+            let keep: Vec<u64> = []
+            for k in d.picked { if k != key { keep.push(k) } }
+            d.picked = keep
+        } else {
+            d.picked.push(key)
+        }
+    } else {
+        d.picked = [key]
+    }
+}
+
+pub fn Doc.select_all(mut d: Doc) {
+    d.picked.clear()
+    for p in d.pages { d.picked.push(p.key) }
+}
+
+/// Moves the selection with the arrow keys and returns where it landed.
+pub fn Doc.step(mut d: Doc, by: i64, extend: bool) -> Option<u64> {
+    if d.pages.is_empty() { return .None }
+    let at: i64 = -1
+    if !d.picked.is_empty() && d.find(d.picked[d.picked.len() - 1]) is .Some(i) { at = i.to_i64() }
+    let next = if at < 0 { 0 } else { std.num.clamp<i64>(at + by, 0, d.pages.len().to_i64() - 1).to_u64().to_i64() }
+    let i = next.to_u64()
+    let key = d.pages[i].key
+    if extend {
+        if !d.picked.contains(key) { d.picked.push(key) }
+    } else {
+        d.picked = [key]
+        d.anchor = key
+    }
+    .Some(i)
+}
+
+/// The selected positions, in page order.
+pub fn Doc.picked_at(d: Doc) -> Vec<u64> {
+    let at: Vec<u64> = []
+    for i in 0..d.pages.len() { if d.picked.contains(d.pages[i].key) { at.push(i) } }
+    at
+}
+
+pub fn Doc.rotate(mut d: Doc, quarters: u64) {
+    if d.picked.is_empty() { return }
+    d.remember()
+    for i in d.picked_at() {
+        let stamp = d.new_id()
+        d.pages[i].turn = (d.pages[i].turn + quarters) % 4
+        d.pages[i].stamp = stamp
+    }
+}
+
+pub fn Doc.delete(mut d: Doc) {
+    let at = d.picked_at()
+    if at.is_empty() { return }
+    d.remember()
+    let keep: Vec<Page> = []
+    for p in d.pages { if !d.picked.contains(p.key) { keep.push(p.clone()) } }
+    d.pages = keep
+    d.picked.clear()
+    // The page that took the first one's place gets selected, so deleting can go on.
+    if !d.pages.is_empty() { d.picked.push(d.pages[std.num.min<u64>(at[0], d.pages.len() - 1)].key) }
+}
+
+/// Puts the selected pages together before the page now at `slot` (the count means at the end).
+pub fn Doc.move_to(mut d: Doc, slot: u64) {
+    if d.picked.is_empty() { return }
+    let moved: Vec<Page> = []
+    let rest: Vec<Page> = []
+    let before: u64 = 0
+    for i in 0..d.pages.len() {
+        if d.picked.contains(d.pages[i].key) {
+            moved.push(d.pages[i].clone())
+        } else {
+            rest.push(d.pages[i].clone())
+            if i < slot { before += 1 }
+        }
+    }
+    let next: Vec<Page> = []
+    for i in 0..=rest.len() {
+        if i == before { for p in moved { next.push(p.clone()) } }
+        if i < rest.len() { next.push(rest[i].clone()) }
+    }
+    if next == d.pages { return }
+    d.remember()
+    d.pages = next
+}
+
+/// One place earlier (-1) or later (1).
+pub fn Doc.nudge(mut d: Doc, by: i64) {
+    let at = d.picked_at()
+    if at.is_empty() { return }
+    if by < 0 {
+        d.move_to(if at[0] == 0 { 0 } else { at[0] - 1 })
+    } else {
+        d.move_to(std.num.min<u64>(at[at.len() - 1] + 2, d.pages.len()))
+    }
+}
+
+pub fn Doc.spec(d: Doc, i: u64) -> Spec {
+    let p = d.pages[i]
+    Spec { source: p.source, index: p.index, turn: p.turn, w: p.w, h: p.h, marks: p.marks.clone() }
+}
+
+/// All pages, or only the selected ones.
+pub fn Doc.specs(d: Doc, only_picked: bool) -> Vec<Spec> {
+    let out: Vec<Spec> = []
+    for i in 0..d.pages.len() {
+        if !only_picked || d.picked.contains(d.pages[i].key) { out.push(d.spec(i)) }
+    }
+    out
+}
+
+/// Size of the page the way it is shown now.
+pub fn Page.shown(p: Page) -> (f64, f64) { if p.turn % 2 == 1 { (p.h, p.w) } else { (p.w, p.h) } }
+
+/// From the page as its file shows it to the page as turned here.
+pub fn Page.to_view(p: Page, u: f64, v: f64) -> (f64, f64) {
+    match p.turn % 4 {
+        1 => (p.h - v, u)
+        2 => (p.w - u, p.h - v)
+        3 => (v, p.w - u)
+        _ => (u, v)
+    }
+}
+
+pub fn Page.from_view(p: Page, a: f64, b: f64) -> (f64, f64) {
+    match p.turn % 4 {
+        1 => (b, p.h - a)
+        2 => (p.w - a, p.h - b)
+        3 => (p.w - b, a)
+        _ => (a, b)
+    }
+}
+
+/// The mark's left, top, width and height on the page as shown.
+pub fn Page.box_of(p: Page, m: Mark) -> (f64, f64, f64, f64) {
+    let (x, y) = p.to_view(m.cx, m.cy)
+    let (w, h) = if (p.turn + 4 - m.turn % 4) % 2 == 1 { (m.h, m.w) } else { (m.w, m.h) }
+    (x - w / 2.0, y - h / 2.0, w, h)
+}
+
+/// The topmost mark at a point of the page as shown.
+pub fn Page.mark_at(p: Page, a: f64, b: f64, slack: f64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for m in p.marks {
+        let (l, t, w, h) = p.box_of(m)
+        if a >= l - slack && a <= l + w + slack && b >= t - slack && b <= t + h + slack { found = .Some(m.id) }
+    }
+    found
+}
+
+pub fn Page.mark(p: Page, id: u64) -> Option<u64> {
+    for i in 0..p.marks.len() { if p.marks[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// A new mark of `w` by `h` points, upright in the middle of the page as shown, lower down by `drop`
+/// (a share of the page's height).
+pub fn Doc.put(mut d: Doc, page: u64, kind: str, w: f64, h: f64, drop: f64, move strokes: Vec<Vec<f64>>, text: str) -> u64 {
+    let id = d.new_id()
+    let stamp = d.new_id()
+    let p = d.pages[page]
+    let (pw, ph) = p.shown()
+    // Never wider than most of the page.
+    let k = std.num.min<f64>(1.0, pw * 0.8 / w)
+    let (cx, cy) = p.from_view(pw / 2.0, ph * (0.5 + drop))
+    let mark = Mark { id, kind: kind.clone(), cx, cy, w: w * k, h: h * k, turn: p.turn, strokes, text: text.clone() }
+    d.remember()
+    d.pages[page].marks.push(mark)
+    d.pages[page].stamp = stamp
+    id
+}
+
+/// Changes one mark without adding an undo step; call `remember` first when a change starts.
+pub fn Doc.change(mut d: Doc, page: u64, mark: Mark) {
+    let .Some(i) = d.pages[page].mark(mark.id) else { return }
+    if d.pages[page].marks[i] == mark { return }
+    let stamp = d.new_id()
+    d.pages[page].marks[i] = mark.clone()
+    d.pages[page].stamp = stamp
+}
+
+pub fn Doc.remove_mark(mut d: Doc, page: u64, id: u64) {
+    let .Some(i) = d.pages[page].mark(id) else { return }
+    d.remember()
+    let _ = try d.pages[page].marks.remove(i)
+    d.pages[page].stamp = d.new_id()
+}
+
+/// Strokes drawn on the pad, made to fill a box from 0 to 1, and that box's width over its height.
+/// `.None` when there is nothing to see.
+pub fn fit_strokes(strokes: [Vec<f64>]) -> Option<(Vec<Vec<f64>>, f64)> {
+    let l = 1.0e9
+    let t = 1.0e9
+    let r = -1.0e9
+    let b = -1.0e9
+    for s in strokes {
+        for i in 0..s.len() / 2 {
+            l = std.num.min<f64>(l, s[i * 2])
+            r = std.num.max<f64>(r, s[i * 2])
+            t = std.num.min<f64>(t, s[i * 2 + 1])
+            b = std.num.max<f64>(b, s[i * 2 + 1])
+        }
+    }
+    if r - l < 8.0 && b - t < 8.0 { return .None }
+    // A flat or upright line still gets a box with some size.
+    let w = std.num.max<f64>(r - l, 8.0)
+    let h = std.num.max<f64>(b - t, 8.0)
+    let out: Vec<Vec<f64>> = []
+    for s in strokes {
+        let next: Vec<f64> = []
+        for i in 0..s.len() / 2 {
+            next.push((s[i * 2] - l) / w)
+            next.push((s[i * 2 + 1] - t) / h)
+        }
+        out.push(move next)
+    }
+    .Some((out, w / h))
+}
+
+pub const CELL_W: f32 = 112.0
+pub const GAP: f32 = 10.0
+
+/// Where thumbnails go. Only whole rows are shown, so nothing is ever cut off.
+@derive(Copy, Eq, Show)
+pub struct Grid {
+    pub cols: u64
+    pub rows: u64
+    pub cell_h: f32
+}
+
+pub fn grid(w: f32, h: f32) -> Grid {
+    let cols = std.num.max<u64>(1, ((w + GAP) / (CELL_W + GAP)).to_u64())
+    let rows = std.num.max<u64>(1, ((h + GAP) / (150.0 + GAP)).to_u64())
+    let cell_h = std.num.min<f32>(190.0, (h + GAP) / rows.to_f32() - GAP)
+    Grid { cols, rows, cell_h }
+}
+
+/// The first row that may be shown: the last screenful stays full.
+pub fn Grid.last_row(g: Grid, count: u64) -> u64 {
+    let total = (count + g.cols - 1) / g.cols
+    if total > g.rows { total - g.rows } else { 0 }
+}
+
+/// The page under a point of the grid, when the first row shown is `top`.
+pub fn Grid.at(g: Grid, top: u64, count: u64, x: f32, y: f32) -> Option<u64> {
+    if x < 0.0 || y < 0.0 { return .None }
+    let col = (x / (CELL_W + GAP)).to_u64()
+    let row = (y / (g.cell_h + GAP)).to_u64()
+    if col >= g.cols || row >= g.rows { return .None }
+    let i = (top + row) * g.cols + col
+    if i < count { .Some(i) } else { .None }
+}
+
+/// Where a drag would drop: before this position.
+pub fn Grid.slot(g: Grid, top: u64, count: u64, x: f32, y: f32) -> u64 {
+    let col = std.num.clamp<f32>((x + CELL_W / 2.0 + GAP) / (CELL_W + GAP), 0.0, g.cols.to_f32()).to_u64()
+    let row = std.num.clamp<f32>(y / (g.cell_h + GAP), 0.0, (g.rows - 1).to_f32()).to_u64()
+    std.num.min<u64>((top + row) * g.cols + col, count)
+}
