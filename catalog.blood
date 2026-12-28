@@ -35,10 +35,10 @@ pub struct Tool {
     pub status: Status
 }
 
-/// Small tools share one page, so that the studios stand out in the sidebar.
-pub fn is_quick(id: ToolId) -> bool {
+/// The big ones, which stand first in the sidebar.
+pub fn is_studio(id: ToolId) -> bool {
     match id {
-        .KeepAwake | .ColorPicker | .QrCode | .Passwords | .Json | .Units | .ReadAloud => true
+        .Images | .Pdf | .Screenshot | .CopyText | .ScreenRecorder => true
         _ => false
     }
 }
@@ -53,9 +53,9 @@ pub fn all() -> Vec<Tool> {
         tool(.Units, "Unit converter", "Change between units, like miles and kilometers", "measure length weight temperature pounds celsius", .Ready),
         tool(.ReadAloud, "Read aloud", "Hear the text you selected spoken out loud", "speak speech voice tts listen", .Planned),
         tool(.Clipboard, "Clipboard history", "Find things you copied earlier and use them again", "paste pasteboard copy pin", .Planned),
-        tool(.Images, "Image tools", "Make pictures smaller, resize them or change their file type", "photo heic jpg jpeg png shrink compress convert resize", .Ready),
-        tool(.Pdf, "PDF tools", "Join, split, shrink or sign PDF files", "merge combine compress signature document split", .Ready),
-        tool(.Screenshot, "Screenshot", "Take a picture of your screen and add arrows, text or blur", "snip snipping capture print screen grab annotate markup edit picture", .Ready),
+        tool(.Images, "Image studio", "Make pictures smaller, resize them or change their file type", "photo heic jpg jpeg png shrink compress convert resize", .Ready),
+        tool(.Pdf, "PDF studio", "Join, split, shrink or sign PDF files", "merge combine compress signature document split", .Ready),
+        tool(.Screenshot, "Screenshot studio", "Take a picture of your screen and add arrows, text or blur", "snip snipping capture print screen grab annotate markup edit picture", .Ready),
         tool(.CopyText, "Copy text from screen", "Copy words you can see on screen, even inside a picture or video", "ocr scan recognize extract", .Ready),
         tool(.Windows, "Arrange windows", "Snap windows to halves, quarters or the whole screen", "resize tile split maximize layout", .Planned),
         tool(.Video, "Video tools", "Trim a video, make it smaller or turn it into a GIF", "movie clip cut compress convert mp4 mov", .Planned),

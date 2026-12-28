@@ -10,6 +10,7 @@ pub extern service Shell {
     fn allow_sleep() = "cbw_shell_allow_sleep"
     fn recording(on: u32) = "cbw_shell_recording"
     fn copy_secret(text: [u8]) -> u32 = "cbw_shell_copy_secret"
+    fn program(mut out: [u8]) -> u64 = "cbw_shell_program"
 }
 
 pub extern service Shots {
@@ -232,4 +233,10 @@ pub fn box_text(at: u32) -> str needs { Box } {
     let bytes = Vec.filled<u8>(Box.len(at), 0)
     let _ = Box.take(at, mut bytes)
     std.text.from_utf8(bytes) ?? ""
+}
+
+pub fn program() -> str needs { Shell } {
+    let bytes = Vec.filled<u8>(4096, 0)
+    let n = Shell.program(mut bytes)
+    std.text.from_utf8_lossy(bytes[0..n])
 }

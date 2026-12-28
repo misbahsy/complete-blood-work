@@ -53,3 +53,14 @@ test "every tool follows the rules that the window and the agents count on" {
     }
     assert std.text.join(bad, "\n") == ""
 }
+
+test "the text people paste into an agent names this program" {
+    let program = "/Applications/Complete \"Blood\" Work.app/Contents/MacOS/complete_blood_work"
+    let parsed = try std.json.decode<std.json.Value>(complete_blood_work.cli.config(program))
+    assert parsed.is_ok()
+    let plain = "/Applications/Complete Blood Work.app/Contents/MacOS/complete_blood_work"
+    assert complete_blood_work.cli.claude_command(plain) == "claude mcp add --scope user blood-work -- \"$plain\" mcp"
+    let skill = complete_blood_work.cli.skill(plain)
+    assert skill.starts_with("---\nname: complete-blood-work\n")
+    assert skill.contains("CBW=\"$plain\"")
+}

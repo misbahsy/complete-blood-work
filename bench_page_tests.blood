@@ -1,0 +1,63 @@
+namespace complete_blood_work.app
+
+priv fn tool_page_for(id: str) -> State {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    s.page = .Group(.Numbers)
+    let cmds = ui.Cmds.new<Msg>()
+    open_tool(mut s, complete_blood_work.registry.find(s.all, id) ?? 0, mut cmds)
+    s
+}
+
+priv fn tell_bench(mut s: State, move msg: BenchMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update_bench(mut s, move msg, mut cmds)
+}
+
+priv fn runs(s: State) -> u64 {
+    let n: u64 = 0
+    for job in s.todo.bench { if job is .Run { .. } { n += 1 } }
+    n
+}
+
+test "an instant tool answers at once and after every change; one with a button waits for it" {
+    let s = tool_page_for("tip")
+    assert runs(s) == 1
+    tell_bench(mut s, .Set { at: 0, text: "80" })
+    tell_bench(mut s, .Set { at: 0, text: "80" })
+    assert runs(s) == 2
+    let d = tool_page_for("dice")
+    tell_bench(mut d, .Set { at: 0, text: "4" })
+    assert runs(d) == 0
+    tell_bench(mut d, .Go)
+    tell_bench(mut d, .Go)
+    assert runs(d) == 1 && d.bench.busy
+}
+
+test "only the newest answer counts, and a cancelled one never shows up" {
+    let s = tool_page_for("dice")
+    tell_bench(mut s, .Go)
+    let first = s.bench.token
+    tell_bench(mut s, .Cancel)
+    tell_bench(mut s, .Done("{\"token\":$first,\"reply\":{\"answer\":\"7\"}}"))
+    assert s.bench.out.is_none() && !s.bench.busy
+    tell_bench(mut s, .Go)
+    tell_bench(mut s, .Done("{\"token\":${s.bench.token},\"reply\":{\"answer\":\"9\",\"secret\":true}}"))
+    tell_bench(mut s, .Copy)
+    assert s.bench.out is .Some(o) && o.answer == "9" && s.todo.copy_secret == .Some("9") && s.todo.copy == .None
+}
+
+test "a mistake is shown in place of the old answer" {
+    let s = tool_page_for("tip")
+    tell_bench(mut s, .Done("{\"token\":${s.bench.token},\"reply\":{\"answer\":\"1\"}}"))
+    tell_bench(mut s, .Set { at: 0, text: "x" })
+    tell_bench(mut s, .Done("{\"token\":${s.bench.token},\"reply\":{\"error\":\"Bill has to be a number.\",\"field\":\"bill\"}}"))
+    assert s.bench.out.is_none() && s.bench.wrong == "bill" && !waiting(s)
+}
+
+test "files dropped on a tool join the ones that are there" {
+    let s = tool_page_for("zip-files")
+    assert take_files(mut s, ["/a", "/b"]) && take_files(mut s, ["/b", "/c"])
+    assert s.bench.values[0] == "/a\n/b\n/c"
+    let t = tool_page_for("tip")
+    assert !take_files(mut t, ["/a"])
+}

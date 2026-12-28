@@ -14,19 +14,6 @@ priv fn heading(title: str, sub: str, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn quick_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
-        tile("bolt.fill", 0xf08c00, 48.0, mut v)
-        heading("Quick tools", "Small jobs. You can also just type them in the search bar.", t, mut v)
-    }
-    v.col("list", ui.Box { gap: 4.0 }) { mut v =>
-        for tool in s.tools {
-            if usable(tool) && complete_blood_work.catalog.is_quick(tool.id) { tool_row(tool, false, t, mut v) }
-        }
-    }
-    v.spacer("rest", .Fill, .Fill)
-}
-
 priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme, mut v: ui.View<Msg>) {
     if id == .Screenshot && s.shots.editor.is_some() {
         screenshot_page(s, t, mut v)
@@ -204,6 +191,16 @@ priv fn settings_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         v.text("label", "Appearance", label)
         ui.kit.segments(mut v, "choice", ["Dark", "Light"], if s.prefs.look == .Dark { 0 } else { 1 }, 240.0, theme(s)) { i =>
             if i == 0 { Msg.SetLook(.Dark) } else { Msg.SetLook(.Light) }
+        }
+    }
+    v.col("agents", ui.Box { gap: 8.0 }) { mut v =>
+        v.text("label", "Use these tools from an AI agent", label)
+        v.text("detail", "If you use Claude Code, Codex, Cursor or a similar app, it can use every tool here for you, still on this Mac. Copy one of these and paste it there.", detail)
+        v.row("copies", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "claude", "Claude Code command", ui.kit.ButtonStyle {}, theme(s), .Copy(complete_blood_work.cli.claude_command(s.program)))
+            ui.kit.button(mut v, "config", "Settings for other apps", ui.kit.ButtonStyle {}, theme(s), .Copy(complete_blood_work.cli.config(s.program)))
+            ui.kit.button(mut v, "skill", "Skill file", ui.kit.ButtonStyle {}, theme(s), .Copy(complete_blood_work.cli.skill(s.program)))
+            v.text("toast", s.toast, detail)
         }
     }
     v.spacer("rest", .Fill, .Fill)

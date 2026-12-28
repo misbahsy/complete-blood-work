@@ -14,7 +14,7 @@ priv fn main_height(found: complete_blood_work.shots.Found) -> f32 {
     found.screens[0].h
 }
 
-priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio, complete_blood_work.native.Captions } {
+priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio, complete_blood_work.native.Captions, complete_blood_work.native.Task } {
     match event {
         complete_blood_work.native.TOGGLE => .MenuBar
         complete_blood_work.native.OPEN => .Open
@@ -34,6 +34,7 @@ priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_b
         complete_blood_work.native.RECORD => .Recorder(.Record(complete_blood_work.native.take_record_result()))
         complete_blood_work.native.STUDIO => .Recorder(.Studio(complete_blood_work.native.take_studio_result()))
         complete_blood_work.native.CAPTIONS => .Recorder(.Captions(.Result(complete_blood_work.native.take_caption_result())))
+        complete_blood_work.native.TASK => .Bench(.Done(complete_blood_work.native.take_task_result()))
         complete_blood_work.native.DRAG_IN => .Dragging(true)
         _ => .Dragging(false)
     }
@@ -132,6 +133,7 @@ pub fn main() -> u8 {
         let file = complete_blood_work.settings.path(std.sys.Env.var("HOME") ?? "")
         let s = complete_blood_work.app.State.new(complete_blood_work.settings.load(file))
         s.visible = true
+        s.program = complete_blood_work.native.program()
         let fd: i32 = -1
         let bound: complete_blood_work.settings.Shortcut = .Off
         let in_dock = true
@@ -163,6 +165,7 @@ pub fn main() -> u8 {
                     sh.at("awake", end, .AwakeDone)
                     if s.visible { sh.every("clock", std.time.millis(10_000), .Clock) }
                 }
+                if s.page == .Bench && s.bench.busy { sh.every("bench", std.time.millis(200), .Bench(.Progress)) }
                 if s.recorder.quitting { sh.every("quit", std.time.millis(5000), .GiveUp) }
                 if s.recorder.phase is .Counting(left) { sh.every("count", std.time.millis(if left == 0 { 300 } else { 1000 }), .Recorder(.Count)) }
                 if s.recorder.phase == .Recording || !complete_blood_work.app.mic_to_meter(s).is_empty() { sh.every("level", std.time.millis(100), .Recorder(.Tick)) }
@@ -196,6 +199,13 @@ pub fn main() -> u8 {
                     loop {
                         let event = complete_blood_work.native.Shell.next_event()
                         if event == 0 { break }
+                        if event == complete_blood_work.native.BOX {
+                            for n in 0..complete_blood_work.app.ANSWER_BOX {
+                                if complete_blood_work.app.box_place(s, n).is_none() { continue }
+                                complete_blood_work.app.update(mut s, .Bench(.Typed { box: n, text: complete_blood_work.native.box_text(n.to_u32()) }), mut cmds)
+                            }
+                            continue
+                        }
                         complete_blood_work.app.update(mut s, native_msg(event), mut cmds)
                     }
                 } else {
@@ -318,6 +328,8 @@ pub fn main() -> u8 {
             if !todo.pictures.is_empty() { do_pictures(mut r, mut s, todo.pictures) }
             if !todo.pdfs.is_empty() { do_pdfs(mut r, mut s, todo.pdfs) }
             if !todo.recorder.is_empty() { do_recorder(mut r, mut s, todo.recorder) }
+            do_bench(mut r, mut s, todo.bench)
+            place_boxes(mut r, s)
             if todo.copy is .Some(text) {
                 toast = if ui.engine.host_clipboard_write(r.window_handle(complete_blood_work.app.Win.Main), text) { "Copied" } else { "Could not copy" }
             }
@@ -376,4 +388,49 @@ pub fn main() -> u8 {
         complete_blood_work.native.Shell.allow_sleep()
         0
     }
+}
+
+priv fn do_bench(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, jobs: [complete_blood_work.app.BenchJob]) needs { complete_blood_work.native.Task, complete_blood_work.native.Box, ui.desktop.Host, ui.WindowHost } {
+    for job in jobs {
+        match job {
+            .Fill { box, text } => complete_blood_work.native.Box.set(box, std.bytes.of_str(text))
+            .Run { token, request } => complete_blood_work.native.Task.start(token, std.bytes.of_str(request))
+            .Cancel => complete_blood_work.native.Task.cancel()
+            .Choose(at) => {
+                let f = complete_blood_work.app.spec(s).fields[at].clone()
+                let picked = try ui.desktop.open_files(ui.desktop.OpenFileOptions {
+                    can_choose_files: f.kind != .Folder, can_choose_directories: f.kind == .Folder, allows_multiple: f.kind == .Files
+                    allowed_extensions: std.text.split_whitespace(f.takes)
+                })
+                if picked is .Ok(.Some(paths)) && !paths.is_empty() {
+                    let old = if f.kind == .Files { s.bench.values[at].clone() } else { "" }
+                    let text = if old.is_empty() { std.text.join(paths, "\n") } else { "$old\n${std.text.join(paths, "\n")}" }
+                    let _ = r.send(mut s, complete_blood_work.app.Win.Main, .Bench(.Set { at, text })) { mut s, move msg, mut cmds => complete_blood_work.app.update(mut s, move msg, mut cmds) }
+                    r.wake_now()
+                }
+            }
+            .Reveal(path) => {
+                let shown = try ui.desktop.reveal_file(path)
+                if shown.is_err() { s.notice = "Finder could not show that. It may have been moved." }
+            }
+        }
+    }
+    if s.bench.busy { s.bench.done = complete_blood_work.native.Task.progress() }
+}
+
+/// Keeps the Mac's own text boxes on top of the places the page leaves free for them.
+priv fn place_boxes(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, s: complete_blood_work.app.State) needs { complete_blood_work.native.Box } {
+    let .Some(at) = r.find_slot(complete_blood_work.app.Win.Main) else { return }
+    let leased = r.take_slot(at)
+    let .Some(slot) = move leased else { return }
+    for n in 0..complete_blood_work.app.ANSWER_BOX + 1 {
+        let box = n.to_u32()
+        let place: Option<ui.Rect> = .None
+        if complete_blood_work.app.box_place(s, n) is .Some(id) { place = slot.session.scene.rect_of(id) }
+        match place {
+            .Some(p) => complete_blood_work.native.Box.show(box, p.x.to_f64() + 1.0, p.y.to_f64() + 1.0, p.w.to_f64() - 2.0, p.h.to_f64() - 2.0, if n < complete_blood_work.app.ANSWER_BOX { 1 } else { 0 }, if s.prefs.look == .Dark { 1 } else { 0 })
+            .None => complete_blood_work.native.Box.hide(box)
+        }
+    }
+    r.restore_slot(at, move slot)
 }

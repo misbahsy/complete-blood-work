@@ -16,7 +16,7 @@ priv fn read_input() -> str needs { std.sys.Stdio } {
     match bytes { .Ok(b) => std.text.from_utf8_lossy(b.view_of()), .Err(_) => "" }
 }
 
-pub fn main(args: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit } {
+pub fn main(args: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Shell } {
     let all = complete_blood_work.registry.all()
     let first = args[0].clone()
     match first {
@@ -38,6 +38,7 @@ pub fn main(args: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.
             0
         }
         "mcp" => serve(all)
+        "skill" => { say(skill(complete_blood_work.native.program())); 0 }
         "run-json" => run_json(all)
         _ => {
             let name = if first == "run" && args.len() > 1 { args[1].clone() } else { first }
@@ -56,7 +57,8 @@ priv fn help(all: [complete_blood_work.kit.Spec]) -> str {
     out.push("  cbw list [CATEGORY]       every tool\n")
     out.push("  cbw show TOOL             what a tool needs\n")
     out.push("  cbw TOOL [TEXT] [--setting VALUE]... [--json]\n")
-    out.push("  cbw mcp                   serve the tools to an AI agent\n\n")
+    out.push("  cbw mcp                   serve the tools to an AI agent\n")
+    out.push("  cbw skill                 print a skill file that teaches an agent to use them\n\n")
     out.push("Use - for TEXT to read it from another command. Files are always new; originals are never changed.\n\nCategories:")
     for g in complete_blood_work.kit.GROUPS { out.push(" ${g.key()}") }
     out
@@ -330,4 +332,26 @@ priv fn serve(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, c
         mcp.Error { message, .. } => { complain(message); 1 }
         mcp.stdio.Error { message, .. } => { complain(message); 1 }
     }
+}
+
+// How to connect an agent. Nothing is installed: people paste these themselves.
+
+pub fn claude_command(program: str) -> str { "claude mcp add --scope user blood-work -- \"$program\" mcp" }
+
+pub fn config(program: str) -> str {
+    "{\n  \"mcpServers\": {\n    \"blood-work\": {\n      \"command\": ${std.json.encode<str>(program.clone())},\n      \"args\": [\"mcp\"]\n    }\n  }\n}"
+}
+
+pub fn skill(program: str) -> str {
+    let out = "---\nname: complete-blood-work\n"
+    out.push("description: Hundreds of small tools on this Mac that work without the internet. Use for pictures (convert, resize, compress, HEIC to JPG), PDF (merge, split, sign, redact, page numbers), video and sound (trim, compress, GIF, convert), text, CSV and JSON, hashes, colors, QR codes and barcodes, unit and money calculations, dates, invoices and encryption. Prefer it over writing a one-off script or uploading a file to a website.\n---\n\n")
+    out.push("# Complete Blood Work\n\nEvery tool runs on this Mac and nothing is uploaded. New files go next to the original; originals are never changed.\n\n")
+    out.push("If the `blood-work` MCP server is connected, use `find_tools`, `describe_tool` and `run_tool`. Otherwise run the program:\n\n```sh\n")
+    out.push("CBW=\"$program\"\n\"$$CBW\" find merge pdf          # look for a tool\n\"$$CBW\" show merge-pdf         # its settings\n\"$$CBW\" merge-pdf a.pdf b.pdf --json\n\"$$CBW\" list pdf               # a whole category\n```\n\n")
+    out.push("- Look for a tool first; do not guess names. Read its settings before the first use.\n")
+    out.push("- With --json the answer has: answer, text, rows, files (full paths of what was made), colors, note. A mistake gives error and field, and exit status 1.\n")
+    out.push("- Use - as the text to pipe something in. Give several files one after another.\n")
+    out.push("- Tell the person about anything in note, such as quality that was lost.\n")
+    out.push("- Always add words after the program's name. Without any, it opens the app's window.\n")
+    out
 }

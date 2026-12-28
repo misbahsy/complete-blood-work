@@ -9,7 +9,9 @@ pub enum Win { Main, Picker(u64), Bar }
 @derive(Copy, Eq, Show)
 pub enum Page {
     Home
-    Quick
+    Group(complete_blood_work.kit.Group)
+    /// The tool in `State.bench`.
+    Bench
     Tool(complete_blood_work.catalog.ToolId)
     Settings
 }
@@ -30,10 +32,15 @@ pub struct Todo {
     pub pictures: Vec<PictureJob> = []
     pub pdfs: Vec<PdfJob> = []
     pub recorder: Vec<RecorderJob> = []
+    pub bench: Vec<BenchJob> = []
 }
 
 pub struct State {
     pub tools: Vec<complete_blood_work.catalog.Tool>
+    pub all: Vec<complete_blood_work.kit.Spec>
+    pub bench: Bench = Bench {}
+    /// Where this app's program is, for people who connect an agent to it.
+    pub program: str = ""
     pub prefs: complete_blood_work.settings.Settings = complete_blood_work.settings.Settings {}
     pub page: Page = .Home
     pub visible: bool = false
@@ -66,7 +73,7 @@ pub struct State {
 }
 
 pub fn State.new(prefs: complete_blood_work.settings.Settings) -> State {
-    State { tools: complete_blood_work.catalog.all(), prefs }
+    State { tools: complete_blood_work.catalog.all(), all: complete_blood_work.registry.all(), prefs }
 }
 
 pub enum Msg {
@@ -114,23 +121,36 @@ pub enum Msg {
     Pictures(PictureMsg)
     Pdfs(PdfMsg)
     Recorder(RecorderMsg)
+    Bench(BenchMsg)
 }
 
 pub fn search_id() -> ui.Id { ui.key("root").child("content").child("search").child("input") }
 
-priv fn usable(tool: complete_blood_work.catalog.Tool) -> bool { tool.status != .Planned }
-
-/// Indexes into `s.tools` that Home lists, best first. Tools that are not built yet stay out.
+/// Indexes into `s.all` that Home lists, best first.
 pub fn shown(s: State) -> Vec<u64> {
+    if s.files.is_empty() { return if s.query.trim().is_empty() { [] } else { complete_blood_work.kit.search(s.all, s.query) } }
     let found: Vec<u64> = []
-    if s.files.is_empty() {
-        for i in complete_blood_work.catalog.search(s.tools, s.query) { if usable(s.tools[i]) { found.push(i) } }
-        return found
-    }
     for id in complete_blood_work.catalog.suggest(s.files) {
-        for i in 0..s.tools.len() { if s.tools[i].id == id && usable(s.tools[i]) { found.push(i) } }
+        for i in 0..s.all.len() { if s.all[i].opens == .Some(id) { found.push(i) } }
     }
+    for i in 0..s.all.len() { if takes(s.all[i], s.files) { found.push(i) } }
     found
+}
+
+/// Whether the tool's first file field takes every one of these files.
+priv fn takes(tool: complete_blood_work.kit.Spec, files: [str]) -> bool {
+    for f in tool.fields {
+        if f.kind != .File && f.kind != .Files { continue }
+        if f.kind == .File && files.len() > 1 { return false }
+        if f.takes.is_empty() { return true }
+        let endings = std.text.split_whitespace(f.takes)
+        for path in files {
+            let parts = std.text.split(std.text.lower(path), ".")
+            if !endings.contains(parts[parts.len() - 1]) { return false }
+        }
+        return true
+    }
+    false
 }
 
 priv fn show(mut s: State, mut cmds: ui.Cmds<Msg>) {
@@ -167,7 +187,7 @@ priv fn set_query(mut s: State, text: str) {
 }
 
 /// Return does the obvious thing with the answer, or opens the selected tool.
-priv fn press_return(mut s: State) {
+priv fn press_return(mut s: State, mut cmds: ui.Cmds<Msg>) {
     match s.answer {
         .Some(.Units(a)) => s.todo.copy = .Some(a.result.clone())
         .Some(.Password(_)) => s.todo.copy_secret = .Some(s.password.clone())
@@ -175,10 +195,7 @@ priv fn press_return(mut s: State) {
         .Some(.Awake(r)) => s.todo.awake = .Some(r)
         .None => {
             let list = shown(s)
-            if s.selected < list.len() {
-                let id = s.tools[list[s.selected]].id
-                go(mut s, .Tool(id))
-            }
+            if s.selected < list.len() { open_tool(mut s, list[s.selected], mut cmds) }
         }
     }
 }
@@ -212,8 +229,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 update_pictures(mut s, .Close, mut cmds)
                 return
             }
-            if s.page is .Tool(id) && complete_blood_work.catalog.is_quick(id) {
-                s.page = .Quick
+            if s.page == .Bench && s.bench.menu.is_some() {
+                s.bench.menu = .None
+            } else if s.page == .Bench {
+                if s.bench.busy { update_bench(mut s, .Cancel, mut cmds) }
+                s.page = s.bench.back
+                if s.page == .Home { cmds.focus(search_id()) }
+            } else if s.page is .Tool(id) && !complete_blood_work.catalog.is_studio(id) && s.bench.back is .Group(g) {
+                s.page = .Group(g)
             } else if s.page != .Home {
                 s.page = .Home
                 cmds.focus(search_id())
@@ -245,6 +268,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Pictures(m) => update_pictures(mut s, move m, mut cmds)
         .Pdfs(m) => update_pdfs(mut s, move m, mut cmds)
         .Recorder(m) => update_recorder(mut s, move m, mut cmds)
+        .Bench(m) => update_bench(mut s, move m, mut cmds)
         .Dragging(on) => s.dragging = on
         .Show(page) => {
             go(mut s, page)
@@ -259,6 +283,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.dragging = false
             if files.is_empty() { return }
             let here = s.page
+            if here == .Bench && take_files(mut s, files.clone()) {
+                run_if_instant(mut s)
+                show(mut s, mut cmds)
+                return
+            }
             // Image tools looks inside folders itself.
             if here == .Tool(.Images) && may_hold_pictures(files) {
                 update_pictures(mut s, .Add(files), mut cmds)
@@ -280,7 +309,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let next = s.selected.to_i64() + by
             s.selected = std.num.max<i64>(0, std.num.min<i64>(last, next)).to_u64()
         }
-        .Return => press_return(mut s)
+        .Return => press_return(mut s, mut cmds)
         .Copy(text) => s.todo.copy = .Some(text)
         .NewPassword => s.todo.password = true
         .CopyPassword => s.todo.copy_secret = .Some(s.password.clone())
