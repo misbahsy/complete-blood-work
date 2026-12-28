@@ -20,7 +20,7 @@ test "all lists every tool once, in enum order" {
 test "only finished tools are ready" {
     let ready: Vec<ToolId> = []
     for t in all() { if t.status == .Ready { ready.push(t.id) } }
-    assert ready == [.KeepAwake, .QrCode, .Passwords, .Units, .Images, .Pdf, .Screenshot, .CopyText]
+    assert ready == [.KeepAwake, .QrCode, .Passwords, .Units, .Images, .Pdf, .Screenshot, .CopyText, .ScreenRecorder]
 }
 
 test "beginner words find the right tool first" {

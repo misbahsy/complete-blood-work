@@ -32,6 +32,10 @@ priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme,
         screenshot_page(s, t, mut v)
         return
     }
+    if id == .ScreenRecorder && s.recorder.editor is .Some(e) {
+        editor_view(s, e, t, mut v)
+        return
+    }
     // The pages need the room the heading takes.
     if id == .Pdf && !s.pdfs.doc.pages.is_empty() {
         pdf_page(s, t, mut v)
@@ -53,6 +57,7 @@ priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme,
         .CopyText => capture_page(s, .Read, t, mut v)
         .Images => images_page(s, t, mut v)
         .Pdf => pdf_page(s, t, mut v)
+        .ScreenRecorder => recorder_page(s, t, mut v)
         _ => {}
     }
 }

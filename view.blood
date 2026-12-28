@@ -70,8 +70,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let t = colors(s)
     v.row("root", ui.Box.fill()) { mut v =>
         sidebar(s, t, mut v)
+        let side: f32 = if editing_recording(s) { 20.0 } else { 32.0 }
         let content = v.style(ui.Style {
-            bg: .Some(t.bg), pad: ui.Insets { left: 32.0, top: TITLEBAR_H, right: 32.0, bottom: 20.0, specified: true }
+            bg: .Some(t.bg), pad: ui.Insets { left: side, top: TITLEBAR_H, right: side, bottom: 20.0, specified: true }
         })
         v.col("content", ui.Box { h: .Fill, gap: 18.0, style: content }) { mut v =>
             match s.page {
@@ -95,6 +96,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Hotkey { id: 1 }, ui.Mods {}, .Toggle)
     v.key(ui.KeyIn.Hotkey { id: 2 }, ui.Mods {}, .Shots(.Take { goal: .Edit, whole: false }))
     v.key(ui.KeyIn.Hotkey { id: 3 }, ui.Mods {}, .Escape)
+    v.key(ui.KeyIn.Hotkey { id: 4 }, ui.Mods {}, .Recorder(.Toggle))
     v.key(.Escape, ui.Mods {}, .Escape)
     v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods { cmd: true }, .Show(.Settings))
 }

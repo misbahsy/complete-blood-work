@@ -1,0 +1,1155 @@
+/// The recording studio: setting up, the floating bar while recording, and the editor.
+namespace complete_blood_work.app
+
+/// The preview, and the frame numbers the editor counts in.
+pub const PREVIEW_FPS: u64 = 60
+
+pub const BAR_W: f32 = 380.0
+pub const BAR_H: f32 = 56.0
+
+/// Work for `main`, in order.
+@derive(Eq, Show)
+pub enum RecorderJob {
+    /// Permissions, cameras, microphones and the list of earlier recordings.
+    Refresh
+    Ask(u32)
+    Privacy(u32)
+    Start(Setup)
+    Pause(bool)
+    Stop
+    Discard
+    Poll
+    Open(str)
+    Close(Option<ui.ImageId>)
+    /// Work out every frame again and show the current one.
+    Draw
+    Show(u64)
+    Play(u64)
+    Halt
+    Position
+    Strip(u64)
+    TakeStrip { w: u64, h: u64 }
+    Peaks
+    Save { folder: str, json: str }
+    /// Keeps a saved edit that could not be read, before it would be replaced.
+    SetAside(str)
+    ChooseWallpaper
+    ChooseExport
+    Export { path: str, kind: u32 }
+    CancelExport
+    Reveal(str)
+    Trash(str)
+}
+
+/// What `cbw_record_start` takes. An empty `folder` is filled in by `main`.
+@derive(Eq, Show, std.Json)
+pub struct Setup {
+    pub folder: str = ""
+    pub screen: u64 = 0
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    pub window: u64 = 0
+    pub mic: str = ""
+    pub camera: str = ""
+    pub system_sound: bool = false
+    pub fps: u64 = 60
+}
+
+/// What was picked to record, and where on screen the bar goes (bottom left origin, as macOS counts).
+@derive(Eq, Show)
+pub struct Target {
+    pub setup: Setup
+    pub bar_x: f32
+    pub bar_y: f32
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Device { pub id: str, pub name: str }
+
+/// A recording in the list. A length of 0 means it was not closed properly.
+@derive(Eq, Show)
+pub struct RecItem {
+    pub folder: str
+    pub name: str
+    pub seconds: f64
+}
+
+@derive(Copy, Eq, Show)
+pub enum RecPhase {
+    Ready
+    Counting(u64)
+    Starting
+    Recording
+    Saving
+}
+
+@derive(Copy, Eq, Show)
+pub enum RecTab { Background, Zoom, Pointer, Camera, Sound, Shape }
+
+@derive(Copy, Eq, Show)
+pub enum RecPick {
+    Nothing
+    Part(u64)
+    Gap(complete_blood_work.recording.Span)
+    Zoom(u64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum RecDrag {
+    None
+    Scrub
+    TrimStart
+    TrimEnd
+    MoveZoom { i: u64, grip: f64 }
+    SizeZoom { i: u64, left: bool }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Lane { Pictures, Sound, Zooms }
+
+@derive(Eq, Show)
+pub enum RecExport {
+    Closed
+    Choosing
+    Running(f64)
+    Done { path: str, bytes: u64 }
+    Failed(str)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Knob { Padding, Corners, Shadow, Blur, Level, ZoomX, ZoomY, PointerSize, Smooth, CameraSize, Mic, System, CropLeft, CropTop, CropRight, CropBottom }
+
+@derive(Copy, Eq, Show)
+pub enum Flag { Follow, HideStill, ClickEffect, CameraShown, Round, Mirror }
+
+pub struct Editing {
+    pub folder: str
+    pub project: complete_blood_work.recording.Project
+    /// The playhead, in seconds of the recording.
+    pub at: f64 = 0.0
+    pub playing: bool = false
+    pub tab: RecTab = .Background
+    pub picked: RecPick = .Nothing
+    pub drag: RecDrag = .None
+    pub drags: u64 = 0
+    pub changes: u64 = 0
+    pub unsaved: bool = false
+    pub strip: Option<ui.ImageId> = .None
+    pub peaks: Vec<f32> = []
+    pub drawn: bool = false
+    pub output: RecExport = .Closed
+    pub format: u64 = 0
+    pub size: u64 = 0
+    pub fps: u64 = 60
+}
+
+pub struct Recorder {
+    /// What macOS allows, as `cbw_record_allowed` reports it.
+    pub allowed: u32 = 0
+    pub mics: Vec<Device> = []
+    pub cameras: Vec<Device> = []
+    pub mic_on: bool = false
+    pub camera_on: bool = false
+    pub sound_on: bool = false
+    pub mic: u64 = 0
+    pub camera: u64 = 0
+    /// The device list that is open: 1 microphones, 2 cameras.
+    pub menu: u32 = 0
+    /// The permission prompt that is showing: 1 microphone, 2 camera.
+    pub asking: u32 = 0
+    /// What the Mac refused: 0 the screen, 1 the microphone, 2 the camera.
+    pub blocked: Option<u32> = .None
+    pub wait: u64 = 3
+    pub phase: RecPhase = .Ready
+    pub target: Option<Target> = .None
+    pub paused: bool = false
+    pub elapsed: u64 = 0
+    pub level: u32 = 0
+    pub ask_discard: bool = false
+    pub library: Vec<RecItem> = []
+    pub deleting: Option<u64> = .None
+    pub opening: bool = false
+    /// The saved edit of the recording being opened.
+    pub saved: Option<str> = .None
+    pub editor: Option<Editing> = .None
+    pub hotkey: bool = false
+    /// Quitting waits for the recording to be saved, or the export to be cleared away.
+    pub quitting: bool = false
+}
+
+pub enum RecorderMsg {
+    /// What the capture code reports, as JSON.
+    Record(str)
+    /// What the drawing code reports, as JSON.
+    Studio(str)
+    Allowed(u32)
+    Choose(bool)
+    Picked(Target)
+    Count
+    Toggle
+    Pause
+    Stop
+    AskDiscard
+    Keep
+    Discard
+    Tick
+    Heard { elapsed: u64, level: u32 }
+    /// The preview now holds this frame.
+    Shown(u64)
+    Strip(ui.ImageId)
+    Peaks(Vec<f32>)
+    Saved
+    Wait(u64)
+    Microphone
+    Camera
+    MacSound
+    Menu(u32)
+    UseMic(u64)
+    UseCamera(u64)
+    Privacy(u32)
+    Library(Vec<RecItem>)
+    OpenRecording(str)
+    Reveal(str)
+    AskDelete(Option<u64>)
+    Delete(u64)
+    CloseEditor
+    Play
+    Step(i64)
+    Down { lane: Lane, at: f64, slop: f64, twice: bool }
+    Drag(f64)
+    Up
+    Split
+    Remove
+    PutBack
+    ZoomHere
+    AutoZooms
+    Undo
+    Redo
+    Tab(RecTab)
+    Set(Knob, f32)
+    Flip(Flag)
+    Background(u64)
+    ChooseWallpaper
+    Wallpaper(str)
+    Shape(complete_blood_work.recording.Aspect)
+    Corner(u64)
+    ClickColor(u64)
+    Settle(u64)
+    ExportOpen
+    ExportClose
+    ExportFormat(u64)
+    ExportSize(u64)
+    ExportFps(u64)
+    ExportStart
+    ExportTo(str)
+    ExportCancel
+}
+
+@derive(std.Json)
+priv struct RecordEvent {
+    kind: str
+    mics: Vec<Device> = []
+    cameras: Vec<Device> = []
+    folder: str = ""
+    note: str = ""
+    why: str = ""
+}
+
+@derive(std.Json)
+priv struct StudioEvent {
+    kind: str
+    folder: str = ""
+    why: str = ""
+    path: str = ""
+    bytes: u64 = 0
+    done: f64 = 0.0
+    w: u64 = 0
+    h: u64 = 0
+    info: Option<complete_blood_work.recording.Info> = .None
+    pointer: Option<complete_blood_work.recording.RawPointer> = .None
+}
+
+// ---- Changes ----
+
+priv fn job(mut s: State, move j: RecorderJob) { s.todo.recorder.push(j) }
+
+/// True while a film is being written, when nothing may change.
+priv fn exporting(s: State) -> bool {
+    if s.recorder.editor is .Some(e) { return e.output is .Running(_) }
+    false
+}
+
+/// Stops playing, for leaving the editor or changing what is playing.
+pub fn halt(mut s: State) {
+    let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else { return }
+    if e.playing {
+        e.playing = false
+        s.todo.recorder.push(.Halt)
+    }
+    s.recorder.editor = .Some(move e)
+}
+
+/// After the edit changed: draw again now, and save once the changes pause.
+priv fn changed(mut s: State, mut e: Editing, mut cmds: ui.Cmds<Msg>) {
+    if e.playing {
+        e.playing = false
+        job(mut s, .Halt)
+    }
+    // A cut may have removed the moment under the playhead.
+    if e.project.part_at(e.at).is_none() {
+        let last = e.project.edit.parts.len() - 1
+        if e.at >= e.project.edit.parts[last].to {
+            e.at = e.project.edit.parts[last].to - 0.001
+        } else {
+            e.at = e.project.source_at(e.project.film_at(e.at))
+        }
+    }
+    match e.picked {
+        .Part(i) => if i >= e.project.edit.parts.len() { e.picked = .Nothing }
+        .Zoom(i) => if i >= e.project.edit.zooms.len() { e.picked = .Nothing }
+        _ => {}
+    }
+    e.changes += 1
+    e.unsaved = true
+    job(mut s, .Draw)
+    cmds.after(std.time.millis(600), .Recorder(.Settle(e.changes)))
+}
+
+/// The output frame under the playhead.
+pub fn playhead_frame(e: Editing) -> u64 {
+    let n = (e.project.film_at(e.at) * PREVIEW_FPS.to_f64() + 0.5).to_u64()
+    std.num.min<u64>(n, e.project.frames(PREVIEW_FPS) - 1)
+}
+
+priv fn seek(mut s: State, mut e: Editing, at: f64) {
+    if e.playing {
+        e.playing = false
+        job(mut s, .Halt)
+    }
+    let end = e.project.info.seconds
+    e.at = std.num.max<f64>(0.0, std.num.min<f64>(end - 0.001, at))
+    job(mut s, .Show(playhead_frame(e)))
+}
+
+/// Saves what is unsaved and lets go of the open recording.
+priv fn close_editor(mut s: State) {
+    let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else { return }
+    if e.unsaved { job(mut s, .Save { folder: e.folder.clone(), json: e.project.json() }) }
+    job(mut s, .Close(e.strip))
+}
+
+/// Starts choosing what to record.
+priv fn choose(mut s: State, whole: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.recorder.phase != .Ready || exporting(s) { return }
+    halt(mut s)
+    s.recorder.blocked = .None
+    s.recorder.menu = 0
+    update_shots(mut s, .Take { goal: .Record, whole }, mut cmds)
+}
+
+/// Keeps what was picked, while the picker still knows the screens. An area of 0 by 0 is all of it.
+priv fn record_target(mut s: State, screen: u64, x: f32, y: f32, w: f32, h: f32, window: u64) {
+    let .Some(found) = s.shots.found.clone() else { return }
+    let on = found.screens[screen]
+    // macOS places windows from the bottom left of the first screen, which is the one at 0, 0.
+    let main_h = found.screens[0].h
+    for other in found.screens { if other.x == 0.0 && other.y == 0.0 { main_h = other.h } }
+    let all = w >= on.w && h >= on.h
+    s.recorder.target = .Some(Target {
+        setup: Setup {
+            screen, window
+            x: if all { 0.0 } else { x.to_f64() }, y: if all { 0.0 } else { y.to_f64() }
+            w: if all { 0.0 } else { w.to_f64() }, h: if all { 0.0 } else { h.to_f64() }
+        }
+        bar_x: on.x + (on.w - BAR_W) / 2.0
+        bar_y: main_h - on.y - on.h + 90.0
+    })
+    s.recorder.phase = .Starting
+}
+
+priv fn start_recording_target(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.shots.goal != .Record || s.recorder.phase != .Starting || s.shots.found.is_some() { return }
+    if s.recorder.target.clone() is .Some(target) { picked(mut s, move target, mut cmds) }
+}
+
+/// Something was picked: hide the window, count down, and start.
+priv fn picked(mut s: State, move target: Target, mut cmds: ui.Cmds<Msg>) {
+    let r = s.recorder.allowed
+    if s.recorder.mic_on && r & 2 == 0 { s.recorder.blocked = .Some(1) }
+    if s.recorder.camera_on && r & 4 == 0 { s.recorder.blocked = .Some(2) }
+    if s.recorder.blocked.is_some() {
+        s.recorder.phase = .Ready
+        show(mut s, mut cmds)
+        return
+    }
+    if s.recorder.mic_on && s.recorder.mic < s.recorder.mics.len() { target.setup.mic = s.recorder.mics[s.recorder.mic].id.clone() }
+    if s.recorder.camera_on && s.recorder.camera < s.recorder.cameras.len() { target.setup.camera = s.recorder.cameras[s.recorder.camera].id.clone() }
+    target.setup.system_sound = s.recorder.sound_on
+    s.recorder.target = .Some(target)
+    s.recorder.paused = false
+    s.recorder.elapsed = 0
+    s.recorder.level = 0
+    s.recorder.ask_discard = false
+    s.recorder.phase = .Counting(s.recorder.wait)
+    s.visible = false
+}
+
+priv fn stop(mut s: State) {
+    match s.recorder.phase {
+        .Counting(_) => s.recorder.phase = .Ready
+        // Before the first picture the capture code answers with a "failed" that says so.
+        .Starting | .Recording => {
+            s.recorder.phase = .Saving
+            s.recorder.ask_discard = false
+            job(mut s, .Stop)
+        }
+        _ => {}
+    }
+}
+
+priv fn open_recording(mut s: State, move folder: str) {
+    if exporting(s) { return }
+    close_editor(mut s)
+    s.recorder.opening = true
+    s.recorder.deleting = .None
+    s.notice = ""
+    job(mut s, .Open(folder))
+}
+
+priv fn record_event(mut s: State, json: str, mut cmds: ui.Cmds<Msg>) {
+    let decoded = try std.json.decode<RecordEvent>(json)
+    let .Ok(event) = decoded else { return }
+    if event.kind == "devices" {
+        s.recorder.mics = event.mics.clone()
+        s.recorder.cameras = event.cameras.clone()
+        if s.recorder.mic >= s.recorder.mics.len() { s.recorder.mic = 0 }
+        if s.recorder.camera >= s.recorder.cameras.len() { s.recorder.camera = 0 }
+    } else if event.kind == "allowed" {
+        job(mut s, .Refresh)
+    } else if event.kind == "started" {
+        if s.recorder.phase == .Starting {
+            s.recorder.phase = .Recording
+        }
+    } else if s.recorder.quitting && (event.kind == "saved" || event.kind == "failed") {
+        s.recorder.phase = .Ready
+        s.todo.quit = true
+    } else if event.kind == "saved" {
+        s.recorder.phase = .Ready
+        s.page = .Tool(.ScreenRecorder)
+        show(mut s, mut cmds)
+        open_recording(mut s, event.folder.clone())
+        s.notice = event.note.clone()
+        job(mut s, .Refresh)
+    } else if event.kind == "failed" {
+        s.recorder.phase = .Ready
+        s.page = .Tool(.ScreenRecorder)
+        show(mut s, mut cmds)
+        s.notice = event.why.clone()
+        job(mut s, .Refresh)
+    }
+}
+
+priv fn read_pointer(event: StudioEvent) -> complete_blood_work.recording.Pointer {
+    if event.pointer.clone() is .Some(raw) { return complete_blood_work.recording.pointer(raw) }
+    complete_blood_work.recording.Pointer {}
+}
+
+priv fn studio_opened(mut s: State, move event: StudioEvent) {
+    s.recorder.opening = false
+    let .Some(info) = event.info.clone() else { return }
+    let points = read_pointer(event)
+    let project = complete_blood_work.recording.new(info.clone(), move points)
+    if s.recorder.saved.clone() is .Some(json) {
+        let again = read_pointer(event)
+        let loaded = try complete_blood_work.recording.load(move info, move again, json)
+        match move loaded {
+            .Ok(saved) => project = saved
+            .Err(problem) => {
+                s.notice = if problem == .Newer { "This recording was edited with a newer version of the app. It starts fresh here, and a copy of that edit is kept in its folder." } else { "The earlier changes to this recording could not be read, so it starts fresh. A copy of them is kept in its folder." }
+                job(mut s, .SetAside(event.folder.clone()))
+            }
+        }
+    }
+    s.recorder.saved = .None
+    let at = project.edit.parts[0].from
+    s.recorder.editor = .Some(Editing { folder: event.folder.clone(), project, at })
+    job(mut s, .Draw)
+    let pictures = ((s.window.w - 250.0) / 70.0).to_u64()
+    job(mut s, .Strip(std.num.max<u64>(8, std.num.min<u64>(24, pictures))))
+    job(mut s, .Peaks)
+}
+
+priv fn studio_event(mut s: State, json: str, mut cmds: ui.Cmds<Msg>) {
+    let decoded = try std.json.decode<StudioEvent>(json)
+    let .Ok(event) = decoded else { return }
+    if event.kind == "opened" {
+        studio_opened(mut s, move event)
+        return
+    }
+    let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else {
+        if event.kind == "failed" {
+            s.recorder.opening = false
+            s.notice = event.why.clone()
+        }
+        return
+    }
+    let export_over = event.kind == "exported" || event.kind == "cancelled" || event.kind == "failed"
+    if s.recorder.quitting && e.output is .Running(_) && export_over { s.todo.quit = true }
+    if event.kind == "frame" {
+        job(mut s, .Position)
+    } else if event.kind == "ended" {
+        e.playing = false
+    } else if event.kind == "strip" {
+        job(mut s, .TakeStrip { w: event.w, h: event.h })
+    } else if event.kind == "progress" {
+        if e.output is .Running(_) { e.output = .Running(event.done) }
+    } else if event.kind == "exported" {
+        if e.output is .Running(_) {
+            e.output = .Done { path: event.path.clone(), bytes: event.bytes }
+            job(mut s, .Draw)
+        }
+    } else if event.kind == "cancelled" {
+        if e.output is .Running(_) {
+            e.output = .Choosing
+            job(mut s, .Draw)
+        }
+    } else if event.kind == "failed" {
+        if e.output is .Running(_) {
+            e.output = .Failed(event.why.clone())
+            job(mut s, .Draw)
+        } else {
+            s.notice = event.why.clone()
+        }
+    }
+    s.recorder.editor = .Some(move e)
+}
+
+priv fn knob(mut e: Editing, k: Knob, x: f32) {
+    let zoom = if e.picked is .Zoom(i) { i } else { std.u64.MAX }
+    match k {
+        .Padding => e.project.edit.look.padding = x
+        .Corners => e.project.edit.look.corners = x
+        .Shadow => e.project.edit.look.shadow = x
+        .Blur => e.project.edit.look.blur = x
+        .PointerSize => e.project.edit.pointer.size = x
+        .Smooth => e.project.edit.pointer.smooth = x
+        .CameraSize => e.project.edit.camera.size = x
+        .Mic => e.project.edit.sound.mic = x
+        .System => e.project.edit.sound.system = x
+        .CropLeft => e.project.edit.look.crop.left = x
+        .CropTop => e.project.edit.look.crop.top = x
+        .CropRight => e.project.edit.look.crop.right = x
+        .CropBottom => e.project.edit.look.crop.bottom = x
+        .Level | .ZoomX | .ZoomY => {
+            if zoom >= e.project.edit.zooms.len() { return }
+            e.project.edit.zooms[zoom].auto = false
+            if k == .Level { e.project.edit.zooms[zoom].level = x } else if k == .ZoomX { e.project.edit.zooms[zoom].x = x } else { e.project.edit.zooms[zoom].y = x }
+        }
+    }
+}
+
+priv fn flip(mut e: Editing, f: Flag) {
+    match f {
+        .HideStill => e.project.edit.pointer.hide_still = !e.project.edit.pointer.hide_still
+        .ClickEffect => e.project.edit.pointer.click_effect = !e.project.edit.pointer.click_effect
+        .CameraShown => e.project.edit.camera.hidden = !e.project.edit.camera.hidden
+        .Round => e.project.edit.camera.round = !e.project.edit.camera.round
+        .Mirror => e.project.edit.camera.mirror = !e.project.edit.camera.mirror
+        .Follow => if e.picked is .Zoom(i) && i < e.project.edit.zooms.len() {
+            e.project.edit.zooms[i].follow = !e.project.edit.zooms[i].follow
+            e.project.edit.zooms[i].auto = false
+        }
+    }
+}
+
+/// Moves the playhead to where zoom `i` is fully in, so that changing it can be seen.
+priv fn show_zoom(mut s: State, mut e: Editing, i: u64) {
+    let z = e.project.edit.zooms[i]
+    if e.at >= z.from + 0.8 && e.at < z.to { return }
+    seek(mut s, mut e, std.num.min<f64>(z.from + 1.2, (z.from + z.to) / 2.0))
+}
+
+/// A press on the timeline.
+priv fn press(mut s: State, mut e: Editing, lane: Lane, at: f64, slop: f64, twice: bool, mut cmds: ui.Cmds<Msg>) {
+    e.drags += 1
+    let zooms = e.project.edit.zooms.len()
+    if lane == .Zooms {
+        for i in 0..zooms {
+            let z = e.project.edit.zooms[i]
+            if at < z.from - slop / 2.0 || at > z.to + slop / 2.0 { continue }
+            e.picked = .Zoom(i)
+            e.tab = .Zoom
+            let edge = std.num.min<f64>(slop, (z.to - z.from) / 3.0)
+            show_zoom(mut s, mut e, i)
+            e.drag = if at < z.from + edge { .SizeZoom { i, left: true } } else if at > z.to - edge { .SizeZoom { i, left: false } } else { .MoveZoom { i, grip: at - z.from } }
+            return
+        }
+        e.picked = .Nothing
+        e.drag = .Scrub
+        seek(mut s, mut e, at)
+        if twice {
+            if e.project.add_zoom(at) is .Some(i) {
+                e.picked = .Zoom(i)
+                e.tab = .Zoom
+                e.drag = .None
+                changed(mut s, mut e, mut cmds)
+                show_zoom(mut s, mut e, i)
+            }
+        }
+        return
+    }
+    let first = e.project.edit.parts[0]
+    let last = e.project.edit.parts[e.project.edit.parts.len() - 1]
+    if lane == .Pictures && std.f64.abs(at - first.from) <= slop {
+        e.drag = .TrimStart
+    } else if lane == .Pictures && std.f64.abs(at - last.to) <= slop {
+        e.drag = .TrimEnd
+    } else {
+        e.drag = .Scrub
+        e.picked = .Nothing
+        if e.project.part_at(at) is .Some(i) {
+            if e.project.edit.parts.len() > 1 { e.picked = .Part(i) }
+        } else {
+            for gap in e.project.gaps() { if at >= gap.from && at < gap.to { e.picked = .Gap(gap) } }
+        }
+        seek(mut s, mut e, at)
+    }
+}
+
+priv fn timeline_drag(mut s: State, mut e: Editing, at: f64, mut cmds: ui.Cmds<Msg>) {
+    let tag = "drag${e.drags}"
+    match e.drag {
+        .None => {}
+        .Scrub => seek(mut s, mut e, at)
+        .TrimStart => {
+            e.project.trim_start(at, tag)
+            e.at = e.project.edit.parts[0].from
+            changed(mut s, mut e, mut cmds)
+        }
+        .TrimEnd => {
+            e.project.trim_end(at, tag)
+            e.at = e.project.edit.parts[e.project.edit.parts.len() - 1].to - 0.001
+            changed(mut s, mut e, mut cmds)
+        }
+        .MoveZoom { i, grip } => {
+            e.project.move_zoom(i, at - grip, tag)
+            changed(mut s, mut e, mut cmds)
+        }
+        .SizeZoom { i, left } => {
+            e.project.resize_zoom(i, at, left, tag)
+            changed(mut s, mut e, mut cmds)
+        }
+    }
+}
+
+/// Messages that change or move around the open recording.
+priv fn edit_message(mut s: State, mut e: Editing, move msg: RecorderMsg, mut cmds: ui.Cmds<Msg>) {
+    if e.output is .Running(_) && !(msg is .Shown(_) || msg is .Strip(_) || msg is .Peaks(_) || msg is .Saved) {
+        if msg is .ExportCancel { job(mut s, .CancelExport) }
+        return
+    }
+    match move msg {
+        .Play => {
+            if e.playing {
+                e.playing = false
+                job(mut s, .Halt)
+            } else {
+                if playhead_frame(e) + 2 >= e.project.frames(PREVIEW_FPS) { e.at = e.project.edit.parts[0].from }
+                e.playing = true
+                job(mut s, .Play(playhead_frame(e)))
+            }
+        }
+        .Step(by) => {
+            let film = e.project.film_at(e.at) + by.to_f64() / PREVIEW_FPS.to_f64()
+            let at = e.project.source_at(film)
+            seek(mut s, mut e, at)
+        }
+        .Down { lane, at, slop, twice } => press(mut s, mut e, lane, at, slop, twice, mut cmds)
+        .Drag(at) => timeline_drag(mut s, mut e, at, mut cmds)
+        .Up => {
+            e.drag = .None
+            e.project.settle()
+            // A drag held still outlasts the pause that saves.
+            if e.unsaved { cmds.after(std.time.millis(600), .Recorder(.Settle(e.changes))) }
+        }
+        .Split => {
+            let before = e.project.edit.parts.len()
+            e.project.split(e.at)
+            if e.project.edit.parts.len() != before {
+                if e.project.part_at(e.at) is .Some(i) { e.picked = .Part(i) }
+                changed(mut s, mut e, mut cmds)
+            }
+        }
+        .Remove => match e.picked {
+            .Part(i) => {
+                e.project.delete_part(i)
+                e.picked = .Nothing
+                changed(mut s, mut e, mut cmds)
+            }
+            .Zoom(i) => {
+                e.project.delete_zoom(i)
+                e.picked = .Nothing
+                changed(mut s, mut e, mut cmds)
+            }
+            _ => {}
+        }
+        .PutBack => if e.picked is .Gap(gap) {
+            e.project.restore(gap)
+            e.picked = .Nothing
+            changed(mut s, mut e, mut cmds)
+        }
+        .ZoomHere => if e.project.add_zoom(e.at) is .Some(i) {
+            e.picked = .Zoom(i)
+            e.tab = .Zoom
+            changed(mut s, mut e, mut cmds)
+            show_zoom(mut s, mut e, i)
+        }
+        .AutoZooms => {
+            e.project.zoom_on_clicks()
+            e.picked = .Nothing
+            changed(mut s, mut e, mut cmds)
+        }
+        .Undo => if e.project.can_undo() {
+            e.project.undo_last()
+            e.picked = .Nothing
+            changed(mut s, mut e, mut cmds)
+        }
+        .Redo => if e.project.can_redo() {
+            e.project.redo_last()
+            e.picked = .Nothing
+            changed(mut s, mut e, mut cmds)
+        }
+        .Tab(tab) => {
+            e.tab = tab
+            e.output = .Closed
+        }
+        .Set(k, x) => {
+            e.project.remember("knob${knob_name(k)}")
+            knob(mut e, k, x)
+            changed(mut s, mut e, mut cmds)
+        }
+        .Flip(f) => {
+            e.project.remember("")
+            flip(mut e, f)
+            changed(mut s, mut e, mut cmds)
+        }
+        .Background(i) => {
+            e.project.remember("")
+            e.project.edit.look.background = i
+            e.project.edit.look.wallpaper = ""
+            changed(mut s, mut e, mut cmds)
+        }
+        .ChooseWallpaper => job(mut s, .ChooseWallpaper)
+        .Wallpaper(path) => {
+            e.project.remember("")
+            e.project.edit.look.wallpaper = path
+            changed(mut s, mut e, mut cmds)
+        }
+        .Shape(shape) => {
+            e.project.remember("")
+            e.project.edit.look.shape = shape
+            changed(mut s, mut e, mut cmds)
+        }
+        .Corner(corner) => {
+            e.project.remember("")
+            e.project.edit.camera.corner = corner
+            changed(mut s, mut e, mut cmds)
+        }
+        .ClickColor(color) => {
+            e.project.remember("")
+            e.project.edit.pointer.click_color = color
+            changed(mut s, mut e, mut cmds)
+        }
+        .Shown(frame) => {
+            e.drawn = true
+            // While paused the playhead is already right, and an older picture must not move it back.
+            if e.playing { e.at = e.project.source_at(frame.to_f64() / PREVIEW_FPS.to_f64()) }
+        }
+        .Strip(image) => e.strip = .Some(image)
+        .Peaks(peaks) => e.peaks = peaks
+        .Saved => e.unsaved = false
+        .Settle(n) => if n == e.changes && e.drag is .None {
+            e.project.settle()
+            if e.unsaved { job(mut s, .Save { folder: e.folder.clone(), json: e.project.json() }) }
+        }
+        .ExportOpen => {
+            if e.playing {
+                e.playing = false
+                job(mut s, .Halt)
+            }
+            e.output = .Choosing
+        }
+        .ExportClose => e.output = .Closed
+        .ExportFormat(i) => e.format = i
+        .ExportSize(i) => e.size = i
+        .ExportFps(fps) => e.fps = fps
+        .ExportStart => job(mut s, .ChooseExport)
+        .ExportTo(path) => {
+            e.output = .Running(0.0)
+            job(mut s, .Export { path, kind: export_kind(e.format) })
+        }
+        _ => {}
+    }
+}
+
+priv fn knob_name(k: Knob) -> str { "${std.text.show(k)}" }
+
+/// `cbw_studio_export` numbers MP4 0, smaller MP4 1 and GIF 2.
+priv fn export_kind(format: u64) -> u32 { format.to_u32() }
+
+pub fn update_recorder(mut s: State, move msg: RecorderMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Record(json) => record_event(mut s, json, mut cmds)
+        .Studio(json) => studio_event(mut s, json, mut cmds)
+        .Allowed(bits) => {
+            s.recorder.allowed = bits
+            if s.recorder.asking == 1 && bits & 8 == 0 {
+                s.recorder.asking = 0
+                if bits & 2 != 0 { s.recorder.mic_on = true } else { s.recorder.blocked = .Some(1) }
+            }
+            if s.recorder.asking == 2 && bits & 16 == 0 {
+                s.recorder.asking = 0
+                if bits & 4 != 0 { s.recorder.camera_on = true } else { s.recorder.blocked = .Some(2) }
+            }
+        }
+        .Choose(whole) => choose(mut s, whole, mut cmds)
+        .Picked(target) => picked(mut s, move target, mut cmds)
+        .Count => {
+            let .Counting(left) = s.recorder.phase else { return }
+            if left > 1 {
+                s.recorder.phase = .Counting(left - 1)
+            } else if s.recorder.target.clone() is .Some(target) {
+                s.recorder.phase = .Starting
+                job(mut s, .Start(target.setup.clone()))
+            }
+        }
+        .Toggle => match s.recorder.phase {
+            .Ready => if s.shots.found.is_none() { choose(mut s, false, mut cmds) }
+            _ => stop(mut s)
+        }
+        .Pause => if s.recorder.phase == .Recording {
+            s.recorder.paused = !s.recorder.paused
+            job(mut s, .Pause(s.recorder.paused))
+        }
+        .Stop => stop(mut s)
+        .AskDiscard => s.recorder.ask_discard = true
+        .Keep => s.recorder.ask_discard = false
+        .Discard => if s.recorder.phase == .Recording {
+            s.recorder.phase = .Ready
+            s.recorder.ask_discard = false
+            job(mut s, .Discard)
+            job(mut s, .Refresh)
+            show(mut s, mut cmds)
+        }
+        .Tick => job(mut s, .Poll)
+        .Heard { elapsed, level } => {
+            s.recorder.elapsed = elapsed
+            s.recorder.level = level
+        }
+        .Wait(n) => s.recorder.wait = n
+        .Microphone => {
+            s.recorder.menu = 0
+            if s.recorder.mic_on {
+                s.recorder.mic_on = false
+            } else if s.recorder.allowed & 2 != 0 {
+                s.recorder.mic_on = true
+                s.recorder.blocked = .None
+            } else if s.recorder.allowed & 8 != 0 {
+                s.recorder.asking = 1
+                job(mut s, .Ask(1))
+            } else {
+                s.recorder.blocked = .Some(1)
+            }
+        }
+        .Camera => {
+            s.recorder.menu = 0
+            if s.recorder.camera_on {
+                s.recorder.camera_on = false
+            } else if s.recorder.allowed & 4 != 0 {
+                s.recorder.camera_on = true
+                s.recorder.blocked = .None
+            } else if s.recorder.allowed & 16 != 0 {
+                s.recorder.asking = 2
+                job(mut s, .Ask(2))
+            } else {
+                s.recorder.blocked = .Some(2)
+            }
+        }
+        .MacSound => s.recorder.sound_on = !s.recorder.sound_on
+        .Menu(which) => s.recorder.menu = if s.recorder.menu == which { 0 } else { which }
+        .UseMic(i) => {
+            s.recorder.mic = i
+            s.recorder.menu = 0
+        }
+        .UseCamera(i) => {
+            s.recorder.camera = i
+            s.recorder.menu = 0
+        }
+        .Privacy(what) => job(mut s, .Privacy(what))
+        .Library(items) => s.recorder.library = items
+        .OpenRecording(folder) => open_recording(mut s, folder)
+        .Reveal(path) => job(mut s, .Reveal(path))
+        .AskDelete(which) => s.recorder.deleting = which
+        .Delete(i) => if i < s.recorder.library.len() {
+            job(mut s, .Trash(s.recorder.library[i].folder.clone()))
+            s.recorder.deleting = .None
+            job(mut s, .Refresh)
+        }
+        .CloseEditor => {
+            if exporting(s) { return }
+            halt(mut s)
+            close_editor(mut s)
+            s.notice = ""
+            job(mut s, .Refresh)
+        }
+        rest => {
+            let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else { return }
+            edit_message(mut s, mut e, move rest, mut cmds)
+            s.recorder.editor = .Some(move e)
+        }
+    }
+}
+
+// ---- Quitting ----
+
+/// Quits, after saving a recording in progress or clearing away a half-written film. `main` stops
+/// waiting after a few seconds; a recording's files survive that.
+pub fn quit(mut s: State) {
+    if s.recorder.quitting { return }
+    match s.recorder.phase {
+        .Starting | .Recording => stop(mut s)
+        .Saving => {}
+        .Counting(_) => {
+            s.todo.quit = true
+            return
+        }
+        .Ready => if exporting(s) { job(mut s, .CancelExport) } else {
+            s.todo.quit = true
+            return
+        }
+    }
+    s.recorder.quitting = true
+}
+
+// ---- Words ----
+
+/// Minutes and seconds, like 1:05.
+pub fn clock(seconds: f64) -> str {
+    let all = std.num.max<f64>(0.0, seconds).to_u64()
+    let (m, s) = (all / 60, all % 60)
+    if s < 10 { "$m:0$s" } else { "$m:$s" }
+}
+
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// "Recording 2026-12-27 at 21.05.30" reads as "27 Dec 2026 at 21:05". Other names stay as they are.
+pub fn friendly_name(folder: str) -> str {
+    let parts = std.text.split(folder, "/")
+    let name = parts[parts.len() - 1].replace(".cbwrec", "")
+    let words = std.text.split(name, " ")
+    if words.len() < 4 || words[0] != "Recording" || words[2] != "at" { return name }
+    let date = std.text.split(words[1], "-")
+    let time = std.text.split(words[3], ".")
+    if date.len() != 3 || time.len() != 3 { return name }
+    let month: Option<u64> = try std.num.parse_u64(date[1])
+    let day: Option<u64> = try std.num.parse_u64(date[2])
+    let .Some(m) = month else { return name }
+    let .Some(d) = day else { return name }
+    if m < 1 || m > 12 { return name }
+    let extra = if words.len() > 4 { " (${words[4]})" } else { "" }
+    "$d ${MONTHS[m - 1]} ${date[0]} at ${time[0]}:${time[1]}$extra"
+}
+
+// ---- Setting up ----
+
+priv fn recorder_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.scroll("studio", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+        if s.recorder.blocked is .Some(what) { record_blocked(s, what, t, mut v) }
+        v.grid("choices", ui.Box { gap: 12.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
+            record_choice("area", "rectangle.dashed", "Record an area or window", "Drag over it, or click a window", t, mut v, .Recorder(.Choose(false)))
+            record_choice("screen", "display", "Record the whole screen", "Everything, edge to edge", t, mut v, .Recorder(.Choose(true)))
+        }
+        sources(s, t, mut v)
+        library(s, t, mut v)
+    }
+}
+
+priv fn record_choice(key: str, icon: str, title: str, sub: str, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let box = v.style(ui.Style {
+        bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), border: .Some(t.border), border_w: 1.0
+        radius: 13.0, pad: ui.Insets.xy(16.0, 0.0)
+    })
+    let mark = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xe03131, 1.0)) })
+    let name = ink(mut v, t.text, 14.0, ui.FACE_SEMIBOLD)
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    v.row(key, ui.Box { h: .Fixed(76.0), gap: 12.0, align: .Center, style: box }) { mut v =>
+        v.on_click(move msg)
+        v.describe(ui.SELECTABLE, "")
+        v.system_symbol_styled("icon", icon, 32.0, 24.0, 1, .StyleInk, mark)
+        v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+            v.text("title", title, name)
+            v.text("sub", sub, small)
+        }
+    }
+}
+
+/// A label with its switch, clickable as one.
+priv fn setup_switch(label: str, on: bool, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let name = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+    v.row("switch", ui.Box { w: .Fixed(170.0), h: .Fixed(36.0), gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        v.text("name", label, name)
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        check(on, t, mut v)
+    }
+}
+
+priv fn source(s: State, key: str, label: str, on: bool, devices: [Device], chosen: u64, which: u32, t: ui.Theme, mut v: ui.View<Msg>, move flip: Msg, pick: fn(u64) -> RecorderMsg) {
+    v.row(key, ui.Box { gap: 20.0 }) { mut v =>
+        setup_switch(label, on, t, mut v, move flip)
+        if on && !devices.is_empty() {
+            let names: Vec<str> = []
+            for d in devices { names.push(d.name.clone()) }
+            v.col("device", ui.Box { w: .Fixed(300.0), pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 1.0, specified: true } }) { mut v =>
+                ui.kit.select(mut v, "which", "Default", names, .Some(chosen), s.recorder.menu == which, theme(s), .Recorder(.Menu(which))) { i => Msg.Recorder(pick(i)) }
+            }
+        }
+    }
+}
+
+priv fn use_mic(i: u64) -> RecorderMsg { .UseMic(i) }
+priv fn use_camera(i: u64) -> RecorderMsg { .UseCamera(i) }
+
+priv fn sources(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 13.0, pad: ui.Insets.xy(16.0, 8.0) })
+    v.col("sources", ui.Box { style: box }) { mut v =>
+        source(s, "mic", "Microphone", s.recorder.mic_on, s.recorder.mics, s.recorder.mic, 1, t, mut v, .Recorder(.Microphone), use_mic)
+        source(s, "camera", "Camera", s.recorder.camera_on, s.recorder.cameras, s.recorder.camera, 2, t, mut v, .Recorder(.Camera), use_camera)
+        v.row("system", ui.Box { gap: 20.0, align: .Center }) { mut v =>
+            setup_switch("Mac sound", s.recorder.sound_on, t, mut v, .Recorder(.MacSound))
+            v.text("what", "Music, videos and other sounds your Mac plays", small)
+        }
+    }
+    let at: u64 = 0
+    for i in 0..RECORD_WAITS.len() { if RECORD_WAITS[i] == s.recorder.wait { at = i } }
+    v.row("wait", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        v.text("label", "Countdown", small)
+        ui.kit.segments(mut v, "seconds", ["None", "3 seconds", "5 seconds"], at, 250.0, theme(s)) { i => Msg.Recorder(.Wait(RECORD_WAITS[i])) }
+        v.text("hint", if s.recorder.hotkey { "or press Control + Option + 5" } else { "" }, small)
+    }
+}
+
+priv const RECORD_WAITS: [u64; 3] = [0, 3, 5]
+
+priv fn record_blocked(s: State, what: u32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let text = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    let (thing, place) = match what {
+        1 => ("hear your microphone", "Microphone")
+        2 => ("use your camera", "Camera")
+        _ => ("see your screen", "Screen Recording")
+    }
+    v.col("blocked", ui.Box { gap: 10.0, style: card(t, mut v) }) { mut v =>
+        v.text("title", "Your Mac needs your OK first", title)
+        v.text("text", "macOS does not let apps $thing until you allow it. Open System Settings and turn on Complete Blood Work under $place. Nothing you record leaves this Mac.", text)
+        v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
+            ui.kit.button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Recorder(.Privacy(what)))
+        }
+    }
+}
+
+priv fn library(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let name = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    let row = v.style(ui.Style { bg: .Some(t.surface), radius: 9.0, pad: ui.Insets.xy(12.0, 0.0) })
+    v.text("title", if s.recorder.opening { "Opening…" } else { "Your recordings" }, title)
+    if s.recorder.library.is_empty() {
+        v.text("empty", "Nothing yet. Recordings are kept in your Movies folder, under Complete Blood Work.", small)
+    }
+    v.col("list", ui.Box { gap: 6.0 }) { mut v =>
+        for i in 0..s.recorder.library.len() {
+            let folder = s.recorder.library[i].folder.clone()
+            let seconds = s.recorder.library[i].seconds
+            v.row_ix(i, ui.Box { h: .Fixed(48.0), gap: 8.0, align: .Center, style: row }) { mut v =>
+                v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+                    v.text("name", s.recorder.library[i].name, name)
+                    v.text("length", if seconds > 0.0 { clock(seconds) } else { "Was not closed properly. Open it to repair." }, small)
+                }
+                if s.recorder.deleting == .Some(i) {
+                    v.text("sure", "Move to the Trash?", small)
+                    ui.kit.button(mut v, "yes", "Move to Trash", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, theme(s), .Recorder(.Delete(i)))
+                    ui.kit.button(mut v, "no", "Keep", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.AskDelete(.None)))
+                } else {
+                    ui.kit.button(mut v, "open", "Open", ui.kit.ButtonStyle { size: .Sm }, theme(s), .Recorder(.OpenRecording(folder.clone())))
+                    ui.kit.button(mut v, "finder", "Show in Finder", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, theme(s), .Recorder(.Reveal(folder.clone())))
+                    square("Delete", "trash", false, false, t, mut v, .Recorder(.AskDelete(.Some(i))))
+                }
+            }
+        }
+    }
+}
+
+// ---- The floating bar ----
+
+pub fn draw_bar(s: State, mut v: ui.View<Msg>) {
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let quiet = ui.Color.from_rgb(0xffffff, 0.65)
+    let text = ink(mut v, white, 14.0, ui.FACE_MEDIUM)
+    let time = ink(mut v, white, 16.0, ui.FACE_MONO)
+    let dark = ui.Theme.dark()
+    let pill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1c1c1e, 0.97)), radius: 16.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.14)), border_w: 1.0, pad: ui.Insets.xy(14.0, 0.0) })
+    v.row("root", ui.Box { w: .Fixed(BAR_W), h: .Fixed(BAR_H), gap: 10.0, align: .Center, style: pill }) { mut v =>
+        match s.recorder.phase {
+            .Ready => {}
+            .Counting(n) => {
+                v.text("count", if n == 0 { "Get ready…" } else { "Recording in $n…" }, text)
+                v.describe_live_polite()
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Stop))
+            }
+            .Starting => {
+                v.text("wait", "Starting…", text)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Stop))
+            }
+            .Saving => v.text("wait", "Saving your recording…", text)
+            .Recording => if s.recorder.ask_discard {
+                v.text("sure", "Throw this recording away?", text)
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                ui.kit.button(mut v, "keep", "Keep", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Keep))
+                ui.kit.button(mut v, "discard", "Throw away", ui.kit.ButtonStyle { size: .Sm, kind: .Danger }, .Dark, .Recorder(.Discard))
+            } else {
+                let dot = v.style(ui.Style { color: .Some(if s.recorder.paused { quiet } else { ui.Color.from_rgb(0xff453a, 1.0) }) })
+                v.system_symbol_styled("dot", if s.recorder.paused { "pause.circle.fill" } else { "record.circle.fill" }, 20.0, 16.0, 1, .StyleInk, dot)
+                v.text_box("time", clock(s.recorder.elapsed.to_f64() / 1000.0), .Fixed(56.0), .Hug, time)
+                if s.recorder.target is .Some(target) && !target.setup.mic.is_empty() {
+                    meter(s.recorder.level, s.recorder.paused, mut v)
+                }
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                ui.kit.button(mut v, "pause", if s.recorder.paused { "Resume" } else { "Pause" }, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Pause))
+                ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Recorder(.Stop))
+                square("Throw away", "trash", false, false, dark, mut v, .Recorder(.AskDiscard))
+            }
+        }
+    }
+    v.key(ui.KeyIn.Hotkey { id: 4 }, ui.Mods {}, .Recorder(.Toggle))
+}
+
+/// Ten bars that light up with the microphone.
+priv fn meter(level: u32, paused: bool, mut v: ui.View<Msg>) {
+    v.canvas("meter", ui.Size { w: 58.0, h: 20.0 }) { mut c, _time =>
+        // Speech sits low on a straight scale.
+        let lit = if paused { 0.0 } else { std.f32.sqrt(level.to_f32() / 1000.0) * 10.0 }
+        for i in 0..10u64 {
+            let x = i.to_f32() * 6.0
+            let h = 6.0 + i.to_f32() * 1.4
+            let ink = if i.to_f32() < lit { ui.Color.from_rgb(0x32d74b, 1.0) } else { ui.Color.from_rgb(0xffffff, 0.2) }
+            fill(mut c, x, 10.0 - h / 2.0, x + 3.5, 10.0 + h / 2.0, ink)
+        }
+    }
+}

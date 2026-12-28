@@ -1,0 +1,301 @@
+namespace complete_blood_work.app
+
+priv fn tell(mut s: State, move msg: RecorderMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Recorder(move msg), mut cmds)
+}
+
+priv fn pick(mut s: State, move msg: ShotMsg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Shots(move msg), mut cmds)
+}
+
+priv fn fresh() -> State {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    s.visible = true
+    s.page = .Tool(.ScreenRecorder)
+    s
+}
+
+priv fn one_screen() -> complete_blood_work.shots.Found {
+    complete_blood_work.shots.Found {
+        screens: [complete_blood_work.shots.Screen { x: 0.0, y: 0.0, w: 1440.0, h: 900.0, scale: 2.0 }]
+        windows: [complete_blood_work.shots.Win { id: 42, x: 100.0, y: 100.0, w: 300.0, h: 200.0, name: "Notes" }]
+    }
+}
+
+priv fn pick_area(mut s: State) {
+    tell(mut s, .Choose(false))
+    assert s.todo.shots == [ShotJob.Freeze]
+    pick(mut s, .Found(one_screen()))
+    pick(mut s, .Press { screen: 0, x: 500.0, y: 300.0 })
+    pick(mut s, .Release { screen: 0, x: 900.0, y: 600.0 })
+}
+
+priv const OPENED: str = "{\"kind\":\"opened\",\"folder\":\"/m/Recording 2026-12-27 at 21.05.30.cbwrec\",\"info\":{\"version\":1,\"w\":2880,\"h\":1800,\"scale\":2,\"fps\":60,\"seconds\":20,\"camera\":true,\"mic\":true,\"system\":false,\"name\":\"\"},\"pointer\":{\"moves\":[[0,0.5,0.5],[5,0.2,0.2]],\"clicks\":[[5,0.2,0.2,0]],\"shapes\":[[0,\"arrow\"]]}}"
+
+priv fn editing() -> State {
+    let s = fresh()
+    tell(mut s, .OpenRecording("/m/Recording 2026-12-27 at 21.05.30.cbwrec"))
+    tell(mut s, .Studio(OPENED.clone()))
+    s.todo = Todo {}
+    s
+}
+
+priv fn open_editor(s: State) -> (f64, u64, u64) {
+    if s.recorder.editor is .Some(e) { return (e.at, e.project.edit.parts.len(), e.project.edit.zooms.len()) }
+    assert false
+    (0.0, 0, 0)
+}
+
+priv fn saves(s: State) -> bool {
+    for j in s.todo.recorder { if j is .Save { .. } { return true } }
+    false
+}
+
+test "picking an area hides the window, counts down and starts with the chosen microphone" {
+    let s = fresh()
+    tell(mut s, .Allowed(3))
+    tell(mut s, .Record("{\"kind\":\"devices\",\"mics\":[{\"id\":\"built-in\",\"name\":\"MacBook Microphone\"}],\"cameras\":[]}"))
+    tell(mut s, .Microphone)
+    assert s.recorder.mic_on
+    pick_area(mut s)
+    assert s.recorder.phase == .Counting(3) && !s.visible && s.shots.found.is_none()
+    s.todo = Todo {}
+    tell(mut s, .Count)
+    tell(mut s, .Count)
+    assert s.recorder.phase == .Counting(1) && s.todo.recorder.is_empty()
+    tell(mut s, .Count)
+    assert s.recorder.phase == .Starting
+    assert s.todo.recorder == [RecorderJob.Start(Setup { x: 500.0, y: 300.0, w: 400.0, h: 300.0, mic: "built-in" })]
+    tell(mut s, .Record("{\"kind\":\"started\"}"))
+    assert s.recorder.phase == .Recording
+}
+
+test "a window and the whole screen are asked for as such" {
+    let s = fresh()
+    tell(mut s, .Choose(false))
+    pick(mut s, .Found(one_screen()))
+    pick(mut s, .Press { screen: 0, x: 150.0, y: 150.0 })
+    pick(mut s, .Release { screen: 0, x: 150.0, y: 150.0 })
+    assert s.recorder.target.map { move target => target.setup.window } == .Some(42)
+    let s = fresh()
+    tell(mut s, .Wait(0))
+    tell(mut s, .Choose(true))
+    pick(mut s, .Found(one_screen()))
+    assert s.recorder.phase == .Counting(0)
+    assert s.recorder.target.map { move target => target.setup.w == 0.0 && target.setup.window == 0 } == .Some(true)
+}
+
+test "the hotkey cancels a countdown and stops a recording" {
+    let s = fresh()
+    pick_area(mut s)
+    tell(mut s, .Toggle)
+    assert s.recorder.phase == .Ready
+    tell(mut s, .Count)
+    assert s.recorder.phase == .Ready
+    pick_area_again(mut s)
+    s.recorder.phase = .Recording
+    s.todo = Todo {}
+    tell(mut s, .Toggle)
+    assert s.recorder.phase == .Saving && s.todo.recorder == [RecorderJob.Stop]
+}
+
+priv fn pick_area_again(mut s: State) {
+    s.todo = Todo {}
+    pick_area(mut s)
+}
+
+test "a start that never shows a picture can be cancelled" {
+    let s = fresh()
+    pick_area(mut s)
+    s.recorder.phase = .Starting
+    s.todo = Todo {}
+    tell(mut s, .Stop)
+    tell(mut s, .Record("{\"kind\":\"started\"}"))
+    assert s.recorder.phase == .Saving && s.todo.recorder == [RecorderJob.Stop]
+    tell(mut s, .Record("{\"kind\":\"failed\",\"why\":\"Stopped before anything was recorded.\"}"))
+    assert s.recorder.phase == .Ready && s.visible && s.notice == "Stopped before anything was recorded."
+}
+
+test "a permission is asked for only when its switch is turned on" {
+    let s = fresh()
+    tell(mut s, .Allowed(1 | 8 | 16))
+    assert s.todo.recorder.is_empty()
+    tell(mut s, .Microphone)
+    assert s.todo.recorder == [RecorderJob.Ask(1)] && !s.recorder.mic_on
+    tell(mut s, .Allowed(1 | 2 | 16))
+    assert s.recorder.mic_on && s.recorder.blocked.is_none()
+    tell(mut s, .Camera)
+    tell(mut s, .Allowed(1 | 2))
+    assert !s.recorder.camera_on && s.recorder.blocked == .Some(2)
+}
+
+test "without screen access the page explains, instead of the screenshot tool" {
+    let s = fresh()
+    tell(mut s, .Choose(false))
+    pick(mut s, .Blocked)
+    assert s.page == .Tool(.ScreenRecorder) && s.recorder.blocked == .Some(0) && s.visible
+}
+
+test "stopping brings the window back and opens what was recorded" {
+    let s = fresh()
+    pick_area(mut s)
+    s.recorder.phase = .Saving
+    s.todo = Todo {}
+    tell(mut s, .Record("{\"kind\":\"saved\",\"folder\":\"/m/a.cbwrec\",\"seconds\":4,\"note\":\"The disk was almost full.\"}"))
+    assert s.visible && s.recorder.opening && s.notice == "The disk was almost full."
+    assert s.todo.recorder[0] == .Open("/m/a.cbwrec")
+}
+
+test "an opened recording has zooms on its clicks and edits are saved once they pause" {
+    let s = editing()
+    assert open_editor(s) == (0.0, 1, 1)
+    tell(mut s, .Down { lane: .Sound, at: 10.0, slop: 0.2, twice: false })
+    tell(mut s, .Up)
+    tell(mut s, .Split)
+    assert open_editor(s) == (10.0, 2, 1) && !saves(s)
+    tell(mut s, .Settle(1))
+    assert saves(s)
+    tell(mut s, .Down { lane: .Sound, at: 15.0, slop: 0.2, twice: false })
+    tell(mut s, .Up)
+    tell(mut s, .Remove)
+    assert open_editor(s).1 == 1
+    assert open_editor(s).0 < 10.0
+    tell(mut s, .Undo)
+    assert open_editor(s).1 == 2
+}
+
+test "dragging on the timeline trims, moves a zoom and undoes in one step" {
+    let s = editing()
+    tell(mut s, .Down { lane: .Pictures, at: 0.1, slop: 0.3, twice: false })
+    tell(mut s, .Drag(1.0))
+    tell(mut s, .Drag(2.0))
+    tell(mut s, .Up)
+    assert open_editor(s).0 == 2.0
+    tell(mut s, .Undo)
+    assert open_editor(s).0 < 2.0001
+    if s.recorder.editor is .Some(e) { assert e.project.edit.parts[0].from == 0.0 && !e.project.can_undo() }
+    tell(mut s, .Down { lane: .Zooms, at: 5.0, slop: 0.3, twice: false })
+    tell(mut s, .Drag(12.0))
+    tell(mut s, .Up)
+    if s.recorder.editor is .Some(e) { assert std.f64.abs(e.project.edit.zooms[0].from - 11.4) < 0.0001 && e.picked == .Zoom(0) }
+    tell(mut s, .Down { lane: .Zooms, at: 2.0, slop: 0.3, twice: true })
+    assert open_editor(s).2 == 2
+}
+
+test "leaving the editor saves and lets go" {
+    let s = editing()
+    tell(mut s, .ZoomHere)
+    s.todo = Todo {}
+    tell(mut s, .CloseEditor)
+    assert s.recorder.editor.is_none() && saves(s)
+    let closed = false
+    for j in s.todo.recorder { if j is .Close(_) { closed = true } }
+    assert closed
+}
+
+test "nothing changes while a film is being saved" {
+    let s = editing()
+    tell(mut s, .ExportOpen)
+    tell(mut s, .ExportFormat(2))
+    tell(mut s, .ExportStart)
+    tell(mut s, .ExportTo("/m/film.gif"))
+    s.todo = Todo {}
+    tell(mut s, .ZoomHere)
+    tell(mut s, .Play)
+    tell(mut s, .CloseEditor)
+    assert s.todo.recorder.is_empty() && open_editor(s).2 == 1
+    if s.recorder.editor is .Some(e) { assert export_shape(e) == (960, 540, 15) }
+    tell(mut s, .Studio("{\"kind\":\"progress\",\"done\":0.5}"))
+    if s.recorder.editor is .Some(e) { assert e.output == .Running(0.5) }
+    tell(mut s, .Studio("{\"kind\":\"exported\",\"path\":\"/m/film.gif\",\"bytes\":2000000}"))
+    if s.recorder.editor is .Some(e) { assert e.output == .Done { path: "/m/film.gif", bytes: 2000000 } }
+    assert s.todo.recorder == [RecorderJob.Draw]
+}
+
+test "a damaged saved edit is kept aside and the recording still opens" {
+    let s = fresh()
+    tell(mut s, .OpenRecording("/m/a.cbwrec"))
+    s.recorder.saved = .Some("{oops")
+    s.todo = Todo {}
+    tell(mut s, .Studio(OPENED.clone()))
+    assert open_editor(s).1 == 1 && !s.notice.is_empty()
+    assert s.todo.recorder[0] == .SetAside("/m/Recording 2026-12-27 at 21.05.30.cbwrec")
+}
+
+test "recordings get a readable name" {
+    assert friendly_name("/m/Recording 2026-12-27 at 21.05.30.cbwrec") == "27 Dec 2026 at 21:05"
+    assert friendly_name("/m/Recording 2026-01-02 at 09.00.00 2.cbwrec") == "2 Jan 2026 at 09:00 (2)"
+    assert friendly_name("/m/My demo.cbwrec") == "My demo"
+    assert clock(65.4) == "1:05" && clock(0.0) == "0:00"
+}
+
+test "the editor fits the smallest window" {
+    let s = editing()
+    s.window = ui.app.Size { w: 820.0, h: 540.0 }
+    let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else {
+        assert false
+        return
+    }
+    let (w, h) = preview_size(s, e)
+    assert w > 300.0 && w <= 338.0 && h > 160.0
+}
+
+/// Whether the app asked to stop running.
+priv fn quits(mut s: State, move msg: Msg) -> bool {
+    s.todo.quit = false
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move msg, mut cmds)
+    s.todo.quit
+}
+
+test "quitting while recording saves first" {
+    let s = fresh()
+    pick_area(mut s)
+    s.recorder.phase = .Recording
+    s.todo = Todo {}
+    assert !quits(mut s, .Quit)
+    assert s.todo.recorder == [RecorderJob.Stop] && s.recorder.phase == .Saving
+    assert !quits(mut s, .Quit)
+    assert quits(mut s, .Recorder(.Record("{\"kind\":\"saved\",\"folder\":\"/m/a.cbwrec\"}")))
+    assert !s.recorder.opening
+}
+
+test "quitting gives up waiting, and a failed save still quits" {
+    let s = fresh()
+    s.recorder.phase = .Saving
+    assert !quits(mut s, .Quit)
+    assert quits(mut s, .GiveUp)
+    assert quits(mut s, .Recorder(.Record("{\"kind\":\"failed\",\"why\":\"x\"}")))
+}
+
+test "quitting during an export cancels it and waits until it is gone" {
+    let s = editing()
+    tell(mut s, .ExportOpen)
+    tell(mut s, .ExportTo("/m/film.mp4"))
+    s.todo = Todo {}
+    assert !quits(mut s, .Quit)
+    assert s.todo.recorder == [RecorderJob.CancelExport]
+    assert !quits(mut s, .Recorder(.Studio("{\"kind\":\"progress\",\"done\":0.9}")))
+    assert quits(mut s, .Recorder(.Studio("{\"kind\":\"cancelled\"}")))
+}
+
+test "with nothing under way quitting is immediate" {
+    let s = fresh()
+    assert quits(mut s, .Quit)
+    let s = editing()
+    assert quits(mut s, .Quit)
+}
+
+test "the menu bar icon stops a recording, and otherwise shows the window" {
+    let s = fresh()
+    s.visible = false
+    let _ = quits(mut s, .MenuBar)
+    assert s.visible
+    s.recorder.phase = .Recording
+    s.visible = false
+    s.todo = Todo {}
+    let _ = quits(mut s, .MenuBar)
+    assert s.todo.recorder == [RecorderJob.Stop] && !s.visible
+}

@@ -125,6 +125,20 @@ pub fn take_result() -> str needs { Shots } {
 }
 
 /// The oldest result that was not taken yet, as JSON.
+pub fn take_record_result() -> str needs { Record } {
+    let bytes = Vec.filled<u8>(Record.result_len(), 0)
+    let _ = Record.take_result(mut bytes)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+/// The oldest result that was not taken yet, as JSON.
+pub fn take_studio_result() -> str needs { Studio } {
+    let bytes = Vec.filled<u8>(Studio.result_len(), 0)
+    let _ = Studio.take_result(mut bytes)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+/// The oldest result that was not taken yet, as JSON.
 pub fn take_pictures_result() -> str needs { Pictures } {
     let bytes = Vec.filled<u8>(Pictures.result_len(), 0)
     let _ = Pictures.take_result(mut bytes)
