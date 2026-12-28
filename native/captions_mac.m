@@ -375,8 +375,8 @@ static void cap_run(CapJob *job) {
 static void cap_allowed(CapJob *job, SFSpeechRecognizerAuthorizationStatus status) {
     if (atomic_load(&job->cancel)) return cap_answer(job, @{@"kind": @"cancelled"});
     if (status != SFSpeechRecognizerAuthorizationStatusAuthorized)
-        return cap_fail(job, @"denied", @"macOS does not let this app turn speech into text yet. Open System Settings and turn on "
-                        @"Complete Blood Work under Speech Recognition. Your sound stays on this Mac.");
+        return cap_fail(job, @"denied", @"macOS has not allowed this yet. In System Settings, turn on Complete Blood Work under "
+                        @"Speech Recognition. Your sound stays on this Mac.");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
             id<NSObject> awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated reason:@"Making captions"];

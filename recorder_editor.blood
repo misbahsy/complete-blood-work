@@ -227,8 +227,9 @@ priv fn settings(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
     v.row("tabs", ui.Box { gap: (width - side * 7.0) / 6.0 }) { mut v =>
         for b in REC_TABS { tool_tab(b, e.tab == b.tab, side, t, mut v) }
     }
-    for b in REC_TABS { if b.tab == e.tab { v.text("title", b.name, title) } }
-    // Keeps its button below the part that scrolls.
+    // The lines of captions need the room more than a heading does.
+    let listing = e.tab == .Captions && !e.project.edit.captions.is_empty() && e.captions.busy.is_none()
+    for b in REC_TABS { if b.tab == e.tab && !listing { v.text("title", b.name, title) } }
     if e.tab == .Captions {
         captions_tab(s, e, width, t, mut v)
         return

@@ -240,19 +240,19 @@ priv fn captions_tab(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.Vi
         v.scroll("make", ui.Box { h: .Fill, gap: 8.0 }) { mut v => make_captions(s, e, width, t, mut v) }
         return
     }
-    ui.kit.segments(mut v, "view", ["Lines", "Look"], e.captions.view, width, theme(s)) { i => Msg.Recorder(.Captions(.View(i))) }
+    ui.kit.segments(mut v, "view", ["Lines", "Look & save"], e.captions.view, width, theme(s)) { i => Msg.Recorder(.Captions(.View(i))) }
     if e.captions.view == 0 {
-        v.scroll("lines", ui.Box { h: .Fill, gap: 4.0 }) { mut v => caption_list(s, e, t, mut v) }
+        v.scroll("lines", ui.Box { h: .Fill, gap: 3.0 }) { mut v => caption_list(s, e, t, mut v) }
     } else {
         v.scroll("look", ui.Box { h: .Fill, gap: 8.0 }) { mut v => caption_style(s, e, width, t, mut v) }
     }
-    ui.kit.button(mut v, "srt", "Save as subtitles file", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Captions(.Save)))
 }
 
-/// What it takes to make captions, or to make them again.
+/// What it takes to make captions, or to make them again. The button comes first, since a small
+/// window shows little below it.
 priv fn make_captions(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let problem = ink(mut v, t.text, 12.0, ui.FACE_MEDIUM)
-    let make: Msg = .Recorder(.Captions(.Make))
+    let first = e.project.edit.captions.is_empty()
     if !e.captions.error.is_empty() {
         v.text("problem", e.captions.error, problem)
         v.describe_live_polite()
@@ -264,9 +264,7 @@ priv fn make_captions(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.V
         note("This recording has no sound, so there is nothing to make captions from.", t, mut v)
         return
     }
-    if e.project.edit.captions.is_empty() && e.captions.error.is_empty() {
-        note("Captions are the spoken words shown on your film. Your Mac listens and writes them itself.", t, mut v)
-    }
+    if first && e.captions.error.is_empty() { note("Your Mac can write down what is said and show it on your film.", t, mut v) }
     let .Some(languages) = s.recorder.languages.clone() else {
         note("Looking for languages…", t, mut v)
         return
@@ -275,6 +273,9 @@ priv fn make_captions(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.V
         note("This Mac has no language it can hear without the internet yet. Add one under System Settings > Keyboard > Dictation.", t, mut v)
         return
     }
+    let label = if !first { "Make them again" } else if e.captions.error.is_empty() { "Make captions" } else { "Try again" }
+    let kind: ui.kit.ButtonKind = if first && !e.captions.denied { .Primary } else { .Secondary }
+    ui.kit.button(mut v, "make", label, ui.kit.ButtonStyle { size: .Sm, kind, fill: true }, theme(s), .Recorder(.Captions(.Make)))
     note("Spoken language", t, mut v)
     let names: Vec<str> = []
     for l in languages { names.push(l.name.clone()) }
@@ -283,9 +284,6 @@ priv fn make_captions(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.V
         note("Listen to", t, mut v)
         ui.kit.segments(mut v, "source", ["Your voice", "Mac sound"], if e.captions.system { 1 } else { 0 }, width, theme(s)) { i => Msg.Recorder(.Captions(.Source(i))) }
     }
-    let label = if e.project.edit.captions.is_empty() { "Make captions" } else { "Make them again" }
-    let kind: ui.kit.ButtonKind = if e.project.edit.captions.is_empty() { .Primary } else { .Secondary }
-    ui.kit.button(mut v, "make", label, ui.kit.ButtonStyle { size: .Sm, kind, fill: true }, theme(s), move make)
 }
 
 priv fn caption_list(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
@@ -305,10 +303,13 @@ priv fn caption_list(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
         let cut = e.project.caption_shown(i).is_none() && !line.text.trim().is_empty()
         let at = if cut { "Cut out" } else { clock(e.project.film_at(line.from)) }
         if e.captions.picked == .Some(i) {
-            v.col_ix(i, ui.Box { gap: 5.0, style: chosen }) { mut v =>
-                v.text("time", at, time)
+            v.col_ix(i, ui.Box { gap: 4.0, style: chosen }) { mut v =>
+                v.row("top", ui.Box { align: .Center }) { mut v =>
+                    v.text("time", at, time)
+                    v.spacer("gap", .Fill, .Fixed(1.0))
+                    ui.kit.button(mut v, "delete", "Delete line", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, theme(s), .Recorder(.Captions(.Delete(i))))
+                }
                 caption_field(i, line.text, t, mut v)
-                ui.kit.button(mut v, "delete", "Delete this line", ui.kit.ButtonStyle { size: .Sm, kind: .Danger, fill: true }, theme(s), .Recorder(.Captions(.Delete(i))))
             }
         } else {
             v.col_ix(i, ui.Box { gap: 1.0, style: if now == .Some(i) { lit } else { plain } }) { mut v =>
@@ -342,6 +343,7 @@ priv fn caption_field(i: u64, value: str, t: ui.Theme, mut v: ui.View<Msg>) {
 priv fn caption_style(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let look = e.project.edit.caption_look
     let name = ink(mut v, t.text, 12.0, ui.FACE_MEDIUM)
+    ui.kit.button(mut v, "srt", "Save as subtitles file", ui.kit.ButtonStyle { size: .Sm, fill: true }, theme(s), .Recorder(.Captions(.Save)))
     v.row("show", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center }) { mut v =>
         v.on_click(.Recorder(.Captions(.Show)))
         v.describe_switch(look.show)

@@ -373,7 +373,7 @@ int main(int argc, __unused char **argv) {
         cap_hear = fake_hear;
         cap_offered = fake_offered;
         if (argc >= 3 && [args[1] isEqual:@"--fixture"]) {
-            g_dir = NSTemporaryDirectory();
+            g_dir = [args[2] stringByDeletingLastPathComponent];
             NSMutableData *all = [NSMutableData data];
             add_silence(all, 0.5);
             for (int i = 0; i < 7; i++) {
