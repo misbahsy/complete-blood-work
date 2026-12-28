@@ -1182,8 +1182,29 @@ static NSDictionary *pictures_inside(NSDictionary *args, NSString **why) {
 static BOOL quarantine(NSString *from, NSString *to) {
     char mark[1024];
     ssize_t length = getxattr(from.fileSystemRepresentation, "com.apple.quarantine", mark, sizeof mark, 0, 0);
-    if (length <= 0) length = snprintf(mark, sizeof mark, "0081;%08lx;Complete Blood Work;%s", (long)time(NULL), NSUUID.UUID.UUIDString.UTF8String);
-    return setxattr(to.fileSystemRepresentation, "com.apple.quarantine", mark, (size_t)length, 0, 0) == 0;
+    NSArray<NSString *> *parts = length > 0 ? [[[NSString alloc] initWithBytes:mark length:length encoding:NSUTF8StringEncoding] componentsSeparatedByString:@";"] : nil;
+    NSString *fresh = [NSString stringWithFormat:@"0081;%08lx;Complete Blood Work;%@", (long)time(NULL), NSUUID.UUID.UUIDString];
+    NSCharacterSet *not_hex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"].invertedSet;
+    if (parts.count == 4 && parts[0].length && parts[0].length <= 4 && [parts[0] rangeOfCharacterFromSet:not_hex].location == NSNotFound) {
+        // The first field can say the person already approved the file. That is not true of what was inside it.
+        unsigned long flags = (strtoul(parts[0].UTF8String, NULL, 16) & ~0x40ul) | 0x01;
+        fresh = [NSString stringWithFormat:@"%04lx;%@;%@;%@", flags, parts[1], parts[2], parts[3]];
+    }
+    const char *bytes = fresh.UTF8String;
+    return setxattr(to.fileSystemRepresentation, "com.apple.quarantine", bytes, strlen(bytes), 0, 0) == 0;
+}
+
+// Whether any of these has files tucked inside, which a new copy would not carry.
+static NSDictionary *attached(NSDictionary *args, NSString **why) {
+    (void)why;
+    BOOL any = NO;
+    for (NSString *file in args[@"files"]) @autoreleasepool {
+        if (![file.pathExtension.lowercaseString isEqualToString:@"pdf"]) continue;
+        NSString *problem = nil;
+        PDFDocument *doc = open_any(file, &problem);
+        any = any || (doc && !doc.isLocked && attachments_of(doc).count);
+    }
+    return @{@"any": any ? @YES : @NO};
 }
 
 static NSDictionary *files_inside(NSDictionary *args, NSString **why) {
@@ -1229,7 +1250,14 @@ static NSString *folded(NSString *text, NSMutableData *map) {
     });
     [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *part, NSRange range, NSRange all, BOOL *stop) {
         (void)all; (void)stop;
-        NSMutableString *plain = [part.decomposedStringWithCompatibilityMapping mutableCopy];
+        // Curly and straight quotes are one. Before the spelling out, which makes an acute accent a space.
+        NSMutableString *straight = [part mutableCopy];
+        for (NSUInteger i = 0; i < straight.length; i++) {
+            unichar c = [straight characterAtIndex:i];
+            if (c == 0x2018 || c == 0x2019 || c == 0x201a || c == 0x201b || c == 0x02bc || c == 0x02b9 || c == 0x2032 || c == 0x60 || c == 0xb4 || c == 0xff07) [straight replaceCharactersInRange:NSMakeRange(i, 1) withString:@"'"];
+            else if (c == 0x201c || c == 0x201d || c == 0x201e || c == 0x201f || c == 0x2033 || c == 0xff02) [straight replaceCharactersInRange:NSMakeRange(i, 1) withString:@"\""];
+        }
+        NSMutableString *plain = [straight.decomposedStringWithCompatibilityMapping mutableCopy];
         for (NSUInteger i = plain.length; i-- > 0;) if ([unseen characterIsMember:[plain characterAtIndex:i]]) [plain deleteCharactersInRange:NSMakeRange(i, 1)];
         NSString *flat = [plain stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch locale:nil];
         [out appendString:flat];
@@ -1250,13 +1278,18 @@ static NSRegularExpression *pattern_for(NSString *word) {
         [units addObject:part];
         if ([NSCharacterSet.alphanumericCharacterSet characterIsMember:[part characterAtIndex:0]]) letters++;
     }];
+    // Punctuation and space alone would match nothing at all, or everything.
+    NSCharacterSet *empty = [NSCharacterSet characterSetWithCharactersInString:@"-\u2010\u2011\u2012\u2013\u2014\u2015\u2212.'\" \t\n\r\u00a0"];
+    BOOL something = NO;
+    for (NSString *unit in units) something = something || ![empty characterIsMember:[unit characterAtIndex:0]];
+    if (!something) return nil;
     NSString *dash = @"[\\p{Pd}\\u2212]";
     NSMutableString *pattern = [NSMutableString string];
     if (letters >= 6) {
         for (NSString *unit in units) {
             unichar c = [unit characterAtIndex:0];
-            if ([NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:c] || [dashes characterIsMember:c] || c == '.') continue;
-            if (pattern.length) [pattern appendString:@"[\\s\\p{Pd}\\u2212.]*"];
+            if ([NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:c] || [dashes characterIsMember:c] || c == '.' || c == '\'') continue;
+            if (pattern.length) [pattern appendString:@"[\\s\\p{Pd}\\u2212.']*"];
             [pattern appendString:[NSRegularExpression escapedPatternForString:unit]];
         }
     } else {
@@ -1272,6 +1305,11 @@ static NSRegularExpression *pattern_for(NSString *word) {
             space = NO;
             if ([dashes characterIsMember:c]) {
                 [pattern appendFormat:@"%@?(?:[^\\S\\n\\r]*[\\n\\r\\u2028\\u2029]\\s*)?", dash];
+                after_letter = NO;
+                continue;
+            }
+            if (c == '\'') {
+                [pattern appendString:@"'?(?:[^\\S\\n\\r]*[\\n\\r\\u2028\\u2029]\\s*)?"];
                 after_letter = NO;
                 continue;
             }
@@ -1340,6 +1378,124 @@ static NSString *strings_in(NSData *data) {
         }
     }
     return [[NSString alloc] initWithData:out encoding:NSWindowsCP1252StringEncoding] ?: [[NSString alloc] initWithData:out encoding:NSISOLatin1StringEncoding];
+}
+
+#pragma mark - Redaction: what one page draws
+
+typedef struct { NSMutableString *text; CGPDFOperatorTableRef table; int depth; } Drawn;
+
+static void show_string(Drawn *d, CGPDFStringRef s) {
+    NSData *bytes = [NSData dataWithBytes:CGPDFStringGetBytePtr(s) length:CGPDFStringGetLength(s)];
+    [d->text appendString:[[NSString alloc] initWithData:bytes encoding:NSWindowsCP1252StringEncoding] ?: [[NSString alloc] initWithData:bytes encoding:NSISOLatin1StringEncoding]];
+}
+
+static void scan_content(CGPDFContentStreamRef content, Drawn *d) {
+    CGPDFScannerRef scanner = CGPDFScannerCreate(content, d->table, d);
+    CGPDFScannerScan(scanner);
+    CGPDFScannerRelease(scanner);
+}
+
+// A form or an annotation's picture. `fallback` serves one that names no resources of its own.
+static void scan_form(CGPDFStreamRef form, CGPDFDictionaryRef fallback, CGPDFContentStreamRef parent, Drawn *d) {
+    CGPDFDictionaryRef resources = NULL;
+    if (!CGPDFDictionaryGetDictionary(CGPDFStreamGetDictionary(form), "Resources", &resources)) resources = fallback;
+    if (d->depth > 12 || !resources) return;
+    CGPDFContentStreamRef content = CGPDFContentStreamCreateWithStream(form, resources, parent);
+    d->depth++;
+    [d->text appendString:@" | "];
+    scan_content(content, d);
+    [d->text appendString:@" | "];
+    d->depth--;
+    CGPDFContentStreamRelease(content);
+}
+
+static void op_show(CGPDFScannerRef scanner, void *info) {
+    CGPDFStringRef s = NULL;
+    if (CGPDFScannerPopString(scanner, &s)) show_string(info, s);
+}
+
+static void op_next_line_show(CGPDFScannerRef scanner, void *info) {
+    [((Drawn *)info)->text appendString:@" | "];
+    op_show(scanner, info);
+}
+
+static void op_show_array(CGPDFScannerRef scanner, void *info) {
+    CGPDFArrayRef array = NULL;
+    if (!CGPDFScannerPopArray(scanner, &array)) return;
+    for (size_t i = 0; i < CGPDFArrayGetCount(array); i++) {
+        CGPDFStringRef s = NULL;
+        if (CGPDFArrayGetString(array, i, &s)) show_string(info, s);
+    }
+}
+
+// Text placed somewhere else is not the same run of words.
+static void op_move(CGPDFScannerRef scanner, void *info) {
+    (void)scanner;
+    [((Drawn *)info)->text appendString:@" | "];
+}
+
+static void op_draw(CGPDFScannerRef scanner, void *info) {
+    Drawn *d = info;
+    const char *name = NULL;
+    CGPDFStreamRef stream = NULL;
+    if (!CGPDFScannerPopName(scanner, &name)) return;
+    CGPDFContentStreamRef parent = CGPDFScannerGetContentStream(scanner);
+    CGPDFObjectRef object = CGPDFContentStreamGetResource(parent, "XObject", name);
+    if (!object || !CGPDFObjectGetValue(object, kCGPDFObjectTypeStream, &stream)) return;
+    if (![name_value(CGPDFStreamGetDictionary(stream), "Subtype") isEqual:@"Form"]) return;
+    CGPDFDictionaryRef none = NULL;
+    scan_form(stream, none, parent, d);
+}
+
+// Words given to screen readers in place of what is drawn.
+static void op_marked(CGPDFScannerRef scanner, void *info) {
+    Drawn *d = info;
+    CGPDFObjectRef object = NULL;
+    CGPDFDictionaryRef properties = NULL;
+    CGPDFStringRef s = NULL;
+    const char *name = NULL;
+    if (!CGPDFScannerPopObject(scanner, &object)) return;
+    if (CGPDFObjectGetValue(object, kCGPDFObjectTypeName, &name)) object = CGPDFContentStreamGetResource(CGPDFScannerGetContentStream(scanner), "Properties", name);
+    if (object && CGPDFObjectGetValue(object, kCGPDFObjectTypeDictionary, &properties) && CGPDFDictionaryGetString(properties, "ActualText", &s))
+        [d->text appendFormat:@" | %@ | ", CFBridgingRelease(CGPDFStringCopyTextString(s))];
+}
+
+// Everything a page writes: its own content, and the pictures of the annotations that get drawn
+// onto it. Annotations that say a word themselves are boxed whole, so they are left out.
+static NSString *written_on(PDFPage *page, NSArray<NSRegularExpression *> *words) {
+    CGPDFOperatorTableRef table = CGPDFOperatorTableCreate();
+    CGPDFOperatorTableSetCallback(table, "Tj", op_show);
+    CGPDFOperatorTableSetCallback(table, "'", op_next_line_show);
+    CGPDFOperatorTableSetCallback(table, "\"", op_next_line_show);
+    CGPDFOperatorTableSetCallback(table, "TJ", op_show_array);
+    for (NSString *move in @[@"Td", @"TD", @"Tm", @"T*", @"BT"]) CGPDFOperatorTableSetCallback(table, move.UTF8String, op_move);
+    CGPDFOperatorTableSetCallback(table, "Do", op_draw);
+    CGPDFOperatorTableSetCallback(table, "BDC", op_marked);
+    Drawn d = {[NSMutableString string], table, 0};
+    CGPDFContentStreamRef content = CGPDFContentStreamCreateWithPage(page.pageRef);
+    scan_content(content, &d);
+    CGPDFContentStreamRelease(content);
+    CGPDFDictionaryRef dictionary = CGPDFPageGetDictionary(page.pageRef), resources = NULL;
+    CGPDFDictionaryGetDictionary(dictionary, "Resources", &resources);
+    CGPDFArrayRef annotations = NULL;
+    if (CGPDFDictionaryGetArray(dictionary, "Annots", &annotations)) for (size_t i = 0; i < CGPDFArrayGetCount(annotations); i++) {
+        CGPDFDictionaryRef a = NULL, looks = NULL, states = NULL;
+        CGPDFStreamRef look = NULL;
+        CGPDFStringRef value = NULL;
+        CGPDFInteger flags = 0;
+        if (!CGPDFArrayGetDictionary(annotations, i, &a)) continue;
+        NSString *kind = name_value(a, "Subtype");
+        CGPDFDictionaryGetInteger(a, "F", &flags);
+        if ([kind isEqual:@"Link"] || [kind isEqual:@"Popup"] || (flags & (2 | 32))) continue;
+        BOOL boxed = NO;
+        for (NSString *key in @[@"Contents", @"V"]) if (CGPDFDictionaryGetString(a, key.UTF8String, &value)) boxed = boxed || mentions(CFBridgingRelease(CGPDFStringCopyTextString(value)), words);
+        if (boxed || !CGPDFDictionaryGetDictionary(a, "AP", &looks)) continue;
+        NSString *state = name_value(a, "AS");
+        if (!CGPDFDictionaryGetStream(looks, "N", &look) && state && CGPDFDictionaryGetDictionary(looks, "N", &states)) CGPDFDictionaryGetStream(states, state.UTF8String, &look);
+        if (look) scan_form(look, resources, NULL, &d);
+    }
+    CGPDFOperatorTableRelease(table);
+    return d.text;
 }
 
 static BOOL bytes_mention(NSData *data, NSArray *words) {
@@ -1477,7 +1633,10 @@ static BOOL find_on_page(PDFPage *page, NSArray<NSRegularExpression *> *words, N
     const NSRange *at = map.bytes;
     for (NSUInteger w = 0; w < words.count; w++) {
         NSArray *matches = [words[w] matchesInString:flat options:0 range:NSMakeRange(0, flat.length)];
+        NSUInteger real = 0;
         for (NSTextCheckingResult *m in matches) {
+            if (!m.range.length || NSMaxRange(m.range) > map.length / sizeof(NSRange)) continue;
+            real++;
             NSRange first = at[m.range.location], last = at[NSMaxRange(m.range) - 1];
             PDFSelection *s = [page selectionForRange:NSMakeRange(first.location, NSMaxRange(last) - first.location)];
             NSUInteger before = boxes.count;
@@ -1490,7 +1649,7 @@ static BOOL find_on_page(PDFPage *page, NSArray<NSRegularExpression *> *words, N
                 return NO;
             }
         }
-        counts[w] = MAX(counts[w], matches.count);
+        counts[w] = MAX(counts[w], real);
     }
     return YES;
 }
@@ -1504,7 +1663,7 @@ static NSDictionary *redact(NSDictionary *args, NSString **why) {
     for (NSString *word in list) {
         NSRegularExpression *pattern = pattern_for(word);
         if (!pattern) {
-            *why = [NSString stringWithFormat:@"\"%@\" cannot be searched for.", word];
+            *why = [NSString stringWithFormat:@"\"%@\" has no letters or numbers to search for.", word];
             return nil;
         }
         [words addObject:pattern];
@@ -1537,7 +1696,18 @@ static NSDictionary *redact(NSDictionary *args, NSString **why) {
             problem = [NSString stringWithFormat:@"\"%@\" is on page %lu but its place could not be found, so it cannot be covered safely.", list[missed], i + 1];
             break;
         }
-        for (NSUInteger w = 0; w < words.count; w++) ((NSUInteger *)totals.mutableBytes)[w] += MAX(((NSUInteger *)own.bytes)[w], ((NSUInteger *)drawn.bytes)[w]);
+        // What the page writes is checked by itself: more of a word there than was boxed means some of it
+        // cannot be seen as text, and would be left behind.
+        NSString *written = folded(written_on(page, words), [NSMutableData data]);
+        for (NSUInteger w = 0; w < words.count; w++) {
+            NSUInteger covered = MAX(((NSUInteger *)own.bytes)[w], ((NSUInteger *)drawn.bytes)[w]);
+            if ([words[w] numberOfMatchesInString:written options:0 range:NSMakeRange(0, written.length)] > covered) {
+                problem = [NSString stringWithFormat:@"\"%@\" is written on page %lu in a form that cannot be covered safely, so no file was made.", list[w], i + 1];
+                break;
+            }
+            ((NSUInteger *)totals.mutableBytes)[w] += covered;
+        }
+        if (problem) break;
         for (PDFAnnotation *a in page.annotations)
             if (![a.type isEqual:@"Link"] && (mentions(a.contents, words) || mentions(a.widgetStringValue, words))) [here addObject:[NSValue valueWithRect:a.bounds]];
         if (here.count) boxes[@(i)] = here;
@@ -1685,12 +1855,49 @@ static NSString *offline_html(NSString *html) {
 
 // The blocking is done here, by the delegate, whatever the page holds. The base address is not a
 // file, so that a page cannot read this Mac's files into the PDF.
+// With a load delegate the reader leaves out bullets, numbers and their indents. The lists are still
+// named on each paragraph, so they are written back.
+static void mark_lists(NSMutableAttributedString *text) {
+    NSMutableArray<NSValue *> *paragraphs = [NSMutableArray array];
+    [text.string enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByParagraphs | NSStringEnumerationSubstringNotRequired usingBlock:^(NSString *part, NSRange range, NSRange all, BOOL *stop) {
+        (void)part; (void)range; (void)stop;
+        [paragraphs addObject:[NSValue valueWithRange:all]];
+    }];
+    NSMapTable<NSTextList *, NSNumber *> *numbers = [NSMapTable strongToStrongObjectsMapTable];
+    NSMutableArray *marks = [NSMutableArray array];
+    for (NSValue *value in paragraphs) {
+        NSRange range = value.rangeValue;
+        NSParagraphStyle *style = [text attribute:NSParagraphStyleAttributeName atIndex:range.location effectiveRange:NULL];
+        NSTextList *list = style.textLists.lastObject;
+        if (!list || [text.string characterAtIndex:range.location] == '\t') continue;
+        NSInteger number = [numbers objectForKey:list] ? [numbers objectForKey:list].integerValue + 1 : list.startingItemNumber;
+        [numbers setObject:@(number) forKey:list];
+        NSMutableParagraphStyle *indented = [style mutableCopy];
+        double edge = 28.0 * style.textLists.count;
+        indented.firstLineHeadIndent = 0;
+        indented.headIndent = edge;
+        indented.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft location:edge - 18 options:@{}], [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft location:edge options:@{}]];
+        [marks addObject:@[value, [NSString stringWithFormat:@"\t%@\t", [list markerForItemNumber:number]], indented]];
+    }
+    // From the end, so that the places found above still hold.
+    for (NSArray *mark in marks.reverseObjectEnumerator) {
+        NSRange range = [mark[0] rangeValue];
+        [text addAttribute:NSParagraphStyleAttributeName value:mark[2] range:range];
+        NSMutableDictionary *look = [[text attributesAtIndex:range.location effectiveRange:NULL] mutableCopy];
+        [look removeObjectForKey:NSLinkAttributeName];
+        [look removeObjectForKey:NSUnderlineStyleAttributeName];
+        [text insertAttributedString:[[NSAttributedString alloc] initWithString:mark[1] attributes:look] atIndex:range.location];
+    }
+}
+
 static NSMutableAttributedString *html_text(NSString *html) {
     CbwOffline *offline = [CbwOffline new];
-    return [[NSMutableAttributedString alloc] initWithData:[html dataUsingEncoding:NSUTF8StringEncoding]
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithData:[html dataUsingEncoding:NSUTF8StringEncoding]
         options:@{NSDocumentTypeDocumentOption: NSHTMLTextDocumentType, NSCharacterEncodingDocumentOption: @(NSUTF8StringEncoding),
                   NSWebResourceLoadDelegateDocumentOption: offline, NSBaseURLDocumentOption: [NSURL URLWithString:@"about:blank"]}
         documentAttributes:nil error:nil];
+    mark_lists(text);
+    return text;
 }
 
 static NSData *paginate(NSAttributedString *text, double width, double height, double margin) {
@@ -2023,7 +2230,7 @@ NSDictionary *cbw_kit_pdf(NSString *job, NSDictionary *args, NSString **why) {
         {@"info", info}, {@"build", build}, {@"stamp", stamp}, {@"impose", impose}, {@"crop", crop},
         {@"to_pictures", to_pictures}, {@"from_pictures", from_pictures}, {@"words", words}, {@"save_text", save_text},
         {@"details", details}, {@"compress", shrink}, {@"security", security}, {@"flatten", flatten},
-        {@"pictures_inside", pictures_inside}, {@"files_inside", files_inside}, {@"redact", redact},
+        {@"pictures_inside", pictures_inside}, {@"files_inside", files_inside}, {@"attached", attached}, {@"redact", redact},
         {@"convert", document_pdf}, {@"document", business}, {@"paper", paper},
     };
     for (size_t i = 0; i < sizeof jobs / sizeof *jobs; i++) if ([job isEqualToString:jobs[i].name]) {

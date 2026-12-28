@@ -106,7 +106,7 @@ priv fn content(words: str) -> str {
     "<< /Length ${stream.len()} >>\nstream\n$stream\nendstream"
 }
 
-priv fn call(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } {
+priv fn call(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let all = complete_blood_work.registry.all()
     let .Some(i) = complete_blood_work.registry.find(all, id) else { assert false; return complete_blood_work.kit.answer("") }
     match try complete_blood_work.registry.run(all[i], given) {
@@ -116,7 +116,7 @@ priv fn call(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out needs 
 }
 
 /// What another program reads in the file. Falls back to our own reader where poppler is missing.
-priv fn read_back(path: str) -> str needs { std.sys.Host, complete_blood_work.native.Kit } {
+priv fn read_back(path: str) -> str needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let tool = "/opt/homebrew/bin/pdftotext"
     if (try std.sys.Fs.exists(tool)).ok() ?? false {
         let cmd = std.sys.command(tool)
@@ -135,7 +135,7 @@ priv fn holds(path: str, word: str) -> bool needs { std.sys.Fs } {
 priv fn made(o: complete_blood_work.kit.Out) -> str { o.files.get_cloned(0) ?? o.answer.clone() }
 
 test "merging, choosing and turning keep the text and leave the original alone" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-pdf") else { assert false; return }
         let path = "${tmp.path()}/in.pdf"
         let .Ok(_) = try std.sys.write_text(path, fixture("Zebrafish")) else { assert false; return }
@@ -160,12 +160,14 @@ test "merging, choosing and turning keep the text and leave the original alone" 
         // The same result again gets a new name rather than replacing the first.
         assert made(call("merge-pdf", [("files", "$path\n$path")])).ends_with("in merged 2.pdf")
         assert holds(path, "(The code name is Zebrafish today)")
+        // Nothing was attached, so nothing is said about it.
+        assert !call("reverse-pdf", [("file", path.clone())]).note.contains("attached")
         let .Ok(_) = try std.r#test.TempDir.close(move tmp) else { return }
     }
 }
 
 test "redacted words cannot be read back from the file in any way" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-redact") else { assert false; return }
         let path = "${tmp.path()}/secret.pdf"
         let .Ok(_) = try std.sys.write_text(path, fixture("Zebrafish")) else { assert false; return }
@@ -189,7 +191,7 @@ test "redacted words cannot be read back from the file in any way" {
 }
 
 test "a password is needed afterwards, is never guessed, and unlocking removes it" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-lock") else { assert false; return }
         let path = "${tmp.path()}/open.pdf"
         let .Ok(_) = try std.sys.write_text(path, fixture("Zebrafish")) else { assert false; return }
@@ -213,7 +215,7 @@ test "a password is needed afterwards, is never guessed, and unlocking removes i
 }
 
 test "a damaged or missing file is named, and nothing is left behind" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-bad") else { assert false; return }
         let path = "${tmp.path()}/bad.pdf"
         let .Ok(_) = try std.sys.write_text(path, "not a pdf") else { assert false; return }
@@ -226,7 +228,7 @@ test "a damaged or missing file is named, and nothing is left behind" {
 }
 
 test "an invoice file holds its sums, and text flows over pages" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-doc") else { assert false; return }
         let folder = "${tmp.path()}"
         let out = call("invoice", [("folder", folder.clone()), ("items", "\"Boards, oak\", 3, 19.99"), ("tax", "8.875"), ("number", "T-1"), ("paper", "A4")])

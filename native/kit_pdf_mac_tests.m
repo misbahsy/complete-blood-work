@@ -9,7 +9,7 @@
 // kit_mac.m needs these; only the PDF jobs are under test.
 void cbw_shell_send_event(uint32_t kind) { (void)kind; }
 #define OTHER(name) NSDictionary *name(NSString *job, NSDictionary *args, NSString **why) { (void)job; (void)args; (void)why; return nil; }
-OTHER(cbw_kit_images) OTHER(cbw_kit_video) OTHER(cbw_kit_audio) OTHER(cbw_kit_files) OTHER(cbw_kit_misc)
+OTHER(cbw_kit_images) OTHER(cbw_kit_video) OTHER(cbw_kit_audio) OTHER(cbw_kit_files) OTHER(cbw_kit_misc) OTHER(cbw_kit_screen)
 
 static int failures;
 #define CHECK(ok) do { if (!(ok)) { failures++; printf("FAIL %s:%d %s\n", __func__, __LINE__, #ok); } } while (0)
@@ -312,7 +312,7 @@ static void test_attachments_are_marked_and_tamed(void) {
             CHECK([file.stringByDeletingLastPathComponent.lastPathComponent hasPrefix:@"attached attachments"]);
             CHECK(![file.lastPathComponent hasPrefix:@"."]);
             NSString *mark = mark_of(file);
-            CHECK(marked ? [mark isEqual:@"0083;12345678;Safari;ABC"] : [mark containsString:@"Complete Blood Work"]);
+            CHECK(marked ? [mark isEqual:@"0083;12345678;Safari;ABC"] : [mark hasPrefix:@"0081;"] && [mark containsString:@"Complete Blood Work"]);
         }
     }
 }
@@ -370,6 +370,67 @@ static void test_messages_outlive_their_pool(void) {
     CHECK([why containsString:@"cannot be covered"]);
 }
 
+static NSString *two_pages(NSString *name, NSString *first, NSString *second) {
+    return write_pdf(name, @[@"<< /Type /Catalog /Pages 2 0 R >>", @"<< /Type /Pages /Count 2 /Kids [3 0 R 6 0 R] >>",
+        @"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        FONT, @[@"", first],
+        @"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>",
+        @[@"", second]], 0);
+}
+
+static void refuses(NSString *path, NSString *word, NSString *says) {
+    NSString *why = nil;
+    CHECK(!redacted(path, @[word], &why));
+    if (![why containsString:says]) {
+        failures++;
+        printf("FAIL %s said: %s\n", path.lastPathComponent.UTF8String, why.UTF8String);
+    }
+    CHECK(![NSFileManager.defaultManager fileExistsAtPath:[path.stringByDeletingPathExtension stringByAppendingString:@" redacted.pdf"]]);
+}
+
+static void test_each_page_is_checked(void) {
+    NSString *seen = @"BT /F1 14 Tf 72 700 Td (Numbat) Tj ET";
+    // Found and boxed on page 1, but also written without a readable place on page 2.
+    refuses(two_pages(@"second.pdf", seen, @"BT /F1 0 Tf 72 700 Td (Numbat) Tj ET"), @"Numbat", @"written on page 2");
+    // The same on one page, and off the paper, and in pieces of one run.
+    refuses(one_page_of(@"both.pdf", [seen stringByAppendingString:@" BT /F1 0 Tf 72 600 Td (Numbat) Tj ET"]), @"Numbat", @"written on page 1");
+    refuses(one_page_of(@"off.pdf", [seen stringByAppendingString:@" BT /F1 14 Tf 72 9000 Td (Numbat) Tj ET"]), @"Numbat", @"written on page 1");
+    refuses(one_page_of(@"pieces.pdf", [seen stringByAppendingString:@" BT /F1 0 Tf 72 600 Td [(Num) -20 (bat)] TJ ET"]), @"Numbat", @"written on page 1");
+    // Pages that only write it where it is read are redacted as before.
+    removes(two_pages(@"clean.pdf", seen, seen), @[@"Numbat"], @[@"Numbat"]);
+}
+
+static void test_quotes(void) {
+    CHECK(finds(@"O'Brien", @"Mr O\u2019Brien") && finds(@"O\u2019Brien", @"Mr O'Brien"));
+    CHECK(finds(@"O'Brien", @"O\u00b4Brien") && finds(@"O'Brien", @"OBrien") && finds(@"O'B", @"O\u2019B") && finds(@"O'B", @"OB"));
+    // \222 is the curly apostrophe in the page's encoding, \047 the straight one.
+    removes(lines_pdf(@"curly.pdf", @[@"Mr O\\222Brien signed."]), @[@"O'Brien"], @[@"Brien"]);
+    removes(lines_pdf(@"straight.pdf", @[@"Mr O\\047Brien signed."]), @[@"O\u2019Brien"], @[@"Brien"]);
+}
+
+static void test_words_with_nothing_in_them(void) {
+    NSString *path = lines_pdf(@"dots.pdf", @[@"Some - words ... \"here\""]);
+    for (NSString *word in @[@"--", @"..", @"''", @"\u2019\u201d", @"  ", @"-.- ."]) refuses(path, word, @"no letters or numbers");
+}
+
+static void test_approval_is_not_passed_on(void) {
+    NSString *path = write_pdf(@"approved.pdf", @[@"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(a) 4 0 R] >> >> >>",
+        @"<< /Type /Pages /Count 1 /Kids [3 0 R] >>", @"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+        @"<< /Type /Filespec /F (tool.command) /EF << /F 5 0 R >> >>", @[@"/Type /EmbeddedFile", @"echo\n"]], 0);
+    NSArray *cases = @[@[@"00c1;12345678;Safari;ABC", @"0081;12345678;Safari;ABC"], @[@"0040;1;Mail;", @"0001;1;Mail;"], @[@"nonsense", @"0081;"], @[@"zz;1;a;b", @"0081;"]];
+    for (NSArray<NSString *> *one in cases) {
+        setxattr(path.fileSystemRepresentation, "com.apple.quarantine", one[0].UTF8String, strlen(one[0].UTF8String), 0, 0);
+        NSDictionary *out = run(@"files_inside", @{@"file": path}, NULL);
+        NSString *mark = mark_of([out[@"files"] firstObject]);
+        CHECK([one[1] length] > 5 ? [mark isEqual:one[1]] : [mark hasPrefix:one[1]] && [mark containsString:@"Complete Blood Work"]);
+    }
+}
+
+static void test_lists_keep_their_marks(void) {
+    NSString *text = html_text(@"<ul><li>alpha</li></ul><ol><li>beta</li><li>gamma</li></ol><ol start=\"5\"><li>five</li></ol>").string;
+    for (NSString *line in @[@"\t\u2022\talpha", @"\t1.\tbeta", @"\t2.\tgamma", @"\t5.\tfive"]) CHECK([text containsString:line]);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
@@ -383,6 +444,11 @@ int main(int argc, char **argv) {
         test_attachments_are_marked_and_tamed();
         test_huge_and_odd_sizes();
         test_messages_outlive_their_pool();
+        test_each_page_is_checked();
+        test_quotes();
+        test_words_with_nothing_in_them();
+        test_approval_is_not_passed_on();
+        test_lists_keep_their_marks();
         printf(failures ? "%d failed\n" : "all passed\n", failures);
         return failures ? 1 : 0;
     }

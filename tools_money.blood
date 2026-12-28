@@ -52,15 +52,15 @@ priv fn spec(k: Kind) -> complete_blood_work.kit.Spec {
     if !k.extra_label.is_empty() { fields.push(complete_blood_work.kit.line("extra", k.extra_label, k.extra).maybe()) }
     let items = complete_blood_work.kit.area("items", k.items_label, k.items)
     fields.push(items.hinted("One per line. Put quotes around words or numbers that have a comma"))
-    if k.id == "timesheet-to-invoice" { fields.push(complete_blood_work.kit.number("rate", "Pay per hour", "80")) }
+    if k.id == "timesheet-to-invoice" { fields.push(complete_blood_work.kit.line("rate", "Pay per hour", "80")) }
     if k.id != "packing-slip" { fields.push(complete_blood_work.kit.line("currency", "Currency sign", "$").maybe()) }
     if k.tax {
-        fields.push(complete_blood_work.kit.number("discount", "Discount, in percent", "0").maybe())
-        fields.push(complete_blood_work.kit.number("tax", "Tax, in percent", "0").maybe())
+        fields.push(complete_blood_work.kit.line("discount", "Discount, in percent", "0").maybe())
+        fields.push(complete_blood_work.kit.line("tax", "Tax, in percent", "0").maybe())
         fields.push(complete_blood_work.kit.line("tax-name", "What the tax is called", "Tax").maybe())
     }
-    if k.id == "simple-bill" { fields.push(complete_blood_work.kit.number("tax", "Tax, in percent", "0").maybe()) }
-    if k.id == "expense-report" { fields.push(complete_blood_work.kit.number("advance", "Paid to you in advance", "0").maybe()) }
+    if k.id == "simple-bill" { fields.push(complete_blood_work.kit.line("tax", "Tax, in percent", "0").maybe()) }
+    if k.id == "expense-report" { fields.push(complete_blood_work.kit.line("advance", "Paid to you in advance", "0").maybe()) }
     fields.push(complete_blood_work.kit.area("notes", "Notes", k.notes).maybe())
     fields.push(complete_blood_work.kit.choice("paper", "Paper", ["Automatic", "A4", "US Letter"]))
     fields.push(complete_blood_work.kit.folder("folder", "Save in").maybe().hinted("Empty means Documents"))
@@ -156,11 +156,24 @@ pub fn quantity(text: str) -> Option<Amount> {
     .Some(Amount { num: n, den: 1000, shown: "$minus${grouped(size / 1000)}$tail" })
 }
 
-priv fn price(text: str, sign: str) -> Option<i64> {
-    let bare = if sign.is_empty() { text.trim().clone() } else { text.trim().replace(sign, "") }
-    let .Some(n) = scaled(bare, 2) else { return .None }
+/// An amount, with or without the currency sign before or after it.
+pub fn price(text: str, sign: str) -> Option<i64> {
+    let bare = text.trim().clone()
+    let minus = if bare.starts_with("-") { "-" } else { "" }
+    if !minus.is_empty() { bare = bare[1..].trim().clone() }
+    if !sign.is_empty() {
+        if bare.starts_with(sign) { bare = bare[sign.len()..].trim().clone() }
+        else if bare.ends_with(sign) { bare = bare[0..bare.len() - sign.len()].trim().clone() }
+    }
+    let .Some(n) = scaled("$minus$bare", 2) else { return .None }
     if n > 1_000_000_000 || n < -1_000_000_000 { return .None }
     .Some(n)
+}
+
+/// A sign that could be taken for part of a number would change the sums.
+pub fn sign_is_clear(sign: str) -> bool {
+    for c in sign.chars() { if (c >= '0' && c <= '9') || c == '-' { return false } }
+    sign != "." && sign != ","
 }
 
 /// The parts of one line: split at tabs, or at commas that are not inside quotes.
@@ -241,6 +254,7 @@ pub fn read_lines(id: str, text: str, sign: str, rate: i64) -> Vec<Line> fails {
     out
 }
 
+@derive(Copy)
 pub struct Totals { pub subtotal: i64, pub discount: i64, pub tax: i64, pub total: i64 }
 
 /// The discount comes off first, and tax is on what is left.
@@ -266,7 +280,7 @@ priv struct Document {
 
 @derive(std.Json)
 priv struct Made { files: Vec<str> = [], pages: u64 = 0 }
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct Nothing {}
 @derive(std.Json)
 priv struct Mac { metric: bool = true, today: str = "" }
@@ -309,7 +323,7 @@ pub fn hours(lines: [Line]) -> str {
 
 priv fn make(k: Kind, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     let sign = a.get("currency").trim().clone()
-    if sign.len() > 8 { fail complete_blood_work.kit.wrong("currency", "Use a short sign, such as $, € or CHF.") }
+    if sign.len() > 8 || !sign_is_clear(sign) { fail complete_blood_work.kit.wrong("currency", "Use a short sign, such as $, € or CHF.") }
     let rate: i64 = 0
     if k.id == "timesheet-to-invoice" {
         let .Some(r) = price(a.get("rate"), sign) else { fail complete_blood_work.kit.wrong("rate", "Type your pay per hour, such as 80 or 72.50.") }
@@ -327,7 +341,7 @@ priv fn make(k: Kind, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
     if k.id == "packing-slip" {
         let count = hours(lines)
         shown.push([k.total.clone(), count.clone()])
-        headline = "$count items"
+        headline = if count == "1" { "1 item" } else { "$count items" }
     } else if k.id == "expense-report" {
         let names: Vec<str> = []
         for l in lines { if !l.category.is_empty() && !names.contains(l.category) { names.push(l.category.clone()) } }

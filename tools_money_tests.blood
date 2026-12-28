@@ -40,6 +40,12 @@ test "numbers that could be read two ways are refused" {
     assert scaled("", 2) == .None && scaled("-", 2) == .None && scaled("1e3", 2) == .None && scaled("12 0", 2) == .None
 }
 
+test "the currency sign is only taken from the ends of an amount" {
+    assert price("$1,200", "$") == .Some(120000) && price("-$5", "$") == .Some(-500) && price("12 kr", "kr") == .Some(1200)
+    assert price("1$2", "$") == .None && price("--5", "$") == .None
+    assert !sign_is_clear("1") && !sign_is_clear(".") && !sign_is_clear("-") && sign_is_clear("Fr.") && sign_is_clear("€")
+}
+
 test "hours can be written as decimals or as a clock" {
     let lines = lines_of("timesheet-to-invoice", "a, 0:45\nb, 1:20, 72.50\nc, 0:01, 0.01\nd, 10:59, 99.99")
     let cents: Vec<i64> = [l.cents for l in lines]
@@ -63,6 +69,15 @@ test "commas inside quotes stay in the description, and bad lines are named" {
     assert refused("invoice", ", 1, 2").contains("description is missing")
     assert refused("invoice", "  \n ").contains("at least one")
     assert refused("invoice", "a, 9999999, 2").contains("not a quantity")
+}
+
+test "a comma for a decimal point is refused, not read as a bigger tax" {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
+        let all = complete_blood_work.registry.all()
+        let .Some(i) = complete_blood_work.registry.find(all, "invoice") else { assert false; return }
+        let done = try complete_blood_work.registry.run(all[i], [("tax", "8,5")])
+        assert done.is_err()
+    }
 }
 
 test "each of the ten documents has a sample that reads" {

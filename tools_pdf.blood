@@ -355,7 +355,7 @@ priv fn done(job: str, request: str, note: str = "") -> complete_blood_work.kit.
     out
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 pub struct Page { pub w: f64 = 0.0, pub h: f64 = 0.0, pub turn: i64 = 0, pub mw: f64 = 0.0, pub mh: f64 = 0.0 }
 
 @derive(std.Json)
@@ -536,7 +536,7 @@ priv fn stamp(move files: Vec<Stamped>, note: str = "") -> complete_blood_work.k
     done("stamp", std.json.encode(StampAsk { files }), note)?
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct Nothing {}
 @derive(std.Json)
 priv struct Mac { metric: bool = true, today: str = "" }
@@ -732,7 +732,7 @@ priv fn layout_job(id: str, a: complete_blood_work.kit.Args) -> complete_blood_w
             let sheets: Vec<Sheet> = []
             for i in 0..count {
                 let left = if a.on("mirror") && i % 2 == 1 { edge } else { edge + extra }
-                let p = pages[i].clone()
+                let p = pages[i]
                 sheets.push(Sheet { w: p.w + 2.0 * edge + extra, h: p.h + 2.0 * edge, cells: [[i.to_f64(), left, edge, p.w, p.h]] })
             }
             impose(path, "with margins", sheets, "Links, bookmarks and form fields are not kept.")?
@@ -930,7 +930,7 @@ priv fn about(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out ne
         } else {
             let seen: Vec<str> = []
             for s in sizes { if !seen.contains(s) { seen.push(s.clone()) } }
-            for s in seen { out.row(plural([x.clone() for x in sizes if x == s].len(), "page"), s.clone()) }
+            for s in seen { out.row(plural([x.clone() for x in sizes if x == s].len(), "page"), s) }
         }
     }
     if all { for m in i.meta { out.row(m[0], m[1]) } }
@@ -1124,7 +1124,28 @@ priv fn convert(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work
     done("convert", std.json.encode(ask), note)?
 }
 
+@derive(std.Json)
+priv struct AttachedAsk { files: Vec<str> }
+@derive(Copy, std.Json)
+priv struct Attached { any: bool = false }
+
+/// No tool carries attached files into the PDF it makes, so say so when there were some.
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let out = work(id, a)?
+    let new_pdf = false
+    for f in out.files { if f.ends_with(".pdf") { new_pdf = true } }
+    // Redacting and removing details say this themselves.
+    if !new_pdf || id == "redact-pdf" || id == "remove-pdf-metadata" { return out }
+    let inputs = a.files("files")
+    for key in ["file", "other", "backs"] { if !a.get(key).is_empty() { inputs.push(a.get(key)) } }
+    if ask<Attached>("attached", std.json.encode(AttachedAsk { files: inputs }))?.any {
+        let warning = "Files attached inside the original are not in the new copy."
+        out.note = if out.note.is_empty() { warning } else { "${out.note} $warning" }
+    }
+    out
+}
+
+priv fn work(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     match id {
         "merge-pdf" => {
             let files = a.files("files")
