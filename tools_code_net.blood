@@ -1,0 +1,595 @@
+/// Network sums and web addresses. Nothing here goes on the network.
+namespace complete_blood_work.tools.code
+
+priv fn net_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let clean = tool("url-clean", "Tracking link cleaner", "wand.and.sparkles", "Remove the tracking parts from a link before you share it", "utm fbclid gclid privacy strip", [
+        complete_blood_work.kit.area("url", "Links, one per line", "https://example.com/post?id=7&utm_source=news&fbclid=abc123#top")
+        complete_blood_work.kit.choice("remove", "Remove", ["All known trackers", "Only utm_ parts"])
+    ])
+    let request = tool("curl-convert", "cURL converter", "arrow.triangle.branch", "Turn a curl command into JavaScript, Python or Go code", "http request api fetch axios requests", [
+        complete_blood_work.kit.area("command", "curl command", "curl -X POST https://api.example.com/users \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"name\": \"Ada\"}'")
+        complete_blood_work.kit.choice("to", "Turn into", ["JavaScript fetch", "Python requests", "Go", "Axios", "HTTPie"])
+    ])
+    let builder = tool("curl-generator", "Web request code writer", "hammer", "Fill in a request and get the code for it", "curl fetch axios httpie http api generator", [
+        complete_blood_work.kit.choice("method", "Method", ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
+        complete_blood_work.kit.line("url", "Address", "https://api.example.com/users")
+        complete_blood_work.kit.area("headers", "Headers, one per line", "Accept: application/json").maybe()
+        complete_blood_work.kit.area("body", "Body").maybe()
+        complete_blood_work.kit.choice("to", "Write it as", ["curl", "JavaScript fetch", "Python requests", "Go", "Axios", "HTTPie"])
+    ])
+    [
+        tool("subnet", "Subnet calculator", "network", "Work out the addresses in an IPv4 network such as 192.168.1.0/24", "cidr netmask broadcast ip hosts", [
+            complete_blood_work.kit.line("network", "Network", "192.168.1.130/24").hinted("An address with /bits or a mask")
+        ])
+        tool("subnet-split", "Subnet splitter", "square.split.2x2", "Divide a network into equal smaller ones", "cidr vlan divide ipv4 ipv6", [
+            complete_blood_work.kit.line("network", "Network", "10.0.0.0/24")
+            complete_blood_work.kit.number("parts", "Into how many", "4")
+        ])
+        tool("ip-range-cidr", "IP range to CIDR", "arrow.left.and.right.square", "Find the fewest network blocks that cover a range", "ipv4 ipv6 firewall allow list", [
+            complete_blood_work.kit.line("first", "First address", "192.168.1.5")
+            complete_blood_work.kit.line("last", "Last address", "192.168.1.130")
+        ])
+        tool("ipv6", "IPv6 calculator", "globe", "Shorten, expand and explain an IPv6 address or prefix", "compress prefix cidr", [
+            complete_blood_work.kit.line("address", "Address", "2001:0db8:0000:0000:0000:ff00:0042:8329/64")
+        ])
+        tool("ip-convert", "IP address converter", "number.circle", "Show an IPv4 address as a number, hex, binary or IPv6", "integer decimal mapped", [
+            complete_blood_work.kit.line("address", "Address or number", "192.168.1.1")
+        ])
+        tool("url-parse", "URL parser", "scope", "Take a web address apart into its pieces", "host path query fragment port", [
+            complete_blood_work.kit.line("url", "Web address", "https://user@example.com:8080/a/b?q=caf%C3%A9&page=2#part")
+        ])
+        clean.clone()
+        clean.variant("utm-clean", "UTM remover", "Remove only the utm_ campaign parts from a link", [("remove", "Only utm_ parts")])
+        tool("query-parse", "Query string reader", "list.bullet.below.rectangle", "See every value in a web address, decoded", "parameters parse url", [
+            complete_blood_work.kit.area("url", "Address or query", "https://example.com/?q=red+shoes&size=42&tag=a&tag=b")
+        ])
+        tool("query-build", "Query string builder", "text.badge.plus", "Make a correctly encoded ?key=value string", "parameters url encode", [
+            complete_blood_work.kit.line("url", "Web address", "https://example.com/search").maybe()
+            complete_blood_work.kit.area("values", "key=value, one per line", "q=red shoes\nsize=42")
+        ])
+        tool("utm-build", "UTM link builder", "megaphone", "Add campaign names to a link, to see where visitors came from", "campaign source medium marketing analytics", [
+            complete_blood_work.kit.line("url", "Web address", "https://example.com/sale")
+            complete_blood_work.kit.line("source", "Source", "newsletter")
+            complete_blood_work.kit.line("medium", "Medium", "email").maybe()
+            complete_blood_work.kit.line("campaign", "Campaign name", "spring").maybe()
+            complete_blood_work.kit.line("term", "Search term").maybe()
+            complete_blood_work.kit.line("content", "Content").maybe()
+        ])
+        tool("github-url", "GitHub link helper", "arrow.down.doc", "Get the raw, clone and ZIP links from a GitHub address", "repo branch path owner", [
+            complete_blood_work.kit.line("url", "GitHub address", "https://github.com/owner/project/blob/main/src/app.js")
+        ])
+        request.clone()
+        request.variant("curl-to-fetch", "cURL to fetch", "Turn a curl command into JavaScript fetch code", [("to", "JavaScript fetch")])
+        request.variant("curl-to-python", "cURL to Python", "Turn a curl command into Python requests code", [("to", "Python requests")])
+        request.variant("curl-to-go", "cURL to Go", "Turn a curl command into Go code", [("to", "Go")])
+        builder.clone()
+        builder.variant("fetch-code", "fetch() code writer", "Get JavaScript fetch code for any request", [("to", "JavaScript fetch")])
+        builder.variant("axios-code", "Axios code writer", "Get Axios code for any request", [("to", "Axios")])
+        builder.variant("httpie-command", "HTTPie command writer", "Get an HTTPie command for any request", [("to", "HTTPie")])
+    ]
+}
+
+// ---- IP addresses, as lists of bits so that one set of sums serves IPv4 and IPv6
+
+priv fn v4_value(s: str) -> Option<u64> {
+    let parts = std.text.split(s, ".")
+    if parts.len() != 4 { return .None }
+    let value: u64 = 0
+    for p in parts {
+        // A leading zero means octal to some programs, so it is refused.
+        if p.is_empty() || p.len() > 3 || (p.len() > 1 && p.starts_with("0")) || !digits_only(p) { return .None }
+        let got: Option<u64> = try std.num.parse_u64(p)
+        let .Some(n) = got else { return .None }
+        if n > 255 { return .None }
+        value = value * 256 + n
+    }
+    .Some(value)
+}
+
+priv fn v4_text(v: u64) -> str { "${(v >> 24) & 255}.${(v >> 16) & 255}.${(v >> 8) & 255}.${v & 255}" }
+
+/// The eight groups of an IPv6 address.
+priv fn v6_groups(written: str) -> Option<Vec<u32>> {
+    let s = written.clone()
+    let tail: Vec<u32> = []
+    // An IPv4 address may stand for the last two groups.
+    if s.contains(".") {
+        let cut: u64 = 0
+        for i in 0..s.len() { if s.byte(i) == ':' { cut = i + 1 } }
+        if cut == 0 { return .None }
+        let .Some(v) = v4_value(s[cut..s.len()].clone()) else { return .None }
+        tail = [(v >> 16).to_u32(), (v & 0xffff).to_u32()]
+        s = s[0..cut].clone()
+        if !s.ends_with("::") { s = s[0..s.len() - 1].clone() }
+    }
+    let halves = std.text.split(s, "::")
+    if halves.len() > 2 { return .None }
+    let sides: Vec<Vec<u32>> = []
+    for half in halves {
+        let groups: Vec<u32> = []
+        if !half.is_empty() {
+            for g in std.text.split(half, ":") {
+                if g.is_empty() || g.len() > 4 { return .None }
+                let .Some(n) = number_in(g, 16) else { return .None }
+                groups.push(n)
+            }
+        }
+        sides.push(groups)
+    }
+    for t in tail { sides[sides.len() - 1].push(t) }
+    let all = [g for g in sides[0]]
+    if sides.len() == 2 {
+        let have = sides[0].len() + sides[1].len()
+        if have > 7 { return .None }
+        for _i in 0..8 - have { all.push(0) }
+        for g in sides[1] { all.push(g) }
+    }
+    if all.len() != 8 { return .None }
+    .Some(all)
+}
+
+priv fn lower_hex(n: u64, width: u64) -> str { in_base(n, 16, width) }
+
+/// RFC 5952: the longest run of zero groups becomes "::".
+priv fn v6_text(g: [u32]) -> str {
+    if g[0] == 0 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 0xffff {
+        return "::ffff:${v4_text(g[6].to_u64() * 65536 + g[7].to_u64())}"
+    }
+    let best_at: u64 = 0
+    let best: u64 = 0
+    let run: u64 = 0
+    for i in 0..8 {
+        run = if g[i] == 0 { run + 1 } else { 0 }
+        if run > best { best = run; best_at = i + 1 - run }
+    }
+    let parts = [lower_hex(x.to_u64(), 1) for x in g]
+    if best < 2 { return std.text.join(parts, ":") }
+    let left = std.text.join([parts[i].clone() for i in 0..best_at], ":")
+    let right = std.text.join([parts[i].clone() for i in best_at + best..8], ":")
+    "$left::$right"
+}
+
+priv fn bits_of(value: u64, width: u64, mut into: Vec<u8>) {
+    for i in 0..width { into.push(((value >> (width - 1 - i)) & 1).to_u8()) }
+}
+
+priv struct Address {
+    /// 32 or 128 zeros and ones.
+    bits: Vec<u8>
+}
+
+priv fn address(field: str, written: str) -> Address fails { complete_blood_work.kit.Problem } {
+    let s = written.trim().clone()
+    let bits: Vec<u8> = []
+    if s.contains(":") {
+        let .Some(groups) = v6_groups(s) else { fail bad(field, "$s is not an IPv6 address.") }
+        for g in groups { bits_of(g.to_u64(), 16, mut bits) }
+    } else {
+        let .Some(v) = v4_value(s) else { fail bad(field, "$s is not an IPv4 address: four numbers from 0 to 255 with dots, and no leading zeros.") }
+        bits_of(v, 32, mut bits)
+    }
+    Address { bits }
+}
+
+priv fn number_of(bits: [u8], from: u64, width: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..from + width { n = n * 2 + bits[i].to_u64() }
+    n
+}
+
+priv fn show(bits: [u8]) -> str {
+    if bits.len() == 32 { return v4_text(number_of(bits, 0, 32)) }
+    let groups = [number_of(bits, i * 16, 16).to_u32() for i in 0..8]
+    v6_text(groups.view_of())
+}
+
+/// The bits with everything after `prefix` set to `fill`.
+priv fn with_tail(bits: [u8], prefix: u64, fill: u8) -> Vec<u8> { [if i < prefix { bits[i] } else { fill } for i in 0..bits.len()] }
+
+/// Adds one; false when it runs off the end.
+priv fn add_one(mut bits: Vec<u8>) -> bool {
+    let i = bits.len()
+    while i > 0 {
+        i -= 1
+        if bits[i] == 0 { bits[i] = 1; return true }
+        bits[i] = 0
+    }
+    false
+}
+
+priv fn not_above(a: [u8], b: [u8]) -> bool {
+    for i in 0..a.len() { if a[i] != b[i] { return a[i] < b[i] } }
+    true
+}
+
+/// 2 to the power `k`, written out in full.
+priv fn power_of_two(k: u64) -> str {
+    let digits: Vec<u8> = [1]
+    for _i in 0..k {
+        let carry: u8 = 0
+        for d in mut digits {
+            let v = d * 2 + carry
+            d = v % 10
+            carry = v / 10
+        }
+        if carry > 0 { digits.push(carry) }
+    }
+    let out = ""
+    for i in 0..digits.len() {
+        let at = digits.len() - 1 - i
+        out.push("${digits[at]}")
+        if at > 0 && at % 3 == 0 { out.push(",") }
+    }
+    out
+}
+
+priv struct Network {
+    bits: Vec<u8>
+    prefix: u64
+}
+
+priv fn network(field: str, written: str) -> Network fails { complete_blood_work.kit.Problem } {
+    let s = written.trim().replace(" /", "/").replace("/ ", "/")
+    let parts = std.text.split(s.replace(" ", "/"), "/")
+    if parts.len() > 2 { fail bad(field, "Write an address, a slash and the number of bits, such as 10.0.0.0/8.") }
+    let at = address(field, parts[0])?
+    let width = at.bits.len()
+    let prefix = width
+    if parts.len() == 2 {
+        let tail = parts[1].clone()
+        let got: Option<u64> = try std.num.parse_u64(tail)
+        match got {
+            .Some(n) => {
+                if n > width { fail bad(field, "The number after the slash can be at most $width.") }
+                prefix = n
+            }
+            .None => {
+                // A mask such as 255.255.255.0: ones, then only zeros.
+                let .Some(mask) = v4_value(tail) else { fail bad(field, "After the slash put a number of bits, or a mask such as 255.255.255.0.") }
+                let ones: u64 = 0
+                while ones < 32 && ((mask >> (31 - ones)) & 1) == 1 { ones += 1 }
+                if width != 32 || mask != (if ones == 0 { 0 } else { (0xffffffff << (32 - ones)) & 0xffffffff }) { fail bad(field, "$tail is not a netmask.") }
+                prefix = ones
+            }
+        }
+    }
+    Network { bits: at.bits.clone(), prefix }
+}
+
+priv fn kind_v4(v: u64) -> str {
+    let a = v >> 24
+    let b = (v >> 16) & 255
+    if v == 0 { "Unspecified" }
+    else if a == 127 { "Loopback (this computer)" }
+    else if a == 10 || (a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168) { "Private network" }
+    else if a == 169 && b == 254 { "Link-local (no address was given out)" }
+    else if a == 100 && b >= 64 && b < 128 { "Shared by internet providers (CGNAT)" }
+    else if (v >> 8) == 0xc00002 || (v >> 8) == 0xc63364 || (v >> 8) == 0xcb0071 { "Reserved for examples" }
+    else if a >= 224 && a < 240 { "Multicast" }
+    else if v == 0xffffffff { "Broadcast" }
+    else if a >= 240 || a == 0 { "Reserved" }
+    else { "Public" }
+}
+
+priv fn subnet(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let n = network("network", a.get("network"))?
+    if n.bits.len() != 32 { fail bad("network", "This tool is for IPv4. For IPv6 use the IPv6 calculator.") }
+    let p = n.prefix
+    let low = number_of(n.bits.view_of(), 0, 32)
+    let size: u64 = 1 << (32 - p)
+    let first = low - low % size
+    let last = first + size - 1
+    let mask = 0xffffffff - (size - 1)
+    let out = complete_blood_work.kit.answer("${v4_text(first)}/$p")
+    out.row("Network address", v4_text(first))
+    out.row("Netmask", v4_text(mask))
+    out.row("Wildcard mask", v4_text(size - 1))
+    // /31 and /32 have no network or broadcast address to set aside (RFC 3021).
+    let usable = if p >= 31 { size } else { size - 2 }
+    if p <= 30 {
+        out.row("First host", v4_text(first + 1))
+        out.row("Last host", v4_text(last - 1))
+        out.row("Broadcast", v4_text(last))
+    } else {
+        out.row("First address", v4_text(first))
+        out.row("Last address", v4_text(last))
+    }
+    out.row("Usable hosts", complete_blood_work.kit.pretty(usable.to_f64()))
+    out.row("Total addresses", complete_blood_work.kit.pretty(size.to_f64()))
+    out.row("Kind", kind_v4(low))
+    out
+}
+
+priv fn subnet_split(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let n = network("network", a.get("network"))?
+    let parts = a.whole("parts", 2, 4096)?.to_u64()
+    let extra: u64 = 0
+    let made: u64 = 1
+    while made < parts { made *= 2; extra += 1 }
+    let prefix = n.prefix + extra
+    if prefix > n.bits.len() { fail bad("parts", "That network is too small to divide into $parts.") }
+    let at = with_tail(n.bits.view_of(), n.prefix, 0)
+    let lines: Vec<str> = []
+    for _i in 0..made {
+        let end = with_tail(at.view_of(), prefix, 1)
+        lines.push("${show(at.view_of())}/$prefix   ${show(at.view_of())} – ${show(end.view_of())}")
+        at = end
+        let _ = add_one(mut at)
+    }
+    let out = complete_blood_work.kit.text(std.text.join(lines, "\n"))
+    out.answer = "$made networks of /$prefix"
+    if made != parts { out.note = "Networks halve in size, so $parts becomes the next power of two, $made." }
+    out
+}
+
+priv fn range_cidr(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let first = address("first", a.get("first"))?
+    let last = address("last", a.get("last"))?
+    let width = first.bits.len()
+    if last.bits.len() != width { fail bad("last", "Give two addresses of the same kind.") }
+    if !not_above(first.bits.view_of(), last.bits.view_of()) { fail bad("last", "The last address comes before the first one.") }
+    let at = first.bits.clone()
+    let blocks: Vec<str> = []
+    loop {
+        // The biggest block that starts here and does not pass the end.
+        let prefix = width
+        while prefix > 0 && at[prefix - 1] == 0 {
+            let wider = with_tail(at.view_of(), prefix - 1, 1)
+            if !not_above(wider.view_of(), last.bits.view_of()) { break }
+            prefix -= 1
+        }
+        blocks.push("${show(at.view_of())}/$prefix")
+        let end = with_tail(at.view_of(), prefix, 1)
+        if !not_above(end.view_of(), last.bits.view_of()) || end == last.bits { break }
+        at = end
+        if !add_one(mut at) { break }
+    }
+    let out = complete_blood_work.kit.text(std.text.join(blocks, "\n"))
+    out.answer = counted(blocks.len(), "block", "blocks")
+    out
+}
+
+priv fn ipv6(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let written = a.get("address")
+    let n = network("address", written)?
+    if n.bits.len() != 128 { fail bad("address", "That is an IPv4 address. Use the subnet calculator for it.") }
+    let groups = [number_of(n.bits.view_of(), i * 16, 16) for i in 0..8]
+    let g = groups[0]
+    let out = complete_blood_work.kit.answer(show(n.bits.view_of()))
+    out.row("Full form", std.text.join([lower_hex(x, 4) for x in groups], ":"))
+    let all_zero = true
+    for i in 0..7 { if groups[i] != 0 { all_zero = false } }
+    let kind = if all_zero && groups[7] == 0 { "Unspecified" }
+        else if all_zero && groups[7] == 1 { "Loopback (this computer)" }
+        else if g == 0 && groups[5] == 0xffff && groups[4] == 0 { "IPv4-mapped" }
+        else if g >= 0xfe80 && g < 0xfec0 { "Link-local" }
+        else if g >= 0xfc00 && g < 0xfe00 { "Unique local (private)" }
+        else if g >= 0xff00 { "Multicast" }
+        else if g == 0x2001 && groups[1] == 0x0db8 { "Reserved for examples" }
+        else if g >= 0x2000 && g < 0x4000 { "Global (public)" }
+        else { "Reserved" }
+    out.row("Kind", kind)
+    if written.contains("/") {
+        let first = with_tail(n.bits.view_of(), n.prefix, 0)
+        let last = with_tail(n.bits.view_of(), n.prefix, 1)
+        out.row("Network", "${show(first.view_of())}/${n.prefix}")
+        out.row("First address", show(first.view_of()))
+        out.row("Last address", show(last.view_of()))
+        out.row("Addresses", "2^${128 - n.prefix} = ${power_of_two(128 - n.prefix)}")
+    }
+    out
+}
+
+priv fn ip_convert(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let s = a.get("address").trim().replace("::ffff:", "")
+    let value: Option<u64> = v4_value(s)
+    if value.is_none() && digits_only(s) {
+        let got: Option<u64> = try std.num.parse_u64(s)
+        if got is .Some(n) && n <= 0xffffffff { value = .Some(n) }
+    }
+    if value.is_none() && s.starts_with("0x") {
+        if number_in(s[2..s.len()].clone(), 16) is .Some(n) { value = .Some(n.to_u64()) }
+    }
+    let .Some(v) = value else { fail bad("address", "Write an IPv4 address such as 192.168.1.1, or its number.") }
+    let out = complete_blood_work.kit.answer(v4_text(v))
+    out.row("Number", "$v")
+    out.row("Hex", "0x${lower_hex(v, 8)}")
+    out.row("Binary", std.text.join([in_base((v >> (24 - i * 8)) & 255, 2, 8) for i in 0..4], "."))
+    out.row("IPv4-mapped IPv6", "::ffff:${v4_text(v)}")
+    out.row("Same, in hex", "::ffff:${lower_hex(v >> 16, 1)}:${lower_hex(v & 0xffff, 1)}")
+    out.row("Reverse DNS name", "${v & 255}.${(v >> 8) & 255}.${(v >> 16) & 255}.${v >> 24}.in-addr.arpa")
+    out
+}
+
+// ---- Web addresses
+
+priv struct Link {
+    /// Everything before the ? and the #.
+    base: str
+    pairs: Vec<str>
+    /// With its #, or empty.
+    fragment: str
+}
+
+priv fn link(url: str) -> Link {
+    let rest = url.trim().clone()
+    let fragment = ""
+    let hash: Option<u64> = try rest.find("#")
+    if hash is .Some(at) {
+        fragment = rest[at..rest.len()].clone()
+        rest = rest[0..at].clone()
+    }
+    let pairs: Vec<str> = []
+    let mark: Option<u64> = try rest.find("?")
+    if mark is .Some(at) {
+        pairs = [p.clone() for p in std.text.split(rest[at + 1..rest.len()].clone(), "&") if !p.is_empty()]
+        rest = rest[0..at].clone()
+    }
+    Link { base: rest, pairs, fragment }
+}
+
+priv fn joined(base: str, pairs: [str], fragment: str) -> str {
+    let query = std.text.join([p.clone() for p in pairs], "&")
+    "$base${if query.is_empty() { "" } else { "?" }}$query$fragment"
+}
+
+priv fn key_of(pair: str) -> (str, str) {
+    let k = pair.clone()
+    let v = ""
+    let equals: Option<u64> = try pair.find("=")
+    if equals is .Some(at) {
+        k = pair[0..at].clone()
+        v = pair[at + 1..pair.len()].clone()
+    }
+    let key = std.text.from_utf8_lossy(unpercent(k, true).view_of())
+    let value = std.text.from_utf8_lossy(unpercent(v, true).view_of())
+    (key, value)
+}
+
+priv const TRACKERS: str = " fbclid gclid gclsrc dclid gbraid wbraid gad_source gad_campaignid srsltid msclkid yclid ysclid twclid ttclid li_fat_id igshid igsh mc_cid mc_eid mkt_tok _hsenc _hsmi __hstc __hssc __hsfp hsctatracking vero_id vero_conv oly_anon_id oly_enc_id _openstat wickedid rdt_cid epik s_cid ml_subscriber ml_subscriber_hash _ga _gl ref_src ref_url "
+
+priv fn tracker(key: str, host: str, only_utm: bool) -> bool {
+    let k = std.text.lower(key)
+    if k.starts_with("utm_") { return true }
+    if only_utm { return false }
+    // "si" is a share tracker on these sites, and may mean something else elsewhere.
+    if k == "si" { return host.ends_with("youtube.com") || host.ends_with("youtu.be") || host.ends_with("spotify.com") }
+    TRACKERS.contains(" $k ")
+}
+
+priv fn host_of(url: str) -> str {
+    match try std.url.parse(url) {
+        .Ok(u) => u.host.clone()
+        .Err(_) => ""
+    }
+}
+
+priv fn url_clean(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let only = a.get("remove") == "Only utm_ parts"
+    let gone: u64 = 0
+    let lines: Vec<str> = []
+    for line in a.lines("url") {
+        if line.trim().is_empty() { continue }
+        let l = link(line)
+        let host = host_of(line.trim().clone())
+        let kept = [p.clone() for p in l.pairs if !tracker(key_of(p).0, host, only)]
+        gone += l.pairs.len() - kept.len()
+        lines.push(joined(l.base, kept.view_of(), l.fragment))
+    }
+    let out = complete_blood_work.kit.text(std.text.join(lines, "\n"))
+    out.answer = if gone == 0 { "Nothing to remove" } else { "Removed ${counted(gone, "tracker", "trackers")}" }
+    out
+}
+
+priv fn url_parse(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let written = a.get("url").trim().clone()
+    let .Ok(u) = try std.url.parse(written) else { fail bad("url", "That is not a whole web address. Start it with something like https://") }
+    let out = complete_blood_work.kit.Out {}
+    out.row("Protocol", u.scheme.clone())
+    let user = u.username().to_owned()
+    let password = u.password().to_owned()
+    if !user.is_empty() { out.row("User name", user) }
+    if !password.is_empty() { out.row("Password", password) }
+    out.row("Host", u.host.clone())
+    if u.port is .Some(p) { out.row("Port", "$p") }
+    out.row("Path", u.path.clone())
+    if u.query is .Some(q) {
+        out.row("Query", q.clone())
+        for pair in std.text.split(q, "&") {
+            if pair.is_empty() { continue }
+            let (k, v) = key_of(pair)
+            out.row("   $k", v)
+        }
+    }
+    if u.fragment is .Some(f) { out.row("Fragment", f.clone()) }
+    out.answer = u.host.clone()
+    let tidy = u.href()
+    if tidy != written { out.note = "Browsers read this as $tidy" }
+    out
+}
+
+priv fn query_parse(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let written = a.get("url").trim().clone()
+    let l = link(if written.contains("?") || written.contains("://") { written } else { "?$written" })
+    if l.pairs.is_empty() { fail bad("url", "There is nothing after a ? in that address.") }
+    let out = complete_blood_work.kit.Out {}
+    for p in l.pairs {
+        let (k, v) = key_of(p)
+        out.row(k, v)
+    }
+    out.answer = counted(l.pairs.len(), "value", "values")
+    out
+}
+
+priv fn encoded_pair(k: str, v: str) -> str { "${percent(k, "", false)}=${percent(v, "", false)}" }
+
+/// `pairs` added to whatever the address already has.
+priv fn extended(url: str, pairs: [str]) -> str {
+    let l = link(url)
+    let all = [p.clone() for p in l.pairs]
+    for p in pairs { all.push(p.clone()) }
+    joined(l.base, all.view_of(), l.fragment)
+}
+
+priv fn query_build(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let pairs: Vec<str> = []
+    for line in a.lines("values") {
+        if line.trim().is_empty() { continue }
+        let k = line.clone()
+        let v = ""
+        let equals: Option<u64> = try line.find("=")
+        if equals is .Some(at) {
+            k = line[0..at].clone()
+            v = line[at + 1..line.len()].clone()
+        }
+        if k.trim().is_empty() { fail bad("values", "Every line needs a name before the =.") }
+        pairs.push(encoded_pair(k.trim(), v))
+    }
+    let url = a.get("url").trim().clone()
+    complete_blood_work.kit.text(if url.is_empty() { "?${std.text.join(pairs, "&")}" } else { extended(url, pairs.view_of()) })
+}
+
+priv fn utm_build(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let url = a.get("url").trim().clone()
+    if !url.contains("://") { fail bad("url", "Start the address with https://") }
+    let l = link(url)
+    // A campaign part that is already there is replaced, not repeated.
+    let pairs = [p.clone() for p in l.pairs if !std.text.lower(key_of(p).0).starts_with("utm_")]
+    let names: [str; 5] = ["source", "medium", "campaign", "term", "content"]
+    for name in names {
+        let value = a.get(name).trim().clone()
+        if !value.is_empty() { pairs.push(encoded_pair("utm_$name", value)) }
+    }
+    complete_blood_work.kit.text(joined(l.base, pairs.view_of(), l.fragment))
+}
+
+priv fn github_url(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let s = a.get("url").trim().replace("git@github.com:", "https://github.com/")
+    if !s.contains("://") { s = "https://$s" }
+    let l = link(s)
+    let .Ok(u) = try std.url.parse(l.base) else { fail bad("url", "That is not a GitHub address.") }
+    let raw_host = u.host == "raw.githubusercontent.com"
+    if !(u.host == "github.com" || u.host == "www.github.com" || raw_host) { fail bad("url", "That address is not on github.com.") }
+    let parts = [p.clone() for p in std.text.split(u.path, "/") if !p.is_empty()]
+    if parts.len() < 2 { fail bad("url", "Give the address of a repository: github.com/owner/name") }
+    let owner = parts[0].clone()
+    let repo = if parts[1].ends_with(".git") { parts[1][0..parts[1].len() - 4].clone() } else { parts[1].clone() }
+    let at: u64 = 2
+    if !raw_host && parts.len() > 3 && (parts[2] == "blob" || parts[2] == "tree" || parts[2] == "raw") { at = 3 }
+    else if !raw_host { at = parts.len() }
+    let branch = if at < parts.len() { parts[at].clone() } else { "" }
+    let path = std.text.join([parts[i].clone() for i in std.num.min(at + 1, parts.len())..parts.len()], "/")
+    let out = complete_blood_work.kit.answer("$owner/$repo")
+    out.row("Owner", owner)
+    out.row("Repository", repo)
+    if !branch.is_empty() { out.row("Branch or commit", branch) }
+    if !path.is_empty() { out.row("Path", path) }
+    out.row("Clone (HTTPS)", "https://github.com/$owner/$repo.git")
+    out.row("Clone (SSH)", "git@github.com:$owner/$repo.git")
+    out.row("Download ZIP", "https://github.com/$owner/$repo/archive/${if branch.is_empty() { "HEAD" } else { branch }}.zip")
+    if !path.is_empty() && !(parts.len() > 2 && parts[2] == "tree") {
+        out.row("Raw file", "https://raw.githubusercontent.com/$owner/$repo/$branch/$path")
+    }
+    if !branch.is_empty() { out.note = "A branch name with a / in it cannot be told apart from a folder in the address." }
+    out
+}

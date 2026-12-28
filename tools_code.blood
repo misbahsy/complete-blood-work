@@ -7,6 +7,7 @@ pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
     for s in regex_specs() { out.push(s.clone()) }
     for s in format_specs() { out.push(s.clone()) }
     for s in data_specs() { out.push(s.clone()) }
+    for s in net_specs() { out.push(s.clone()) }
     out
 }
 
@@ -50,6 +51,19 @@ priv fn work(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
         "sql-insert" => sql_insert(a)?
         "sql-in" => sql_in(a)?
         "mock-data" => mock_data(a)?
+        "subnet" => subnet(a)?
+        "subnet-split" => subnet_split(a)?
+        "ip-range-cidr" => range_cidr(a)?
+        "ipv6" => ipv6(a)?
+        "ip-convert" => ip_convert(a)?
+        "url-parse" => url_parse(a)?
+        "url-clean" => url_clean(a)
+        "query-parse" => query_parse(a)?
+        "query-build" => query_build(a)?
+        "utm-build" => utm_build(a)?
+        "github-url" => github_url(a)?
+        "curl-convert" => curl_convert(a)?
+        "curl-generator" => curl_generator(a)?
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }

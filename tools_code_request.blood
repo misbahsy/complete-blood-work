@@ -1,0 +1,389 @@
+/// Reading curl commands and writing the same request in other languages.
+namespace complete_blood_work.tools.code
+
+priv struct Request {
+    method: str
+    url: str
+    headers: Vec<(str, str)>
+    body: Option<str>
+    user: Option<str>
+    insecure: bool
+    follow: bool
+    notes: Vec<str>
+}
+
+/// Splits a command the way a shell would, without running anything.
+priv fn words(command: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let t = command.replace("\r\n", "\n")
+    let out: Vec<str> = []
+    let word = std.bytes.Bytes.new()
+    let started = false
+    loop (i: u64 = 0) {
+        if i >= t.len() { break }
+        let b = t.byte(i)
+        if b == ' ' || b == '\t' || b == '\n' {
+            if started {
+                out.push(utf8(std.mem.replace(mut word, std.bytes.Bytes.new())))
+                started = false
+            }
+            continue(i + 1)
+        }
+        if b == '\\' && i + 1 < t.len() {
+            // A backslash at the end of a line only joins the lines.
+            if t.byte(i + 1) != '\n' { word.push_byte(t.byte(i + 1)); started = true }
+            continue(i + 2)
+        }
+        started = true
+        if b == '\'' {
+            let .Some(close) = seek(t, i + 1, "'") else { fail bad("command", "A ' quote is never closed.") }
+            word.push_str(t[i + 1..close].clone())
+            continue(close + 1)
+        }
+        if b == '"' {
+            let k = i + 1
+            while k < t.len() && t.byte(k) != '"' {
+                if t.byte(k) == '\\' && k + 1 < t.len() {
+                    let n = t.byte(k + 1)
+                    if n == '"' || n == '\\' || n == '$' || n == '`' { word.push_byte(n); k += 2; continue }
+                    if n == '\n' { k += 2; continue }
+                }
+                word.push_byte(t.byte(k))
+                k += 1
+            }
+            if k >= t.len() { fail bad("command", "A \" quote is never closed.") }
+            continue(k + 1)
+        }
+        if b == '$' && i + 1 < t.len() && t.byte(i + 1) == '\'' {
+            // $'...' reads escapes such as \n and \'.
+            let k = i + 2
+            while k < t.len() && t.byte(k) != '\'' { k += if t.byte(k) == '\\' { 2 } else { 1 } }
+            if k >= t.len() { fail bad("command", "A $$' quote is never closed.") }
+            word.push_str(unescape(t[i + 2..k].clone()))
+            continue(k + 1)
+        }
+        word.push_byte(b)
+        continue(i + 1)
+    }
+    if started { out.push(utf8(move word)) }
+    out
+}
+
+priv fn header(line: str) -> (str, str) fails { complete_blood_work.kit.Problem } {
+    let .Ok(colon) = try line.find(":") else { fail bad("command", "The header \"$line\" has no colon.") }
+    (line[0..colon].trim().clone(), line[colon + 1..line.len()].trim().clone())
+}
+
+priv fn has_header(headers: [(str, str)], name: str) -> bool {
+    for h in headers { if std.text.lower(h.0) == std.text.lower(name) { return true } }
+    false
+}
+
+/// Options that change nothing about the request itself.
+priv const QUIET: str = " -s --silent -S --show-error -v --verbose -i --include --compressed -f --fail -g --globoff --no-progress-meter -# --progress-bar --fail-with-body --http1.1 --http2 -4 -6 "
+/// Options with a value that does not change the request.
+priv const SKIPPED: str = " -o --output -m --max-time --connect-timeout --retry -w --write-out -c --cookie-jar --retry-delay "
+/// The one-letter options that take a value, which may be written right after the letter.
+priv const VALUED: str = "XHduAbeomwcF"
+
+priv fn read_curl(command: str) -> Request fails { complete_blood_work.kit.Problem } {
+    let all = words(command)?
+    let start: u64 = 0
+    if start < all.len() && all[start] == "$" { start += 1 }
+    if start >= all.len() || all[start] != "curl" { fail bad("command", "Start with the word curl.") }
+    // Split -XPOST and -sSL into their parts.
+    let args: Vec<str> = []
+    for i in start + 1..all.len() {
+        let w: view str = all[i]
+        if w.len() > 2 && w.starts_with("-") && !w.starts_with("--") {
+            for k in 1..w.len() {
+                if !std.text.is_ascii_alnum(w.byte(k)) && w.byte(k) != '#' { fail bad("command", "The option $w is not understood.") }
+                args.push("-${w[k..k + 1]}")
+                if has_byte(VALUED, w.byte(k)) {
+                    if k + 1 < w.len() { args.push(w[k + 1..w.len()].clone()) }
+                    break
+                }
+            }
+        } else if w.starts_with("--") && w.contains("=") {
+            let .Ok(at) = try w.find("=") else { continue }
+            args.push(w[0..at].clone())
+            args.push(w[at + 1..w.len()].clone())
+        } else {
+            args.push(w.to_owned())
+        }
+    }
+    let request = Request { method: "", url: "", headers: [], body: .None, user: .None, insecure: false, follow: false, notes: [] }
+    let data: Vec<str> = []
+    let as_query = false
+    let json = false
+    let head = false
+    loop (i: u64 = 0) {
+        if i >= args.len() { break }
+        let w = args[i].clone()
+        if !w.starts_with("-") || w.len() < 2 {
+            if !request.url.is_empty() { fail bad("command", "There is more than one address in this command. Convert one at a time.") }
+            request.url = w
+            continue(i + 1)
+        }
+        if QUIET.contains(" $w ") { continue(i + 1) }
+        if w == "-L" || w == "--location" { request.follow = true; continue(i + 1) }
+        if w == "-k" || w == "--insecure" { request.insecure = true; continue(i + 1) }
+        if w == "-G" || w == "--get" { as_query = true; continue(i + 1) }
+        if w == "-I" || w == "--head" { head = true; continue(i + 1) }
+        if i + 1 >= args.len() { fail bad("command", "$w needs a value after it, or is not an option this tool knows.") }
+        let value = args[i + 1].clone()
+        if SKIPPED.contains(" $w ") {}
+        else if w == "-X" || w == "--request" { request.method = value }
+        else if w == "--url" { request.url = value }
+        else if w == "-H" || w == "--header" { request.headers.push(header(value)?) }
+        else if w == "-A" || w == "--user-agent" { request.headers.push(("User-Agent", value)) }
+        else if w == "-e" || w == "--referer" { request.headers.push(("Referer", value)) }
+        else if w == "-u" || w == "--user" { request.user = .Some(value) }
+        else if w == "-b" || w == "--cookie" {
+            if !value.contains("=") { fail bad("command", "This command reads cookies from a file, which cannot be converted.") }
+            request.headers.push(("Cookie", value))
+        } else if w == "-d" || w == "--data" || w == "--data-ascii" || w == "--data-binary" || w == "--data-raw" || w == "--json" {
+            if w != "--data-raw" && value.starts_with("@") { fail bad("command", "This command sends a file ($value). Paste what is in the file instead.") }
+            if w == "--json" { json = true }
+            data.push(value)
+        } else if w == "--data-urlencode" {
+            let at: Option<u64> = try value.find("=")
+            match at {
+                .Some(k) => {
+                    let name = value[0..k].clone()
+                    let encoded = percent(value[k + 1..value.len()].clone(), "", false)
+                    data.push(if name.is_empty() { encoded } else { "$name=$encoded" })
+                }
+                .None => {
+                    if value.contains("@") { fail bad("command", "This command sends a file. Paste what is in the file instead.") }
+                    data.push(percent(value, "", false))
+                }
+            }
+        } else if w == "-F" || w == "--form" || w == "--form-string" {
+            fail bad("command", "Uploads made with -F are not converted by this tool yet.")
+        } else {
+            fail bad("command", "This tool does not know the option $w, so it cannot convert the command safely.")
+        }
+        continue(i + 2)
+    }
+    if request.url.is_empty() { fail bad("command", "There is no web address in this command.") }
+    if !request.url.contains("://") { request.url = "http://${request.url}" }
+    let body = std.text.join(data, if json { "" } else { "&" })
+    if !data.is_empty() {
+        if as_query {
+            request.url = extended(request.url, [body.clone()])
+        } else {
+            request.body = .Some(body)
+            if json {
+                if !has_header(request.headers, "Content-Type") { request.headers.push(("Content-Type", "application/json")) }
+                if !has_header(request.headers, "Accept") { request.headers.push(("Accept", "application/json")) }
+            } else if !has_header(request.headers, "Content-Type") {
+                request.headers.push(("Content-Type", "application/x-www-form-urlencoded"))
+            }
+        }
+    }
+    if request.method.is_empty() {
+        request.method = if head { "HEAD" } else if request.body.is_some() { "POST" } else { "GET" }
+    }
+    request
+}
+
+priv fn code_string(s: str) -> str {
+    let v: std.json.Value = .Str { value: s.clone() }
+    v.encode()
+}
+
+priv fn shell(s: str) -> str {
+    let safe = !s.is_empty()
+    for i in 0..s.len() { if !(std.text.is_ascii_alnum(s.byte(i)) || has_byte("-_./:=@,+%", s.byte(i))) { safe = false } }
+    if safe { s.clone() } else { "'${s.replace("'", "'\\''")}'" }
+}
+
+/// One entry per header name: repeated ones are joined, as a server would read them.
+priv fn merged(headers: [(str, str)]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for h in headers {
+        let found = false
+        for o in mut out {
+            if std.text.lower(o.0) == std.text.lower(h.0) {
+                let sep = if std.text.lower(h.0) == "cookie" { "; " } else { ", " }
+                o.1 = "${o.1}$sep${h.1}"
+                found = true
+            }
+        }
+        if !found { out.push((h.0.clone(), h.1.clone())) }
+    }
+    out
+}
+
+priv fn split_user(user: str) -> (str, str) {
+    match try user.find(":") {
+        .Ok(at) => (user[0..at].clone(), user[at + 1..user.len()].clone())
+        .Err(_) => (user.clone(), "")
+    }
+}
+
+priv fn as_curl(r: Request) -> str {
+    let lines: Vec<str> = []
+    let first = "curl"
+    if r.method == "HEAD" { first.push(" --head") }
+    else if !(r.method == "GET" && r.body.is_none()) && !(r.method == "POST" && r.body.is_some()) { first.push(" -X ${shell(r.method)}") }
+    lines.push("$first ${shell(r.url)}")
+    for h in r.headers { let value = "${h.0}: ${h.1}"
+        lines.push("-H ${shell(value)}") }
+    if r.user is .Some(u) { lines.push("-u ${shell(u)}") }
+    if r.body is .Some(b) { lines.push("--data-raw ${shell(b)}") }
+    if r.insecure { lines.push("-k") }
+    if r.follow { lines.push("-L") }
+    std.text.join(lines, " \\\n  ")
+}
+
+priv fn js_object(headers: [(str, str)], pad: str) -> str {
+    std.text.join(["$pad${code_string(h.0)}: ${code_string(h.1)}" for h in headers], ",\n")
+}
+
+priv fn as_fetch(r: Request) -> str {
+    let headers = merged(r.headers.view_of())
+    let parts: Vec<str> = []
+    if r.method != "GET" { parts.push("  method: ${code_string(r.method)}") }
+    let lines: Vec<str> = []
+    if r.user is .Some(u) { lines.push("    \"Authorization\": \"Basic \" + btoa(${code_string(u)})") }
+    for h in headers { lines.push("    ${code_string(h.0)}: ${code_string(h.1)}") }
+    if !lines.is_empty() { parts.push("  headers: {\n${std.text.join(lines, ",\n")}\n  }") }
+    if r.body is .Some(b) { parts.push("  body: ${code_string(b)}") }
+    let options = if parts.is_empty() { "" } else { ", {\n${std.text.join(parts, ",\n")}\n}" }
+    let read = if r.method == "HEAD" { "console.log(response.status, Object.fromEntries(response.headers));" } else { "console.log(response.status, await response.text());" }
+    "const response = await fetch(${code_string(r.url)}$options);\n$read"
+}
+
+priv fn as_axios(r: Request) -> str {
+    let parts: Vec<str> = []
+    parts.push("  method: ${code_string(std.text.lower(r.method))}")
+    parts.push("  url: ${code_string(r.url)}")
+    let headers = merged(r.headers.view_of())
+    if !headers.is_empty() { parts.push("  headers: {\n${js_object(headers.view_of(), "    ")}\n  }") }
+    if r.user is .Some(u) {
+        let (name, password) = split_user(u)
+        parts.push("  auth: { username: ${code_string(name)}, password: ${code_string(password)} }")
+    }
+    if r.body is .Some(b) { parts.push("  data: ${code_string(b)}") }
+    if !r.follow { parts.push("  maxRedirects: 0") }
+    if r.insecure { parts.push("  httpsAgent: new https.Agent({ rejectUnauthorized: false })") }
+    let https = if r.insecure { "import https from \"node:https\";\n" } else { "" }
+    "import axios from \"axios\";\n$https\nconst response = await axios({\n${std.text.join(parts, ",\n")}\n});\nconsole.log(response.status, response.data);"
+}
+
+priv fn as_python(r: Request) -> str {
+    let parts: Vec<str> = []
+    parts.push("    ${code_string(r.method)}")
+    parts.push("    ${code_string(r.url)}")
+    let before = ""
+    let headers = merged(r.headers.view_of())
+    if !headers.is_empty() {
+        before = "headers = {\n${js_object(headers.view_of(), "    ")}\n}\n\n"
+        parts.push("    headers=headers")
+    }
+    if r.user is .Some(u) {
+        let (name, password) = split_user(u)
+        parts.push("    auth=(${code_string(name)}, ${code_string(password)})")
+    }
+    // Text is sent as UTF-8, as curl would.
+    if r.body is .Some(b) { parts.push("    data=${code_string(b)}.encode()") }
+    if r.insecure { parts.push("    verify=False") }
+    parts.push("    allow_redirects=${if r.follow { "True" } else { "False" }}")
+    "import requests\n\n${before}response = requests.request(\n${std.text.join(parts, ",\n")},\n)\nprint(response.status_code, response.text)"
+}
+
+priv fn as_go(r: Request) -> str {
+    let imports: Vec<str> = []
+    if r.insecure { imports.push("\"crypto/tls\"") }
+    imports.push("\"fmt\"")
+    imports.push("\"io\"")
+    imports.push("\"net/http\"")
+    if r.body.is_some() { imports.push("\"strings\"") }
+    let code: Vec<str> = []
+    let body = "nil"
+    if r.body is .Some(b) {
+        code.push("body := strings.NewReader(${code_string(b)})")
+        body = "body"
+    }
+    code.push("req, err := http.NewRequest(${code_string(r.method)}, ${code_string(r.url)}, $body)")
+    code.push("if err != nil {\n\t\tpanic(err)\n\t}")
+    for h in r.headers {
+        // Go takes the Host header from the request itself.
+        if std.text.lower(h.0) == "host" { code.push("req.Host = ${code_string(h.1)}") }
+        else { code.push("req.Header.Add(${code_string(h.0)}, ${code_string(h.1)})") }
+    }
+    if r.user is .Some(u) {
+        let (name, password) = split_user(u)
+        code.push("req.SetBasicAuth(${code_string(name)}, ${code_string(password)})")
+    }
+    let settings: Vec<str> = []
+    if r.insecure { settings.push("\t\tTransport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},") }
+    if !r.follow { settings.push("\t\tCheckRedirect: func(*http.Request, []*http.Request) error {\n\t\t\treturn http.ErrUseLastResponse\n\t\t},") }
+    code.push(if settings.is_empty() { "client := &http.Client{}" } else { "client := &http.Client{\n${std.text.join(settings, "\n")}\n\t}" })
+    code.push("res, err := client.Do(req)")
+    code.push("if err != nil {\n\t\tpanic(err)\n\t}")
+    code.push("defer res.Body.Close()")
+    code.push("text, err := io.ReadAll(res.Body)")
+    code.push("if err != nil {\n\t\tpanic(err)\n\t}")
+    code.push("fmt.Println(res.Status, string(text))")
+    "package main\n\nimport (\n${std.text.join(["\t$i" for i in imports], "\n")}\n)\n\nfunc main() {\n${std.text.join(["\t$c" for c in code], "\n")}\n}"
+}
+
+priv fn as_httpie(r: Request) -> str {
+    let parts: Vec<str> = []
+    parts.push("http")
+    if r.insecure { parts.push("--verify=no") }
+    if r.follow { parts.push("--follow") }
+    if r.user is .Some(u) { parts.push("-a ${shell(u)}") }
+    if r.body is .Some(b) { parts.push("--raw ${shell(b)}") }
+    parts.push("${shell(r.method)} ${shell(r.url)}")
+    for h in merged(r.headers.view_of()) {
+        let item = "${h.0}:${h.1}"
+        parts.push(shell(item))
+    }
+    std.text.join(parts, " \\\n  ")
+}
+
+priv fn written_as(r: Request, to: str) -> complete_blood_work.kit.Out {
+    let code = if to == "curl" { as_curl(r) }
+        else if to == "JavaScript fetch" { as_fetch(r) }
+        else if to == "Python requests" { as_python(r) }
+        else if to == "Go" { as_go(r) }
+        else if to == "Axios" { as_axios(r) }
+        else { as_httpie(r) }
+    let out = complete_blood_work.kit.text(code)
+    let notes = [n.clone() for n in r.notes]
+    if r.insecure { notes.push("The command had -k, which skips the check that you reached the real server. Only do that with a test server of your own.") }
+    if to == "JavaScript fetch" {
+        if r.insecure { notes.push("fetch cannot skip certificate checks, so -k was left out.") }
+        if !r.follow { notes.push("fetch follows redirects, and curl without -L does not.") }
+        if r.body.is_some() && (r.method == "GET" || r.method == "HEAD") { notes.push("fetch refuses a body on $${r.method}.") }
+    }
+    out.note = std.text.join(notes, " ")
+    out
+}
+
+priv fn curl_convert(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let request = read_curl(a.get("command"))?
+    written_as(request, a.get("to"))
+}
+
+priv fn curl_generator(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let url = a.get("url").trim().clone()
+    if !url.contains("://") { fail bad("url", "Start the address with https://") }
+    let headers: Vec<(str, str)> = []
+    for line in a.lines("headers") {
+        if line.trim().is_empty() { continue }
+        let .Ok(colon) = try line.find(":") else { fail bad("headers", "Write each header as Name: value.") }
+        headers.push((line[0..colon].trim().clone(), line[colon + 1..line.len()].trim().clone()))
+    }
+    let body = a.get("body")
+    let method = a.get("method")
+    if !body.is_empty() && !has_header(headers, "Content-Type") {
+        let start = body.trim()
+        headers.push(("Content-Type", if start.starts_with("{") || start.starts_with("[") { "application/json" } else { "application/x-www-form-urlencoded" }))
+    }
+    let request = Request { method, url, headers, body: if body.is_empty() { .None } else { .Some(body) }, user: .None, insecure: false, follow: true, notes: [] }
+    written_as(request, a.get("to"))
+}
