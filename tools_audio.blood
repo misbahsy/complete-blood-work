@@ -275,7 +275,7 @@ pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.
             send("audio.metronome", a, [])?
         }
         "silent-audio" => {
-            within(a, "seconds", 0.1, 14400.0)?
+            within(a, "seconds", 0.1, 10800.0)?
             send("audio.silence", a, [])?
         }
         "text-to-speech" => send("audio.speak", a, [])?
@@ -285,6 +285,6 @@ pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.
 }
 
 priv fn made_sound(a: complete_blood_work.kit.Args) fails { complete_blood_work.kit.Problem } {
-    within(a, "seconds", 0.1, 14400.0)?
+    within(a, "seconds", 0.1, 10800.0)?
     within(a, "level", -60.0, 0.0)?
 }

@@ -472,10 +472,16 @@ static CbwPlan *plan_for(AVURLAsset *asset) {
 
 #pragma mark - Saving
 
+// Where to write before the file gets its name. It sits in a hidden folder of its own, because ImageIO and
+// AVFoundation put scratch files next to what they write: a cancelled job removes the folder with all of them.
 static NSString *temp_for(NSString *path, NSString *ending, NSString **why) {
-    NSString *temp = cbw_kit_temp(path.stringByDeletingLastPathComponent, ending);
-    if (!temp) *why = @"Nothing can be saved next to that file. Copy it to another folder, such as Downloads, and try again.";
-    return temp;
+    NSString *room = cbw_kit_temp(path.stringByDeletingLastPathComponent, @"d");
+    if (!room || mkdir(room.fileSystemRepresentation, 0755)) {
+        *why = @"Nothing can be saved next to that file. Copy it to another folder, such as Downloads, and try again.";
+        return nil;
+    }
+    if (!ending.length) return room; // For a tool that makes a whole folder
+    return [room stringByAppendingPathComponent:[@"new." stringByAppendingString:ending]];
 }
 
 static NSDictionary *placed(NSString *temp, NSString *path, NSString *name, NSString *ending, NSString *note, NSString **why) {
@@ -732,16 +738,18 @@ static NSDictionary *frames(AVURLAsset *asset, NSString *path, NSDictionary *arg
     }
     double count = floor((total - 0.001) / every) + 1;
     if (count > 2000) FAIL(@"That would be %.0f pictures. Choose more seconds between them.", count);
-    NSString *dir = temp_for(path, @"d", why);
+    NSString *dir = temp_for(path, @"", why);
     if (!dir) return nil;
-    if (mkdir(dir.fileSystemRepresentation, 0755)) FAIL(@"A folder for the pictures could not be made.");
-    for (int i = 0; i < (int)count; i++) @autoreleasepool {
+    BOOL saved_all = YES;
+    for (int i = 0; i < (int)count && saved_all; i++) @autoreleasepool {
         CGImageRef image = new_picture(g, i * every, total);
         BOOL ok = image && write_picture(image, [dir stringByAppendingFormat:@"/frame %04d.%@", i + 1, ending], png);
         CGImageRelease(image);
-        if (!ok) FAIL(@"A picture could not be saved. The video may be damaged, or the disk full.");
+        saved_all = ok;
         cbw_kit_progress((i + 1) / count);
     }
+    // Said out here: a message made inside the pool would be freed with it.
+    if (!saved_all) FAIL(@"A picture could not be saved. The video may be damaged, or the disk full.");
     return placed(dir, path, stem(path, @"frames"), @"", [NSString stringWithFormat:@"%.0f pictures.", count], why);
 }
 
@@ -775,16 +783,18 @@ static NSDictionary *sheet(AVURLAsset *asset, NSString *path, NSDictionary *args
     CGContextSetRGBFillColor(c, 0.08, 0.08, 0.09, 1);
     CGContextFillRect(c, CGRectMake(0, 0, w, h));
     AVAssetImageGenerator *g = grabber(asset, MAX(cw, ch));
-    for (int i = 0; i < n; i++) @autoreleasepool {
+    BOOL read_all = YES;
+    for (int i = 0; i < n && read_all; i++) @autoreleasepool {
         double t = total * (i + 0.5) / n;
         CGImageRef image = new_picture(g, t, total);
-        if (!image) { CGContextRelease(c); FAIL(@"A picture could not be read. The video may be damaged."); }
+        if (!image) { read_all = NO; break; }
         double x = gap + (i % across) * (cw + gap), y = h - (i / across + 1) * (ch + gap);
         CGContextDrawImage(c, CGRectMake(x, y, cw, ch), image);
         CGImageRelease(image);
         write_words(c, clock_words(t), x + 6, y + 6, 14);
         cbw_kit_progress((i + 1.0) / n);
     }
+    if (!read_all) { CGContextRelease(c); FAIL(@"A picture could not be read. The video may be damaged."); }
     CGImageRef made = CGBitmapContextCreateImage(c);
     CGContextRelease(c);
     NSString *temp = temp_for(path, @"jpg", why);
@@ -812,9 +822,10 @@ static NSDictionary *to_gif(AVURLAsset *asset, NSString *path, NSDictionary *arg
     if (!to) FAIL(@"The GIF could not be created.");
     CGImageDestinationSetProperties(to, (__bridge CFDictionaryRef)@{(id)kCGImagePropertyGIFDictionary: @{(id)kCGImagePropertyGIFLoopCount: @0}});
     AVAssetImageGenerator *g = grabber(asset, MAX(w, h));
-    for (int i = 0; i < n; i++) @autoreleasepool {
+    BOOL read_all = YES;
+    for (int i = 0; i < n && read_all; i++) @autoreleasepool {
         CGImageRef image = new_picture(g, from + i / fps, total);
-        if (!image) { CFRelease(to); FAIL(@"A picture could not be read. The video may be damaged."); }
+        if (!image) { read_all = NO; break; }
         // Delays are whole hundredths of a second; rounding the running total keeps the length right.
         double delay = (llround((i + 1) * 100 / fps) - llround(i * 100 / fps)) / 100.0;
         CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)@{(id)kCGImagePropertyGIFDictionary:
@@ -822,6 +833,7 @@ static NSDictionary *to_gif(AVURLAsset *asset, NSString *path, NSDictionary *arg
         CGImageRelease(image);
         cbw_kit_progress(0.9 * (i + 1) / n);
     }
+    if (!read_all) { CFRelease(to); FAIL(@"A picture could not be read. The video may be damaged."); }
     BOOL ok = CGImageDestinationFinalize(to);
     CFRelease(to);
     if (!ok) FAIL(@"The GIF could not be saved.");
@@ -835,23 +847,24 @@ static NSDictionary *gif_frames(NSString *path, NSString **why) {
         if (from) CFRelease(from);
         FAIL(@"\"%@\" is not a GIF this Mac can read.", path.lastPathComponent);
     }
-    NSString *dir = temp_for(path, @"d", why);
-    if (!dir || mkdir(dir.fileSystemRepresentation, 0755)) {
+    NSString *dir = temp_for(path, @"", why);
+    if (!dir) {
         CFRelease(from);
-        if (dir) *why = @"A folder for the pictures could not be made.";
         return nil;
     }
     double total = 0;
-    for (size_t i = 0; i < n; i++) @autoreleasepool {
+    size_t unread = 0; // The first picture that failed, counted from 1
+    for (size_t i = 0; i < n && !unread; i++) @autoreleasepool {
         NSDictionary *about = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(from, i, NULL));
         total += [about[(id)kCGImagePropertyGIFDictionary][(id)kCGImagePropertyGIFUnclampedDelayTime] doubleValue];
         CGImageRef image = CGImageSourceCreateImageAtIndex(from, i, NULL);
         BOOL ok = image && write_picture(image, [dir stringByAppendingFormat:@"/frame %04zu.png", i + 1], YES);
         CGImageRelease(image);
-        if (!ok) { CFRelease(from); FAIL(@"Picture %zu of the GIF could not be read.", i + 1); }
+        if (!ok) unread = i + 1;
         cbw_kit_progress((i + 1.0) / n);
     }
     CFRelease(from);
+    if (unread) FAIL(@"Picture %zu of the GIF could not be read.", unread);
     return placed(dir, path, stem(path, @"frames"), @"", [NSString stringWithFormat:@"%zu pictures, %.2f seconds in all.", n, total], why);
 }
 

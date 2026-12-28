@@ -5,6 +5,7 @@
 #import <ImageIO/ImageIO.h>
 #import <Speech/Speech.h>
 #include <libproc.h>
+#include <sys/stat.h>
 #include "kit_mac.h"
 
 // The blocking forms of these readers are what a one-job helper wants.
@@ -513,9 +514,11 @@ static NSDictionary *join(NSDictionary *args, NSString **why) {
     size_t size = channels * sizeof(float), over = (size_t)llround(cross * rate) * size;
     return make(paths[0], @"joined", format, rate, rate, channels, note, ^BOOL(CbwWriter *w, NSString **w_why) {
         NSMutableData *kept = [NSMutableData data]; // The end of the last one, waiting for the start of the next
-        for (NSUInteger f = 0; f < paths.count; f++) @autoreleasepool {
-            CbwSound *s = [CbwSound open:paths[f] track:0 channels:channels rate:rate why:w_why];
-            if (!s) return NO;
+        NSString *problem = nil; // Outlives each file's pool, which would free a message made inside it
+        for (NSUInteger f = 0; f < paths.count && !problem; f++) @autoreleasepool {
+            NSString *said = nil;
+            CbwSound *s = [CbwSound open:paths[f] track:0 channels:channels rate:rate why:&said];
+            if (!s) { problem = said; break; }
             if (f && gap > 0) {
                 NSMutableData *quiet = [NSMutableData dataWithLength:CHUNK * size];
                 for (long long left = llround(gap * rate); left > 0; left -= CHUNK) [w write:quiet.bytes frames:(size_t)MIN(left, CHUNK)];
@@ -551,8 +554,9 @@ static NSDictionary *join(NSDictionary *args, NSString **why) {
                 if (head.length >= before.length) blend();
             });
             if (!mixed) blend();
-            if (!sound_ok(s, w_why)) return NO;
+            if (!sound_ok(s, &said)) problem = said;
         }
+        if (problem) { *w_why = problem; return NO; }
         [w write:kept.bytes frames:kept.length / size];
         return YES;
     }, why);
@@ -643,7 +647,9 @@ static CGContextRef new_canvas(size_t w, size_t h) {
 // Saves the picture and releases the canvas.
 static NSDictionary *save_picture(CGContextRef c, NSString *path, NSString *extra, NSString **why) {
     NSString *folder = out_folder(path, why);
-    NSString *temp = folder ? cbw_kit_temp(folder, @"png") : nil;
+    // ImageIO puts a scratch file next to what it writes, so it gets a folder that a cancelled job removes whole.
+    NSString *room = folder ? cbw_kit_temp(folder, @"d") : nil;
+    NSString *temp = room && !mkdir(room.fileSystemRepresentation, 0755) ? [room stringByAppendingPathComponent:@"new.png"] : nil;
     CGImageRef image = CGBitmapContextCreateImage(c);
     CGContextRelease(c);
     BOOL ok = NO;
@@ -808,12 +814,18 @@ static uint64_t next_random(uint64_t *seed) {
     return *seed;
 }
 
+// The longest sound that is made: three hours, which still fits in a WAV file at 24 bits.
+#define LONGEST (3 * 3600 * 48000LL)
+
+static BOOL within(double v, double low, double high) { return isfinite(v) && v >= low && v <= high; }
+
 // Writes `frames` frames that `at` works out one by one.
 static NSDictionary *generate(NSDictionary *args, NSString *name, int channels, long long frames, void (^at)(long long i, float *out), NSString **why) {
     double rate = 48000;
     NSString *folder = chosen_folder(args, why), *format = str(args, @"format");
     if (!folder) return nil;
     if (frames < 1) FAIL(@"Choose a longer time.");
+    if (frames > LONGEST) FAIL(@"That would be %.1f hours of sound. Choose 3 hours or less.", frames / rate / 3600);
     NSString *temp = cbw_kit_temp(folder, ending_of(format));
     CbwWriter *w = temp ? [CbwWriter to:temp format:format rate:rate heard:rate channels:channels why:why] : nil;
     if (!w) return nil;
@@ -832,7 +844,21 @@ static NSDictionary *generate(NSDictionary *args, NSString *name, int channels, 
 
 static NSDictionary *tone(NSString *job, NSDictionary *args, NSString **why) {
     const double rate = 48000;
-    double seconds = num(args, @"seconds"), level = pow(10, num(args, @"level") / 20);
+    // Nothing here trusts the caller: each number a job uses is checked before it is used.
+    NSDictionary<NSString *, NSArray<NSArray *> *> *ranges = @{
+        @"tone": @[@[@"hz", @1, @22000], @[@"seconds", @0.1, @10800], @[@"level", @-60, @0]],
+        @"binaural": @[@[@"hz", @40, @1500], @[@"beat", @0.5, @40], @[@"seconds", @0.1, @10800], @[@"level", @-60, @0]],
+        @"sweep": @[@[@"from", @1, @22000], @[@"to", @1, @22000], @[@"seconds", @0.1, @10800], @[@"level", @-60, @0]],
+        @"noise": @[@[@"seconds", @0.1, @10800], @[@"level", @-60, @0]],
+        @"silence": @[@[@"seconds", @0.1, @10800]],
+        @"keypad": @[@[@"ms", @40, @2000], @[@"pause", @0, @2000]],
+        @"metronome": @[@[@"bpm", @30, @260], @[@"beats", @1, @16], @[@"bars", @1, @2000]]};
+    for (NSArray *range in ranges[job]) {
+        if (!within(num(args, range[0]), [range[1] doubleValue], [range[2] doubleValue]))
+            FAIL(@"\"%@\" has to be a number from %@ to %@.", range[0], range[1], range[2]);
+    }
+    double seconds = [job isEqual:@"keypad"] || [job isEqual:@"metronome"] ? 0 : num(args, @"seconds"),
+           level = [job isEqual:@"silence"] || [job isEqual:@"keypad"] || [job isEqual:@"metronome"] ? 0 : pow(10, num(args, @"level") / 20);
     long long frames = llround(seconds * rate), edge = MIN(480, frames / 2);
     // A short rise and fall, so that the start and end do not click.
     double (^ramp)(long long) = ^(long long i) { return edge ? MIN(1.0, (double)MIN(i, frames - 1 - i) / edge) : 1.0; };
@@ -1013,7 +1039,8 @@ static NSDictionary *transcribe(NSString *path, NSDictionary *args, NSString **w
     NSMutableData *room = [NSMutableData dataWithLength:piece * sizeof(float)];
     float *x = room.mutableBytes;
     double done_seconds = 0;
-    for (BOOL end = NO; !end || have;) @autoreleasepool {
+    NSString *problem = nil; // Outlives each piece's pool, which would free a message made inside it
+    for (BOOL end = NO; !problem && (!end || have);) @autoreleasepool {
         if (!end) {
             have += [s read:x + have max:piece - have];
             end = have < piece;
@@ -1055,11 +1082,15 @@ static NSDictionary *transcribe(NSString *path, NSDictionary *args, NSString **w
         [request endAudio];
         if (dispatch_semaphore_wait(ended, dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_SEC))) {
             [task cancel];
-            FAIL(@"Speech recognition stopped answering. Try again.");
+            problem = @"Speech recognition stopped answering. Try again.";
+            break;
         }
         @synchronized (stretches) {
             // "No speech" for a quiet piece is not a failure.
-            if (failure && !stretches.count && failure.code != 1110) FAIL(@"The speech could not be turned into text. %@", failure.localizedDescription);
+            if (failure && !stretches.count && failure.code != 1110) {
+                problem = [NSString stringWithFormat:@"The speech could not be turned into text. %@", failure.localizedDescription];
+                break;
+            }
             for (NSNumber *k in [stretches.allKeys sortedArrayUsingSelector:@selector(compare:)]) [heard addObject:stretches[k]];
         }
         memmove(x, x + cut, (have - cut) * sizeof(float));
@@ -1067,6 +1098,7 @@ static NSDictionary *transcribe(NSString *path, NSDictionary *args, NSString **w
         done_seconds += cut / 16000.0;
         cbw_kit_progress(MIN(0.99, done_seconds / MAX(1, s->length)));
     }
+    if (problem) FAIL(@"%@", problem);
     if (!sound_ok(s, why)) return nil;
     NSString *words = [heard componentsJoinedByString:@" "];
     if (!words.length) return @{@"answer": @"No speech was heard"};

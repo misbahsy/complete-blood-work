@@ -209,6 +209,8 @@ test "made sounds, pictures of sound, details and bad input" {
         assert hertz(white, 0.0, 1.0, 48000.0) > 9000.0 && hertz(brown, 0.0, 1.0, 48000.0) < 3000.0
         assert peak(samples(done("silent-audio", [("folder", d.clone()), ("seconds", "1")]))?, 0.0, 1.0, 48000.0) == 0.0
 
+        // More sound than one file should hold is refused before anything is written.
+        assert said("metronome-track", [("folder", d.clone()), ("bpm", "30"), ("beats", "16"), ("bars", "2000")]).contains("3 hours or less")
         assert said("tone-generator", [("folder", d.clone()), ("hz", "0")]).contains("from 1 to 22,000")
         assert said("tone-generator", [("folder", "$d/nowhere")]).contains("Choose another")
         assert said("sound-details", [("file", "$d/none.wav")]).contains("could not be opened")
