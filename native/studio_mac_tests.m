@@ -1048,8 +1048,58 @@ static dispatch_source_t watch_memory(void) {
     return t;
 }
 
-// "speed": 1080p, 1440p and 4K from a 2880x1800 screen. "long": an hour, for memory and opening time.
+// A sample export and some of its frames, to look at.
+static void samples(NSString *dir) {
+    NSString *folder = [dir stringByAppendingPathComponent:@"look.cbwrec"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    if (![NSFileManager.defaultManager fileExistsAtPath:folder]) write_fixture(folder, 8, 2880, 1800, 30, NO);
+    open_folder(folder);
+    wait_for(@"opened", 60);
+    NSArray *cuts = @[@[@0, @8]];
+    NSMutableDictionary *look = rich_look(1920, 1080, 60, cuts);
+    NSMutableData *rows = rich_rows(cuts, 60);
+    CHECK(set(look, rows.bytes, rows.length / sizeof(float)) == 1);
+    NSString *out = [dir stringByAppendingPathComponent:@"sample.mp4"];
+    export_to(out, 0);
+    NSDictionary *done = wait_for(@"exported", 60);
+    printf("%s\n", [done[@"path"] UTF8String]);
+    double at_times[] = {1.0, 4.45, 5.3};
+    for (int i = 0; i < 3; i++) {
+        Shot p = film_frame(done[@"path"], at_times[i]);
+        save_png(p, [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"frame%d.png", i + 1]]);
+        free(p.p);
+    }
+    // Every pointer shape, large, on a tall film with a plain wide card.
+    look = rich_look(1080, 1920, 30, cuts);
+    float row[CBW_STUDIO_ROW];
+    plain_row(row, 1);
+    row[1] = 3;
+    row[12] = 0.5f;
+    row[13] = 0.82f;
+    row[14] = 0.22f;
+    row[15] = 0.8f;
+    row[16] = 0.25f;
+    row[17] = 1;
+    Shot tall = draw_row(look, row);
+    save_png(tall, [dir stringByAppendingPathComponent:@"tall.png"]);
+    free(tall.p);
+    CIImage *sheet = [[CIImage imageWithColor:ci_color(0xd8d8de, 1)] imageByCroppingToRect:CGRectMake(0, 0, 700, 100)];
+    for (NSUInteger i = 0; i < 7; i++) {
+        CBWCursor *c = g_rec.cursors[i];
+        double k = 2.0 / c.perPoint * 1.6;
+        CIImage *p = resampled(c.image, k, k);
+        sheet = over(moved(p, 30 + i * 100.0, 50 - p.extent.size.height / 2), sheet);
+    }
+    CGImageRef image = [ci_context() createCGImage:sheet fromRect:CGRectMake(0, 0, 700, 100)];
+    Shot s = shot_of(image);
+    save_png(s, [dir stringByAppendingPathComponent:@"pointers.png"]);
+    free(s.p);
+    CGImageRelease(image);
+}
+
+// "speed": 1080p, 1440p and 4K from a 2880x1800 screen. "long": an hour, for memory and opening time. "look": samples.
 static void bench(NSString *dir, NSString *what) {
+    if ([what isEqual:@"look"]) return samples(dir);
     BOOL hour = [what isEqual:@"long"];
     NSString *folder = [dir stringByAppendingPathComponent:hour ? @"hour.cbwrec" : @"big.cbwrec"];
     double seconds = hour ? 3600 : 20;
