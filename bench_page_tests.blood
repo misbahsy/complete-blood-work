@@ -61,3 +61,18 @@ test "files dropped on a tool join the ones that are there" {
     let t = tool_page_for("tip")
     assert !take_files(mut t, ["/a"])
 }
+
+test "every big text field has a box, and a mistake opens the tab it is on" {
+    let all = complete_blood_work.registry.all()
+    for tool in all {
+        let big: u64 = 0
+        for f in tool.fields { if f.kind == .Area { big += 1 } }
+        assert big <= ANSWER_BOX
+    }
+    let s = tool_page_for("invoice")
+    assert box_place(s, 0).is_some() && box_place(s, 3).is_some()
+    tell_bench(mut s, .Done("{\"token\":${s.bench.token},\"reply\":{\"error\":\"Tax has to be a number.\",\"field\":\"tax\"}}"))
+    assert s.bench.options && box_place(s, 0).is_none()
+    tell_bench(mut s, .Done("{\"token\":${s.bench.token},\"reply\":{\"error\":\"Add an item.\",\"field\":\"items\"}}"))
+    assert !s.bench.options && box_place(s, 0).is_some()
+}

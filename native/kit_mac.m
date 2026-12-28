@@ -224,7 +224,7 @@ uint64_t cbw_task_take_result(uint8_t *out, uint64_t cap) {
 - (void)textDidChange:(NSNotification *)note { (void)note; cbw_shell_send_event(CBW_EV_BOX); }
 @end
 
-#define BOXES 4
+#define BOXES 6 // Five to type in and one for the answer
 static CbwBox *g_boxes[BOXES];
 
 static CbwBox *box_at(uint32_t i) {

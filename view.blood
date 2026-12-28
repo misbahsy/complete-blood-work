@@ -110,14 +110,19 @@ priv fn sidebar(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
             for tool in s.tools {
                 if complete_blood_work.catalog.is_studio(tool.id) { nav(s, tool.name, symbol(tool.id), color(tool.id), .Tool(tool.id), t, mut v) }
             }
-            let line = v.style(ui.Style { bg: .Some(t.border) })
-            v.col("line", ui.Box { pad: ui.Insets.xy(8.0, 7.0) }) { mut v => v.rect("rule", ui.Box { h: .Fixed(1.0), style: line }) }
+            line("line", t, mut v)
             for g in complete_blood_work.kit.GROUPS {
                 if count(s, g) > 0 { nav(s, g.label(), g.symbol(), g.color(), .Group(g), t, mut v) }
             }
         }
+        line("bottom", t, mut v)
         nav(s, "Settings", "gearshape.fill", GRAY, .Settings, t, mut v)
     }
+}
+
+priv fn line(key: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(t.border) })
+    v.col(key, ui.Box { pad: ui.Insets.xy(8.0, 7.0) }) { mut v => v.rect("rule", ui.Box { h: .Fixed(1.0), style: st }) }
 }
 
 priv fn nav(s: State, name: str, icon: str, tint: u32, page: Page, t: ui.Theme, mut v: ui.View<Msg>) {

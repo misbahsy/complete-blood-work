@@ -13,6 +13,8 @@ pub enum BenchJob {
 pub enum BenchMsg {
     Open(u64)
     Set { at: u64, text: str }
+    /// Opens the tab with the smaller fields, or the one with the text boxes.
+    Options(bool)
     /// A text box changed.
     Typed { box: u64, text: str }
     /// Opens or closes a field's menu.
@@ -41,10 +43,12 @@ pub struct Bench {
     pub token: u64 = 0
     pub menu: Option<u64> = .None
     pub back: Page = .Home
+    /// The tab with the smaller fields is open, on a page that has tabs.
+    pub options: bool = false
 }
 
 /// The text box that shows long answers. The ones before it are for typing.
-pub const ANSWER_BOX: u64 = 2
+pub const ANSWER_BOX: u64 = 5
 
 @derive(std.Json)
 priv struct Reply {
@@ -67,12 +71,15 @@ priv struct Body {
 
 pub fn spec(s: State) -> complete_blood_work.kit.Spec { s.all[s.bench.tool].clone() }
 
-/// The fields shown as big text boxes, at most two of them.
+/// The fields shown as big text boxes.
 pub fn areas(tool: complete_blood_work.kit.Spec) -> Vec<u64> {
     let out: Vec<u64> = []
     for i in 0..tool.fields.len() { if tool.fields[i].kind == .Area && out.len() < ANSWER_BOX { out.push(i) } }
     out
 }
+
+/// With this many big text boxes there is no room for the other fields, so those get a tab of their own.
+priv fn has_tabs(tool: complete_blood_work.kit.Spec) -> bool { areas(tool).len() > 2 }
 
 pub fn open_tool(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     let tool = s.all[i].clone()
@@ -90,6 +97,7 @@ pub fn open_tool(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     fill_boxes(mut s)
     run_if_instant(mut s)
     for f in tool.fields {
+        if has_tabs(tool) { break }
         if f.kind == .Line || f.kind == .Number || f.kind == .Secret {
             cmds.focus(field_id(f.key))
             break
@@ -149,6 +157,7 @@ pub fn update_bench(mut s: State, move msg: BenchMsg, mut cmds: ui.Cmds<Msg>) {
             s.bench.values[at] = text
             run_if_instant(mut s)
         }
+        .Options(on) => s.bench.options = on
         .Typed { box, text } => {
             let shown = areas(spec(s))
             if box < shown.len() { update_bench(mut s, .Set { at: shown[box], text }, mut cmds) }
@@ -185,6 +194,8 @@ priv fn finished(mut s: State, json: str) {
     s.bench.problem = r.reply.error.clone()
     if !r.reply.error.is_empty() {
         s.bench.out = .None
+        let tool = spec(s)
+        for f in tool.fields { if f.key == r.reply.field { s.bench.options = f.kind != .Area } }
         return
     }
     let b = r.reply.clone()
@@ -211,7 +222,7 @@ pub fn box_place(s: State, box: u64) -> Option<ui.Id> {
         let .Some(o) = s.bench.out else { return .None }
         return if o.text.is_empty() { .None } else { .Some(bench_id().child("result").child("text")) }
     }
-    if box < areas(spec(s)).len() { .Some(bench_id().child("areas").child("area$box").child("box")) } else { .None }
+    if box < areas(spec(s)).len() && !(has_tabs(spec(s)) && s.bench.options) { .Some(bench_id().child("areas").child("row${box / 2}").child("area$box").child("box")) } else { .None }
 }
 
 // The page
@@ -234,15 +245,21 @@ priv fn bench_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "back", if s.bench.back is .Group(g) { "‹ ${g.label()}" } else { "‹ Back" }, ui.kit.ButtonStyle { size: .Sm }, theme(s), .Escape)
     }
     v.col("bench", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
-        fields(s, tool, t, mut v)
         let big = areas(tool)
-        if !big.is_empty() {
-            v.row("areas", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
-                for n in 0..big.len() {
-                    let f = tool.fields[big[n]]
-                    v.col("area$n", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
-                        v.text("label", f.label, ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM))
-                        v.col("box", ui.Box { h: .Fill, style: boxed(t, false, mut v) }) { _v => }
+        let tabs = has_tabs(tool)
+        if tabs { ui.kit.segments(mut v, "tabs", ["Text", "Options"], if s.bench.options { 1 } else { 0 }, 220.0, theme(s)) { n => Msg.Bench(.Options(n == 1)) } }
+        if !tabs || s.bench.options { fields(s, tool, t, mut v) }
+        if !big.is_empty() && !(tabs && s.bench.options) {
+            v.col("areas", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+                for row in 0..(big.len() + 1) / 2 {
+                    v.row("row$row", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+                        for n in row * 2..std.num.min<u64>(row * 2 + 2, big.len()) {
+                            let f = tool.fields[big[n]]
+                            v.col("area$n", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+                                v.text("label", if f.optional { "${f.label} (optional)" } else { f.label }, ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM))
+                                v.col("box", ui.Box { h: .Fill, style: boxed(t, false, mut v) }) { _v => }
+                            }
+                        }
                     }
                 }
             }
@@ -260,7 +277,7 @@ priv fn fields(s: State, tool: complete_blood_work.kit.Spec, t: ui.Theme, mut v:
     let rows = (small.len() + 1) / 2
     // Long forms scroll, so that the answer always keeps some room.
     let tall = rows.to_f32() * 72.0
-    let room = std.num.max<f32>(150.0, s.window.h - 420.0)
+    let room = std.num.max<f32>(150.0, s.window.h - if shown.is_empty() || has_tabs(tool) { 300.0 } else { 420.0 })
     v.scroll("fields", ui.Box { h: .Fixed(std.num.min<f32>(tall, room)) }) { mut v =>
         v.grid("grid", ui.Box { gap: 12.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
             for i in small { field(s, tool.fields[i], i, t, mut v) }
