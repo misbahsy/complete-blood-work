@@ -111,6 +111,8 @@ static CVPixelBufferRef new_buffer(CVPixelBufferPoolRef pool) {
 @property double w, h, scale, seconds;
 @property NSURL *screen, *camera;
 @property NSArray<NSURL *> *sounds;          // mic, system; the files may be missing
+@property NSArray<AVURLAsset *> *soundAssets; // Keeps the tracks below alive
+@property NSArray *soundTracks;              // AVAssetTrack or NSNull, in the same order
 @property NSData *screenTimes, *cameraTimes; // double seconds of each frame, sorted
 @property NSData *peaks;                     // float, one per 10 ms
 @property NSArray<CBWCursor *> *cursors;     // By shape number
@@ -797,39 +799,46 @@ static CIImage *ring_image(uint32_t color) {
 
 #pragma mark - Sound
 
+static const double FADE = 0.008; // At every cut, so that there is no click
+
+static CMTimeRange cut_range(NSArray<NSNumber *> *cut) {
+    return CMTimeRangeMake(CMTimeMakeWithSeconds(cut[0].doubleValue, 48000),
+                           CMTimeMakeWithSeconds(cut[1].doubleValue - cut[0].doubleValue, 48000));
+}
+
 // The kept parts of mic and system joined together, for playing and for export. Nil without any sound.
-static AVMutableComposition *soundtrack(CBWRec *rec, CBWDoc *doc, AVMutableAudioMix **mix) {
+// `ramps` asks the mix to fade at the cuts, which is only roughly done; export fades the samples itself.
+static AVMutableComposition *soundtrack(CBWRec *rec, CBWDoc *doc, BOOL ramps, AVMutableAudioMix **mix) {
     AVMutableComposition *all = [AVMutableComposition composition];
     NSMutableArray *levels = [NSMutableArray array];
-    const double fade = 0.008;
     for (NSUInteger source = 0; source < 2; source++) {
         double volume = source ? doc.system : doc.mic;
-        NSURL *url = rec.sounds[source];
-        if (volume <= 0 || ![NSFileManager.defaultManager fileExistsAtPath:url.path]) continue;
-        AVURLAsset *asset = asset_at(url);
-        AVAssetTrack *track = first_track(asset, AVMediaTypeAudio);
-        if (!track) continue;
+        AVAssetTrack *track = rec.soundTracks[source];
+        if (volume <= 0 || (id)track == NSNull.null) continue;
         CMTimeRange whole = track.timeRange;
         // A volume above 1 is a second copy on top, which mixes the same everywhere.
         for (double left = volume; left > 0.001; left -= 1) {
             AVMutableCompositionTrack *into = [all addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
             AVMutableAudioMixInputParameters *level = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:into];
             float gain = (float)MIN(left, 1);
-            double at = 0;
+            CMTime at = CMTimeMake(0, 48000); // Counted in whole samples, so that the fades of two cuts never overlap
             for (NSArray<NSNumber *> *cut in doc.cuts) {
-                double from = cut[0].doubleValue, length = cut[1].doubleValue - from;
-                CMTimeRange wanted = CMTimeRangeMake(CMTimeMakeWithSeconds(from, 48000), CMTimeMakeWithSeconds(length, 48000));
+                CMTimeRange wanted = cut_range(cut);
                 CMTimeRange have = CMTimeRangeGetIntersection(wanted, whole);
                 if (CMTimeGetSeconds(have.duration) > 0.001) {
-                    CMTime start = CMTimeAdd(CMTimeMakeWithSeconds(at, 48000), CMTimeSubtract(have.start, wanted.start));
+                    CMTime start = CMTimeAdd(at, CMTimeSubtract(have.start, wanted.start));
                     [into insertTimeRange:have ofTrack:track atTime:start error:nil];
-                    double edge = MIN(fade, CMTimeGetSeconds(have.duration) / 2);
+                    double edge = MIN(FADE, CMTimeGetSeconds(have.duration) / 2);
                     CMTime e = CMTimeMakeWithSeconds(edge, 48000);
-                    [level setVolumeRampFromStartVolume:0 toEndVolume:gain timeRange:CMTimeRangeMake(start, e)];
-                    [level setVolumeRampFromStartVolume:gain toEndVolume:0
-                        timeRange:CMTimeRangeMake(CMTimeSubtract(CMTimeAdd(start, have.duration), e), e)];
+                    if (ramps) {
+                        [level setVolumeRampFromStartVolume:0 toEndVolume:gain timeRange:CMTimeRangeMake(start, e)];
+                        [level setVolumeRampFromStartVolume:gain toEndVolume:0
+                            timeRange:CMTimeRangeMake(CMTimeSubtract(CMTimeAdd(start, have.duration), e), e)];
+                    } else {
+                        [level setVolume:gain atTime:start];
+                    }
                 }
-                at += length;
+                at = CMTimeAdd(at, wanted.duration);
             }
             [levels addObject:level];
         }
@@ -845,8 +854,9 @@ static AVMutableComposition *soundtrack(CBWRec *rec, CBWDoc *doc, AVMutableAudio
 
 static CBWRec *g_rec;           // Main thread
 static uint64_t g_opening;      // Main thread: counts open and close, so late results are dropped
-static NSLock *g_lock;          // Guards the six below
+static NSLock *g_lock;          // Guards the seven below
 static CBWDoc *g_doc;
+static CBWRec *g_want_rec;      // Whose still is waiting
 static uint64_t g_session;      // Changes when the recording changes
 static BOOL g_want_still, g_draw_queued;
 static uint64_t g_want_frame, g_want_h;
@@ -913,10 +923,11 @@ static BOOL present(CBWRec *rec, CBWDoc *doc, uint64_t session, NSUInteger frame
     return YES;
 }
 
-static void draw_still(CBWRec *rec) {
+static void draw_still(void) {
     @autoreleasepool {
         [g_lock lock];
         BOOL wanted = g_want_still;
+        CBWRec *rec = g_want_rec;
         CBWDoc *doc = g_doc;
         uint64_t session = g_session, frame = g_want_frame, max_h = g_want_h;
         g_want_still = NO;
@@ -934,12 +945,13 @@ void cbw_studio_show(uint64_t frame, uint64_t max_h) {
     // Only one draw waits at a time, and it takes whatever was asked for last.
     [g_lock lock];
     g_want_still = YES;
+    g_want_rec = rec;
     g_want_frame = frame;
     g_want_h = max_h;
     BOOL queue = !g_draw_queued;
     g_draw_queued = YES;
     [g_lock unlock];
-    if (queue) dispatch_async(g_video, ^{ draw_still(rec); });
+    if (queue) dispatch_async(g_video, ^{ draw_still(); });
 }
 
 #pragma mark - Playing
@@ -964,7 +976,7 @@ static void start_clock(CBWRec *rec, CBWDoc *doc, uint64_t session, NSUInteger f
     g_play_h = max_h;
     double from = frame / doc.fps;
     AVMutableAudioMix *mix = nil;
-    AVMutableComposition *sound = soundtrack(rec, doc, &mix);
+    AVMutableComposition *sound = soundtrack(rec, doc, YES, &mix);
     double sound_end = sound ? CMTimeGetSeconds(sound.duration) : 0;
     AVPlayer *player = nil;
     if (sound && from < sound_end - 0.05) {
@@ -1125,11 +1137,18 @@ static CBWRec *load(NSString *folder, NSDictionary **info_out, NSString **why) {
         if (rec.cameraTimes) rec.camera = [NSURL fileURLWithPath:camera];
     }
     rec.sounds = @[[NSURL fileURLWithPath:in(@"mic.mov")], [NSURL fileURLWithPath:in(@"system.mov")]];
+    NSMutableArray *assets = [NSMutableArray array], *tracks = [NSMutableArray array];
+    for (NSURL *url in rec.sounds) {
+        AVURLAsset *asset = asset_at(url);
+        AVAssetTrack *track = [files fileExistsAtPath:url.path] ? first_track(asset, AVMediaTypeAudio) : nil;
+        [assets addObject:asset];
+        [tracks addObject:track ?: (id)NSNull.null];
+    }
+    rec.soundAssets = assets;
+    rec.soundTracks = tracks;
     if (rec.seconds <= 0) { // A crash: the files themselves say how long it is.
-        for (NSURL *url in rec.sounds) {
-            if (![files fileExistsAtPath:url.path]) continue;
-            AVAssetTrack *track = first_track(asset_at(url), AVMediaTypeAudio);
-            if (track) end = MAX(end, CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)));
+        for (AVAssetTrack *track in tracks) {
+            if ((id)track != NSNull.null) end = MAX(end, CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)));
         }
         rec.seconds = end;
         NSMutableDictionary *fixed = [info mutableCopy];
@@ -1149,6 +1168,7 @@ static void forget(void) {
     g_doc = nil;
     g_session++;
     g_want_still = NO;
+    g_want_rec = nil;
     [g_lock unlock];
     CVPixelBufferRelease(g_latest);
     g_latest = NULL;
@@ -1271,6 +1291,24 @@ static CBWExport *g_export; // Main thread; nil when none is running
 
 static void progress(double done) { finish(@{@"kind": @"progress", @"done": @(clampd(done, 0, 1))}); }
 
+// Fades stereo float samples in and out at the edges of the cuts. `ends` holds where each cut ends, in samples.
+static void fade_cuts(CMSampleBufferRef s, const int64_t *ends, size_t count, size_t *cut) {
+    CMBlockBufferRef block = CMSampleBufferGetDataBuffer(s);
+    char *bytes = NULL;
+    size_t length = 0;
+    if (!block || CMBlockBufferGetDataPointer(block, 0, NULL, &length, &bytes) != noErr) return;
+    float *samples = (float *)bytes;
+    int64_t at = CMTimeConvertScale(CMSampleBufferGetPresentationTimeStamp(s), 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+    double fade = FADE * 48000;
+    for (size_t i = 0; i < length / 8; i++, at++) {
+        while (*cut + 1 < count && at >= ends[*cut]) ++*cut;
+        int64_t start = *cut ? ends[*cut - 1] : 0;
+        double gain = clampd(MIN(at - start + 0.5, ends[*cut] - at - 0.5) / fade, 0, 1);
+        samples[i * 2] *= (float)gain;
+        samples[i * 2 + 1] *= (float)gain;
+    }
+}
+
 static NSString *why_it_failed(NSError *error, NSString *folder) {
     for (NSError *e = error; e; e = e.userInfo[NSUnderlyingErrorKey]) {
         if (([e.domain isEqual:AVFoundationErrorDomain] && e.code == AVErrorDiskFull) ||
@@ -1324,17 +1362,16 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
 
     double total = doc.count / doc.fps;
     AVMutableAudioMix *mix = nil;
-    AVMutableComposition *sound = soundtrack(rec, doc, &mix);
+    AVMutableComposition *sound = soundtrack(rec, doc, NO, &mix);
     AVAssetReader *listener = nil;
     AVAssetReaderAudioMixOutput *samples = nil;
     AVAssetWriterInput *audio = nil;
     if (sound) {
         listener = [AVAssetReader assetReaderWithAsset:sound error:&error];
         samples = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:[sound tracksWithMediaType:AVMediaTypeAudio] audioSettings:@{
-            AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @48000, AVNumberOfChannelsKey: @2, AVLinearPCMBitDepthKey: @16,
-            AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO}];
+            AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @48000, AVNumberOfChannelsKey: @2, AVLinearPCMBitDepthKey: @32,
+            AVLinearPCMIsFloatKey: @YES, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO}];
         samples.audioMix = mix;
-        samples.alwaysCopiesSampleData = NO;
         listener.timeRange = CMTimeRangeMake(kCMTimeZero, CMTimeMakeWithSeconds(total, 48000));
         if (!listener || ![listener canAddOutput:samples]) return @"The sound of this recording cannot be read.";
         [listener addOutput:samples];
@@ -1349,6 +1386,13 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
 
     CBWSource *source = [[CBWSource alloc] initWithRec:rec];
     CVPixelBufferPoolRef pool = new_pool(doc.w, doc.h);
+    NSMutableData *ends = [NSMutableData data];
+    int64_t end = 0;
+    for (NSArray<NSNumber *> *cut in doc.cuts) {
+        end += cut_range(cut).duration.value;
+        [ends appendBytes:&end length:sizeof end];
+    }
+    __block size_t at_cut = 0;
     dispatch_group_t group = dispatch_group_create();
     dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
     dispatch_queue_t video_queue = dispatch_queue_create("cbw.studio.export.video", attr);
@@ -1401,6 +1445,7 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
             if (audio_done) return;
             while (audio.readyForMoreMediaData) @autoreleasepool {
                 CMSampleBufferRef s = atomic_load(&job->stop) || atomic_load(&job->cancel) ? NULL : [samples copyNextSampleBuffer];
+                if (s && ends.length) fade_cuts(s, ends.bytes, ends.length / sizeof(int64_t), &at_cut);
                 BOOL ok = s && [audio appendSampleBuffer:s];
                 if (s) CFRelease(s);
                 if (!ok) {

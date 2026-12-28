@@ -667,6 +667,12 @@ static void test_drawing(void) {
     NEAR(at(p, mx - radius + 8, my), 0x3060d0, 8);
     NEAR(at(p, mx - radius + 6, my - radius + 6), 0x3060d0, 8); // Square now
     free(p.p);
+    // A half faded card is halfway to the background.
+    row[11] = 0.5f;
+    p = draw_row(look, row);
+    uint32_t behind = at(without, CX - 4, 360), middle = at(p, CX + 2, 360);
+    CHECK(abs((int)(middle >> 8 & 255) - (int)(0xec + (behind >> 8 & 255)) / 2) < 12);
+    free(p.p);
     // A hidden card leaves the background and the camera.
     row[11] = 0;
     p = draw_row(look, row);
@@ -905,6 +911,42 @@ static void test_export(void) {
     wait_for(@"exported", 30);
     open_folder(g_fixture);
     wait_for(@"opened", 20);
+}
+
+// The loudest step between two neighboring samples, and the loudest sample.
+static void loudness(NSString *path, double *step, double *peak) {
+    __block float last = 0, s_max = 0, p_max = 0;
+    read_samples([NSURL fileURLWithPath:path], 48000, ^(const float *s, size_t n, __unused size_t start) {
+        for (size_t i = 0; i < n; i++) {
+            s_max = MAX(s_max, fabsf(s[i] - last));
+            p_max = MAX(p_max, fabsf(s[i]));
+            last = s[i];
+        }
+    });
+    *step = s_max;
+    *peak = p_max;
+}
+
+static void test_sound(void) {
+    // Only the hum, cut into many uneven pieces, one of them past the end.
+    NSMutableArray *cuts = [NSMutableArray array];
+    for (int i = 0; i < 40; i++) [cuts addObject:@[@(i / 7.0 + 0.0013), @(i / 7.0 + 0.0891)]];
+    [cuts addObject:@[@5.9, @6.4]];
+    NSMutableData *rows = plain_rows(cuts, 30);
+    NSMutableDictionary *look = plain_look(320, 180, 30, cuts);
+    look[@"mic"] = @0;
+    for (int volume = 1; volume <= 2; volume++) {
+        look[@"system"] = @(volume);
+        CHECK(set(look, rows.bytes, rows.length / sizeof(float)) == 1);
+        NSString *out = in_dir([NSString stringWithFormat:@"hum%d.mp4", volume]);
+        export_to(out, 0);
+        wait_for(@"exported", 30);
+        double step, peak;
+        loudness(out, &step, &peak);
+        printf("volume %d: peak %.3f, largest step %.4f\n", volume, peak, step);
+        // A 220 Hz hum at 0.05 moves 0.0014 a sample at most; a hard cut would jump by up to 0.1.
+        CHECK(fabs(peak - 0.0707 * volume) < 0.008 * volume && step < 0.006 * volume); // Mixing to mono adds 3 dB
+    }
 }
 
 static void run(NSString *tool, NSArray *args) {
@@ -1213,7 +1255,7 @@ int main(int argc, char **argv) {
         write_fixture(g_fixture, 6, 1280, 800, 30, NO);
         printf("fixture %.1f s\n", CACurrentMediaTime() - start);
         struct { const char *name; void (*test)(void); } tests[] = {
-            {"open", test_open}, {"frame at or before", test_frame_at_or_before}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"export", test_export},
+            {"open", test_open}, {"frame at or before", test_frame_at_or_before}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"export", test_export}, {"sound", test_sound},
             {"disk full", test_disk_full}, {"play and scrub", test_play_and_scrub}, {"crash repair", test_crash_repair}};
         // Drawing and the rest need the good recording open again after the failures.
         for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
