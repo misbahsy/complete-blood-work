@@ -329,3 +329,10 @@ test "the microphone is metered only while its switch is on and the setup card i
     e.recorder.mics = [Device { id: "built-in", name: "Mic" }]
     assert mic_to_meter(e) == ""
 }
+
+test "a recording that cannot be read says so instead of staying on Opening" {
+    let s = fresh()
+    s.recorder.opening = true
+    tell_recorder(mut s, .Studio("{\"kind\":\"opened\",\"folder\":\"/m/a.cbwrec\",\"info\":{\"w\":10,\"h\":10,\"seconds\":1,\"camera\":0}}"))
+    assert !s.recorder.opening && s.recorder.editor.is_none() && !s.notice.is_empty()
+}

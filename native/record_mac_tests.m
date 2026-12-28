@@ -280,6 +280,8 @@ static void test_sync(void) {
     info = json(folder, @"info.json");
     NEAR([info[@"seconds"] doubleValue], 7, 0.001);
     CHECK([info[@"camera"] boolValue] && [info[@"system"] boolValue]);
+    // The app reads these as true or false, and refuses 1 or 0.
+    for (NSString *key in @[@"camera", @"mic", @"system"]) CHECK(CFGetTypeID((__bridge CFTypeRef)info[key]) == CFBooleanGetTypeID());
 
     Track screen = read_track(folder, @"screen.mov"), camera = read_track(folder, @"camera.mov");
     Track mic = read_track(folder, @"mic.mov"), system = read_track(folder, @"system.mov");
@@ -506,6 +508,30 @@ static void test_stop_discard_twice(void) {
     dispatch_sync(queue(), ^{});
 }
 
+// In the app nothing else holds the recording, so it has to outlive its own stop and discard.
+static void test_nobody_else_holds_it(void) {
+    __weak CbwRecording *gone = nil;
+    for (int discard = 0; discard < 2; discard++) {
+        g_fake = 9000 + discard * 100;
+        @autoreleasepool {
+            CbwRecording *r = new_recording(discard ? @"alone 2.cbwrec" : @"alone.cbwrec", 320, 200, NO, NO, NO);
+            feed_screen(r, 60, g_fake);
+            gone = r;
+            r = nil;
+        }
+        expect(@"started");
+        CHECK(gone);
+        g_fake += 2;
+        if (discard) {
+            cbw_record_discard();
+            CHECK(!next_result(0.5));
+        } else {
+            cbw_record_stop();
+            NEAR([expect(@"saved")[@"seconds"] doubleValue], 2, 0.001);
+        }
+    }
+}
+
 // A sound clock half a percent slow drifts by 100 ms in 20 s unless it is placed by the screen's clock.
 static void test_drift(void) {
     static double click = 6518.0;
@@ -680,7 +706,7 @@ int main(int argc, char **argv) {
         cbw_record_discard();
         struct { const char *name; void (*run)(void); } tests[] = {{"listen", test_listen}, {"sizes", test_sizes}, {"shapes", test_shapes}, {"sync", test_sync}, {"drift", test_drift}, {"resume", test_resume}, {"no picture", test_no_picture},
             {"still screen", test_still_screen}, {"lost devices", test_paused_start_and_lost_devices},
-            {"ends by itself", test_ends_by_itself}, {"stop, discard, twice", test_stop_discard_twice}};
+            {"ends by itself", test_ends_by_itself}, {"stop, discard, twice", test_stop_discard_twice}, {"nobody else holds it", test_nobody_else_holds_it}};
         for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
             printf("%s\n", tests[i].name);
             fflush(stdout);

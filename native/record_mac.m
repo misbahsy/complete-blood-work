@@ -365,7 +365,7 @@ static AVCaptureSession *session_for(AVCaptureDevice *device, AVCaptureOutput *o
     NSString *name = folder.lastPathComponent.stringByDeletingPathExtension;
     BOOL ended = over;
     return @{@"version": @1, @"w": @(width), @"h": @(height), @"scale": @(scale), @"fps": @(fps), @"seconds": @(seconds),
-             @"camera": @(ended ? camera != nil : wantCamera), @"mic": @(wantMic), @"system": @(wantSystem), @"name": name};
+             @"camera": @((BOOL)(ended ? camera != nil : wantCamera)), @"mic": @(wantMic), @"system": @(wantSystem), @"name": name};
 }
 
 - (void)writeJSON:(id)value to:(NSString *)name {
@@ -704,6 +704,7 @@ static AVCaptureSession *session_for(AVCaptureDevice *device, AVCaptureOutput *o
 // The one way out: everything is cut at `host`, then the files are closed.
 - (void)end:(double)host note:(NSString *)note {
     if (ending || over) return;
+    __attribute__((objc_precise_lifetime)) CbwRecording *keep = self; // g_current may be the last reference
     if (![self pausedNow]) [self pause:host];
     ending = YES;
     if (g_current == self) {
@@ -766,6 +767,7 @@ static AVCaptureSession *session_for(AVCaptureDevice *device, AVCaptureOutput *o
 }
 
 - (void)discard {
+    __attribute__((objc_precise_lifetime)) CbwRecording *keep = self;
     ending = YES;
     [self stopCapture];
     if (g_current == self) {

@@ -505,7 +505,13 @@ priv fn studio_opened(mut s: State, move event: StudioEvent) {
 
 priv fn studio_event(mut s: State, json: str, mut cmds: ui.Cmds<Msg>) {
     let decoded = try std.json.decode<StudioEvent>(json)
-    let .Ok(event) = decoded else { return }
+    let .Ok(event) = decoded else {
+        if s.recorder.opening {
+            s.recorder.opening = false
+            s.notice = "This recording could not be opened. Its files are still in your Movies folder."
+        }
+        return
+    }
     if event.kind == "opened" {
         studio_opened(mut s, move event)
         return
