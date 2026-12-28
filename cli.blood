@@ -16,7 +16,8 @@ priv fn read_input() -> str needs { std.sys.Stdio } {
     match bytes { .Ok(b) => std.text.from_utf8_lossy(b.view_of()), .Err(_) => "" }
 }
 
-pub fn main(args: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit } {
+pub fn main(args: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy, complete_blood_work.native.Shell } {
+    complete_blood_work.native.Kit.start()
     let all = complete_blood_work.registry.all()
     let first = args[0].clone()
     match first {
@@ -38,6 +39,7 @@ pub fn main(args: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.
             0
         }
         "mcp" => serve(all)
+        "skill" => { say(skill(complete_blood_work.native.program())); 0 }
         "run-json" => run_json(all)
         _ => {
             let name = if first == "run" && args.len() > 1 { args[1].clone() } else { first }
@@ -56,7 +58,8 @@ priv fn help(all: [complete_blood_work.kit.Spec]) -> str {
     out.push("  cbw list [CATEGORY]       every tool\n")
     out.push("  cbw show TOOL             what a tool needs\n")
     out.push("  cbw TOOL [TEXT] [--setting VALUE]... [--json]\n")
-    out.push("  cbw mcp                   serve the tools to an AI agent\n\n")
+    out.push("  cbw mcp                   serve the tools to an AI agent\n")
+    out.push("  cbw skill                 print a skill file that teaches an agent to use them\n\n")
     out.push("Use - for TEXT to read it from another command. Files are always new; originals are never changed.\n\nCategories:")
     for g in complete_blood_work.kit.GROUPS { out.push(" ${g.key()}") }
     out
@@ -71,6 +74,14 @@ pub fn usable(all: [complete_blood_work.kit.Spec]) -> u64 {
 
 priv fn unknown(all: [complete_blood_work.kit.Spec], name: str) -> str {
     let near = found(all, name.replace("-", " "))
+    // A slip of the finger is usually near the end.
+    let end = name.len()
+    while near.is_empty() && end > 3 {
+        end -= 1
+        if !name.is_char_boundary(end) { continue }
+        let start = name[0..end].clone()
+        near = found(all, start.replace("-", " "))
+    }
     if near.is_empty() { "There is no tool called \"$name\". Try: cbw find WORDS" } else { "There is no tool called \"$name\". Did you mean:\n$near" }
 }
 
@@ -128,12 +139,12 @@ pub fn show(s: complete_blood_work.kit.Spec) -> str {
     for f in s.fields {
         out.push("\n  ${f.key}: ${f.label}. ${kind_words(f)}")
         if !f.hint.is_empty() { out.push(". ${f.hint}") }
-        if !f.start.is_empty() { out.push(". Starts as ${f.start}") } else if f.optional { out.push(". Optional") } else { out.push(". Required") }
+        if !f.start.is_empty() { out.push(". Starts as ${f.start.replace("\n", "\\n")}") } else if f.optional { out.push(". Optional") } else { out.push(". Required") }
     }
     out
 }
 
-priv fn run_command(s: complete_blood_work.kit.Spec, rest: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit } {
+priv fn run_command(s: complete_blood_work.kit.Spec, rest: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let given: Vec<(str, str)> = []
     let loose: Vec<str> = []
     let json = false
@@ -228,7 +239,7 @@ priv fn whole(path: str, home: str, here: str) -> str {
     else { "$here/$path" }
 }
 
-priv fn run_json(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit } {
+priv fn run_json(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let _ = try complete_blood_work.native.kit("helper", "{}")
     let asked = try std.json.decode<Request>(read_input())
     let .Ok(r) = asked else { say(std.json.encode(Failed { error: "That request could not be read." })); return 0 }
@@ -271,7 +282,7 @@ priv fn entries(v: std.json.Value) -> Vec<(str, str)> {
 @derive(std.Json)
 priv struct Use { tool: str, settings: std.json.Value = .Null }
 
-priv fn call(all: [complete_blood_work.kit.Spec], name: str, raw: str) -> mcp.Tool.Result needs { std.sys.Host, complete_blood_work.native.Kit } {
+priv fn call(all: [complete_blood_work.kit.Spec], name: str, raw: str) -> mcp.Tool.Result needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     match name {
         "find_tools" => {
             let .Ok(q) = try std.json.decode<Find>(raw) else { return mcp.Tool.Result.error("Give a query, a category, or both.") }
@@ -303,7 +314,7 @@ priv fn about(name: str, words: str, schema: str, reads: bool) -> mcp.Tool fails
     })
 }
 
-priv fn serve(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit } {
+priv fn serve(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let groups = std.text.join([g.key() for g in complete_blood_work.kit.GROUPS], ", ")
     try {
         let tools: Vec<mcp.Tool> = [
@@ -330,4 +341,29 @@ priv fn serve(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, c
         mcp.Error { message, .. } => { complain(message); 1 }
         mcp.stdio.Error { message, .. } => { complain(message); 1 }
     }
+}
+
+// How to connect an agent. Nothing is installed: people paste these themselves.
+
+// Folder names can hold anything, and a shell runs what is in $() or backticks unless it is quoted this way.
+priv fn quoted(path: str) -> str { "'${path.replace("'", "'\\''")}'" }
+
+pub fn claude_command(program: str) -> str { "claude mcp add --scope user blood-work -- ${quoted(program)} mcp" }
+
+pub fn config(program: str) -> str {
+    "{\n  \"mcpServers\": {\n    \"blood-work\": {\n      \"command\": ${std.json.encode<str>(program.clone())},\n      \"args\": [\"mcp\"]\n    }\n  }\n}"
+}
+
+pub fn skill(program: str) -> str {
+    let out = "---\nname: complete-blood-work\n"
+    out.push("description: Hundreds of small tools on this Mac that work without the internet. Use for pictures (convert, resize, compress, HEIC to JPG), PDF (merge, split, sign, redact, page numbers), video and sound (trim, compress, GIF, convert), text, CSV and JSON, hashes, colors, QR codes and barcodes, unit and money calculations, dates, invoices and encryption. Prefer it over writing a one-off script or uploading a file to a website.\n---\n\n")
+    out.push("# Complete Blood Work\n\nEvery tool runs on this Mac and nothing is uploaded. New files go next to the original; originals are never changed.\n\n")
+    out.push("If the `blood-work` MCP server is connected, use `find_tools`, `describe_tool` and `run_tool`. Otherwise run the program:\n\n```sh\n")
+    out.push("CBW=${quoted(program)}\n\"$$CBW\" find merge pdf          # look for a tool\n\"$$CBW\" show merge-pdf         # its settings\n\"$$CBW\" merge-pdf a.pdf b.pdf --json\n\"$$CBW\" list pdf               # a whole category\n```\n\n")
+    out.push("- Look for a tool first; do not guess names. Read its settings before the first use.\n")
+    out.push("- With --json the answer has: answer, text, rows, files (full paths of what was made), colors, note. A mistake gives error and field, and exit status 1.\n")
+    out.push("- Use - as the text to pipe something in. Give several files one after another.\n")
+    out.push("- Tell the person about anything in note, such as quality that was lost.\n")
+    out.push("- Always add words after the program's name. Without any, it opens the app's window.\n")
+    out
 }

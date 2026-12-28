@@ -84,6 +84,16 @@ pub fn Group.color(g: Group) -> u32 {
     }
 }
 
+// Bright enough for a white symbol in light and dark.
+priv const PAINT: [u32; 12] = [0xe03131, 0xe8590c, 0xf08c00, 0x2f9e44, 0x0c8599, 0x1c7ed6, 0x4263eb, 0x7048e8, 0xae3ec9, 0xd6336c, 0x099268, 0x495057]
+
+/// Each tool keeps its own color, so that a page full of them is easy to tell apart.
+pub fn Spec.color(s: Spec) -> u32 {
+    let n: u64 = 7
+    for i in 0..s.id.len() { n = (n * 31 + s.id.byte(i).to_u64()) % 1_000_003 }
+    PAINT[n % PAINT.len()]
+}
+
 @derive(Copy, Eq, Show)
 pub enum Kind { Line, Area, Number, Choice, Switch, File, Files, Folder, Secret }
 
@@ -217,8 +227,12 @@ pub fn prepare(s: Spec, given: [(str, str)]) -> Args fails { Problem } {
         for g in given { if g.0 == f.key { value = g.1.clone() } }
         if value.trim().is_empty() && !f.optional && f.kind != .Switch { fail wrong(f.key, "${f.label} is still empty.") }
         match f.kind {
-            .Number => if !value.trim().is_empty() && (try std.num.parse_f64(tidy_number(value))).ok().is_none() {
-                fail wrong(f.key, "${f.label} has to be a number.")
+            .Number => {
+                value = tidy_number(value)
+                if !value.is_empty() {
+                    let n = (try std.num.parse_f64(value)).ok() ?? 1.0 / 0.0
+                    if !(n > -1.0e300 && n < 1.0e300) { fail wrong(f.key, "${f.label} has to be a number.") }
+                }
             }
             .Switch => {
                 let said = std.text.lower(value.trim())

@@ -88,17 +88,18 @@ test "arrow keys and Return open a tool from the search box" {
     assert list.len() > 1
     r.key(.Down)
     r.key(.Enter)
-    assert r.s.page == .Tool(r.s.tools[list[1]].id)
+    match r.s.all[list[1]].opens {
+        .Some(id) => assert r.s.page == .Tool(id)
+        .None => assert r.s.page == .Bench && r.s.bench.tool == list[1]
+    }
 }
 
-test "tools that are not built yet never show up" {
+test "dropped files only suggest tools that take all of them" {
     let r = rig()
-    for word in ["", "pdf", "dictation", "a", "screen"] {
-        r.send(.Search(word.clone()))
-        for i in shown(r.s) { assert r.s.tools[i].status != .Planned }
-    }
-    r.send(.Files(["/a.mov"]))
-    assert shown(r.s).is_empty()
+    r.send(.Files(["/a.png", "/b.pdf"]))
+    for i in shown(r.s) { assert takes(r.s.all[i], r.s.files) || r.s.all[i].opens == .Some(.Pdf) }
+    r.send(.Files(["/a.zzz"]))
+    for i in shown(r.s) { assert r.s.all[i].opens.is_none() }
 }
 
 test "dropping a file shows its name, and Clear removes it" {
@@ -124,12 +125,16 @@ test "Escape goes back one step at a time" {
     assert !r.s.visible
 }
 
-test "Escape leaves a quick tool for the quick tools page, then Home" {
+test "Escape leaves a tool for the category it was opened from, then Home" {
     let r = rig()
     r.send(.Open)
-    r.send(.Show(.Tool(.Units)))
-    r.key(.Escape)
-    assert r.s.page == .Quick
+    r.send(.Show(.Group(.Numbers)))
+    for id in ["unit-converter", "tip"] {
+        r.send(.Bench(.Open(complete_blood_work.registry.find(r.s.all, id) ?? 0)))
+        assert r.s.page == (if id == "tip" { Page.Bench } else { Page.Tool(.Units) })
+        r.key(.Escape)
+        assert r.s.page == .Group(.Numbers)
+    }
     r.key(.Escape)
     assert r.s.page == .Home && r.s.visible
 }
@@ -185,7 +190,7 @@ test "changing a setting saves it" {
 }
 
 test "nothing is cut off or overlapping at the smallest window size" {
-    let pages = [Page.Home, Page.Quick, Page.Settings, Page.Tool(.KeepAwake), Page.Tool(.Passwords), Page.Tool(.QrCode), Page.Tool(.Units)]
+    let pages = [Page.Home, Page.Group(.Images), Page.Settings, Page.Tool(.KeepAwake), Page.Tool(.Passwords), Page.Tool(.QrCode), Page.Tool(.Units)]
     for page in pages {
         let r = rig()
         r.input(.Resize { width: 820.0, height: 540.0 })

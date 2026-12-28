@@ -1,9 +1,126 @@
+/// Pictures at the sizes social sites ask for.
 namespace complete_blood_work.tools.social
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+const SIZES: [str; 14] = [
+    "Instagram post (1080 x 1080)", "Instagram tall post (1080 x 1350)", "Instagram story (1080 x 1920)"
+    "X post (1600 x 900)", "X header (1500 x 500)", "LinkedIn post (1200 x 627)", "LinkedIn banner (1584 x 396)"
+    "YouTube thumbnail (1280 x 720)", "YouTube banner (2560 x 1440)", "Link preview (1200 x 630)"
+    "Facebook cover (1640 x 624)", "Pinterest pin (1000 x 1500)", "TikTok cover (1080 x 1920)", "Square avatar (800 x 800)"
+]
+
+/// What to keep clear of, where a site lays its own things over the picture.
+priv fn advice(size: str) -> str {
+    if size.starts_with("Instagram story") || size.starts_with("TikTok") {
+        "Keep words and faces away from the top and bottom 250 pixels, where the app puts its buttons."
+    } else if size.starts_with("YouTube banner") {
+        "Phones show only the middle 1546 x 423 pixels, so keep words and logos there."
+    } else if size.starts_with("X header") || size.starts_with("LinkedIn banner") {
+        "Your round profile photo covers part of the lower left, so keep that corner free."
+    } else {
+        ""
+    }
+}
+
+/// "… (1600 x 900)" as ("1600", "900").
+pub fn pixels(size: str) -> (str, str) {
+    let inside = std.text.split(size, "(")
+    let both = std.text.split(inside[inside.len() - 1].replace(")", ""), " x ")
+    if both.len() != 2 { return ("1080", "1080") }
+    (both[0].clone(), both[1].clone())
+}
+
+priv fn with_icon(move s: complete_blood_work.kit.Spec, icon: str) -> complete_blood_work.kit.Spec {
+    s.icon = icon.clone()
+    s
+}
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let out: Vec<complete_blood_work.kit.Spec> = []
+    let resize = complete_blood_work.kit.Spec {
+        id: "social-image", name: "Resize for social media", group: .Social, icon: "rectangle.on.rectangle.angled"
+        summary: "Fit photos to the size a social site asks for", keywords: "instagram twitter linkedin youtube facebook crop"
+        go: "Resize"
+        fields: [
+            complete_blood_work.tools.images.pictures()
+            complete_blood_work.kit.choice("size", "For", SIZES)
+            complete_blood_work.kit.choice("how", "If the shape differs", ["Crop to fill", "Fit inside"])
+            complete_blood_work.kit.line("background", "Space around it", "blur").maybe().hinted("blur, or a color")
+            complete_blood_work.tools.images.save_into()
+        ]
+    }
+    out.push(resize.clone())
+    for row in [
+        ("instagram-post-size", "Instagram post size", "Fit a photo to a square Instagram post", SIZES[0], "heart.square")
+        ("instagram-portrait-size", "Instagram tall post size", "Fit a photo to a tall 4:5 Instagram post", SIZES[1], "heart.rectangle")
+        ("instagram-story-size", "Story and Reel size", "Fit a photo to a full phone screen story", SIZES[2], "iphone.gen1")
+        ("x-post-size", "X post picture size", "Fit a photo so X shows all of it in the feed", SIZES[3], "text.bubble")
+        ("x-header-size", "X header size", "Fit a photo to the wide strip on an X profile", SIZES[4], "rectangle.tophalf.inset.filled")
+        ("linkedin-post-size", "LinkedIn post size", "Fit a photo to a LinkedIn post", SIZES[5], "briefcase")
+        ("linkedin-banner-size", "LinkedIn banner size", "Fit a photo to your LinkedIn profile banner", SIZES[6], "rectangle.topthird.inset.filled")
+        ("youtube-thumbnail-size", "YouTube thumbnail size", "Fit a picture to a video thumbnail", SIZES[7], "play.rectangle")
+        ("youtube-banner-size", "YouTube banner size", "Fit a picture to your channel art", SIZES[8], "tv")
+        ("link-preview-size", "Link preview size", "Fit a picture to the card shown when a link is shared", SIZES[9], "link")
+    ] {
+        let v = row.clone()
+        out.push(with_icon(resize.variant(v.0, v.1, v.2, [("size", v.3)]), v.4))
+    }
+
+    out.push(complete_blood_work.kit.Spec {
+        id: "profile-picture", name: "Profile picture maker", group: .Social, icon: "person.crop.circle"
+        summary: "Make a round or square avatar from any photo", keywords: "avatar headshot circle", go: "Make it"
+        fields: [complete_blood_work.tools.images.pictures(), complete_blood_work.kit.choice("shape", "Shape", ["Circle", "Square"]), complete_blood_work.tools.images.save_into()]
+    })
+
+    let card = complete_blood_work.kit.Spec {
+        id: "social-card", name: "Social post maker", group: .Social, icon: "text.below.photo"
+        summary: "Make a post picture with your headline on a color or photo", keywords: "quote banner thumbnail cover og image"
+        go: "Make it"
+        fields: [
+            complete_blood_work.kit.area("headline", "Headline", "Something worth reading")
+            complete_blood_work.kit.line("subtitle", "Smaller line").maybe()
+            complete_blood_work.kit.file("photo", "Background photo", "jpg jpeg png heic heif tif tiff gif bmp webp avif").maybe()
+            complete_blood_work.kit.choice("size", "For", SIZES)
+            complete_blood_work.kit.line("background", "Background color", "night").maybe().hinted("A color, sunset, ocean, violet, forest or night")
+            complete_blood_work.kit.line("color", "Text color", "white")
+            complete_blood_work.tools.images.save_into()
+        ]
+    }
+    out.push(card.clone())
+    for row in [
+        ("youtube-thumbnail-maker", "YouTube thumbnail maker", "A bold thumbnail with big readable words", SIZES[7], "play.rectangle.fill")
+        ("youtube-banner-maker", "YouTube banner maker", "Channel art with your name in the safe middle", SIZES[8], "tv.fill")
+        ("link-preview-maker", "Link preview picture maker", "The picture shown when your web page is shared", SIZES[9], "link.circle")
+        ("story-maker", "Story maker", "A full phone screen story with your words", SIZES[2], "iphone.gen3")
+        ("linkedin-banner-maker", "LinkedIn banner maker", "A profile banner that says what you do", SIZES[6], "person.text.rectangle")
+    ] {
+        let v = row.clone()
+        out.push(with_icon(card.variant(v.0, v.1, v.2, [("size", v.3)]), v.4))
+    }
+    out
+}
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let values: Vec<(str, str)> = a.values.clone()
     match id {
+        "social-image" => {
+            let size = pixels(a.get("size"))
+            values.push(("width", size.0.clone()))
+            values.push(("height", size.1.clone()))
+            complete_blood_work.tools.images.mac("fit", values)?.noted(advice(a.get("size")))
+        }
+        "social-card" => {
+            let size = pixels(a.get("size"))
+            values.push(("width", size.0.clone()))
+            values.push(("height", size.1.clone()))
+            complete_blood_work.tools.images.mac("card", values)?.noted(advice(a.get("size")))
+        }
+        "profile-picture" => {
+            values.push(("width", "800"))
+            values.push(("height", "800"))
+            values.push(("how", if a.get("shape") == "Circle" { "Circle" } else { "Crop to fill" }))
+            values.push(("background", "white"))
+            complete_blood_work.tools.images.mac("fit", values)?
+        }
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }

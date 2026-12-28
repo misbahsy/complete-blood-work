@@ -210,3 +210,10 @@ uint32_t cbw_shell_copy_secret(const uint8_t *text, uint64_t len) {
     NSString *string = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];
     return string && copy_secret_to(NSPasteboard.generalPasteboard, string);
 }
+
+uint64_t cbw_shell_program(uint8_t *out, uint64_t cap) {
+    NSData *path = [NSBundle.mainBundle.executablePath dataUsingEncoding:NSUTF8StringEncoding];
+    if (cap < path.length) return 0;
+    if (path.length) memcpy(out, path.bytes, path.length);
+    return path.length;
+}

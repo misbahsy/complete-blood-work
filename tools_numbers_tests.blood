@@ -1,0 +1,163 @@
+namespace complete_blood_work.tools.numbers
+
+priv fn of(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let all = specs()
+    for s in all {
+        if s.id != id { continue }
+        let a = complete_blood_work.kit.prepare(s, given)?
+        return compute(if s.of.is_empty() { s.id.clone() } else { s.of.clone() }, a)?
+    }
+    fail complete_blood_work.kit.problem("no such tool: $id")
+}
+
+priv fn answered(id: str, given: [(str, str)]) -> str {
+    match try of(id, given) { .Ok(o) => o.answer.clone(), .Err(e) => "refused: ${e.field}" }
+}
+
+priv fn wrote(id: str, given: [(str, str)]) -> str {
+    match try of(id, given) { .Ok(o) => o.text.clone(), .Err(e) => "refused: ${e.field}" }
+}
+
+priv fn row(id: str, given: [(str, str)], label: str) -> str {
+    match try of(id, given) {
+        .Ok(o) => { for r in o.rows { if r.label == label { return r.value.clone() } }; "no row" }
+        .Err(e) => "refused: ${e.field}"
+    }
+}
+
+priv fn sum(typed: str) -> str { answered("calculator", [("expression", typed.clone())]) }
+
+test "every tool opens with an answer" {
+    let bad: Vec<str> = []
+    for s in specs() {
+        match try of(s.id, []) {
+            .Ok(o) => if o.answer.is_empty() && o.text.is_empty() { bad.push("${s.id}: empty") }
+            .Err(e) => bad.push("${s.id}: ${e.message}")
+        }
+    }
+    assert std.text.join(bad, "\n") == ""
+}
+
+test "the calculator keeps the usual order of signs" {
+    // Reference values from python3.
+    assert sum("2^10 * sin(30 deg) + 5!") == "632"
+    assert sum("-2^2") == "-4" && sum("(-2)^2") == "4" && sum("2^3^2") == "512" && sum("2^-2") == "0.25" && sum("2^3!") == "64" && sum("-3!") == "-6"
+    assert sum("2+3*4") == "14" && sum("10-4-3") == "3" && sum("100/5/2") == "10" && sum("7 % 3") == "1" && sum("-7 mod 3") == "-1" && sum("200*15%") == "30"
+    assert sum("0.1+0.2") == "0.3" && sum("2pi") == "6.28318530718" && sum("3(4+1)") == "15" && sum("1,000+1") == "1,001" && sum("2e3+1") == "2,001"
+    assert sum("sqrt 16 + cbrt(27)") == "7" && sum("root(-8, 3)") == "-2" && sum("log(8,2)") == "3" && sum("log(1000)") == "3" && sum("log2(8)") == "3" && sum("ln(e)") == "1"
+    assert sum("ncr(49,6)") == "13,983,816" && sum("max(2, 9) + min(2, 9)") == "11" && sum("sin(pi/6 rad)") == "0.5" && sum("sin(180)") == "0" && sum("asin(0.5)") == "30"
+    assert sum("√(3²+4²)") == "5" && sum("10 ÷ 4 × 2") == "5" && sum("(2+3") == "5"
+    assert answered("calculator", [("expression", "sin(pi/2)"), ("angle", "Radians")]) == "1"
+}
+
+test "the calculator keeps whole numbers exact and refuses nonsense" {
+    assert wrote("calculator", [("expression", "3^200")]) == "265613988875874769338781322035779626829233452653394495974574961739092490901302182994384699044001"
+    assert wrote("calculator", [("expression", "100!/99!")]) == "" && sum("100!/99!") == "100" && sum("2^64 - 1") == "18,446,744,073,709,551,615"
+    for typed in ["1/0", "(2+", "2)", "2 3", "10^100000", "3000!*3000!*3000!*3000!", "1e999", "sqrt(-1)", "tan(90)", "ln(0)", "foo(2)", "3.5!", "-", "((((((((", "1..2", "$5"] {
+        assert sum(typed.clone()) == "refused: expression"
+    }
+    let deep = ""
+    for _i in 0..900 { deep.push("-") }
+    assert sum("${deep}1") == "refused: expression"
+}
+
+test "exact maths matches python" {
+    assert wrote("factorial", [("number", "50")]) == "30414093201713378043612608166064768844377641568960512000000000000"
+    assert row("combinations", [("n", "100"), ("r", "50")], "Order does not matter (nCr)") == "100891344545564193334812497256"
+    assert row("combinations", [("n", "20"), ("r", "5")], "Order matters (nPr)") == "1860480"
+    assert answered("combinations", [("n", "3"), ("r", "4")]) == "refused: r"
+    assert row("prime-number", [("number", "999999886700000363")], "Prime factors") == "99999989 x 9999999967"
+    assert row("prime-number", [("number", "3215031751")], "Prime factors") == "151 x 751 x 28351"
+    assert row("prime-number", [("number", "9007199254740991")], "Prime factors") == "6361 x 69431 x 20394401"
+    let primes: u64 = 0
+    for n in 0..2000 { if is_prime(n) { primes += 1 } }
+    assert primes == 303
+    assert answered("prime-number", [("number", "1")]) == "No, 1 is not prime" && answered("prime-number", [("number", "-5")]) == "refused: number"
+    assert row("gcd-lcm", [("numbers", "12, 18, 30")], "Least common multiple") == "180" && answered("gcd-lcm", [("numbers", "0 5")]) == "GCD 5"
+    assert answered("hex-to-decimal", [("number", "FFFFFFFFFFFFFFFFFFFFFFFF")]) == "79228162514264337593543950335"
+    assert answered("base-converter", [("number", "zzzzzzzzzzzzzzzzzzzz"), ("from", "36"), ("to", "10")]) == "13367494538843734067838845976575"
+    assert answered("decimal-to-binary", [("number", "10")]) == "1010" && answered("binary-to-decimal", [("number", "2")]) == "refused: number"
+    assert answered("modulo", [("a", "-7"), ("b", "3")]) == "2" && answered("modulo", [("a", "7"), ("b", "-3")]) == "-2" && answered("modulo", [("a", "1"), ("b", "0")]) == "refused: b"
+    assert answered("fraction", [("a", "1 1/2"), ("b", "-3/4"), ("op", "Divide")]) == "-2" && answered("add-fractions", []) == "5/6"
+    assert answered("fraction", [("a", "1/0"), ("b", "1")]) == "refused: a" && answered("decimal-to-fraction", [("number", "0.1250")]) == "1/8"
+    assert answered("quadratic", [("a", "1"), ("b", "2"), ("c", "5")]) == "x = -1 ± 2i" && answered("quadratic", [("a", "1"), ("b", "100000000"), ("c", "1")]) == "x = -100,000,000 or -0.00000001"
+}
+
+test "lists, ratios and percentages" {
+    assert answered("average", [("numbers", "1, 2, 3, 4")]) == "2.5" && answered("average", [("numbers", "1,000 2,000")]) == "1,500" && answered("average", [("numbers", "1,2,3")]) == "2"
+    assert row("average", [("numbers", "2 4 4 4 5 5 7 9")], "Standard deviation (whole group)") == "2"
+    assert answered("average", [("numbers", "a")]) == "refused: numbers" && answered("average", [("numbers", "nan")]) == "refused: numbers"
+    assert answered("percent-change", [("a", "0"), ("b", "5")]) == "refused: a" && answered("percent-of", [("a", "inf")]) == "refused: a"
+    assert answered("aspect-ratio", [("width", "1280"), ("height", "720")]) == "16:9" && answered("simplify-ratio", [("a", "1.5"), ("b", "1")]) == "3:2"
+}
+
+test "roman numerals go both ways" {
+    for n in 1..=3999 {
+        let written = answered("to-roman", [("number", "$n")])
+        assert answered("from-roman", [("number", std.text.lower(written))]) == "$n"
+    }
+    assert answered("to-roman", [("number", "2026")]) == "MMXXVI" && answered("to-roman", [("number", "4000")]) == "refused: number"
+    for bad in ["IIII", "IC", "VX", "ABC", "MMMM"] { assert answered("from-roman", [("number", bad.clone())]) == "refused: number" }
+}
+
+test "numbers and cheque amounts in words, up to trillions and beyond" {
+    assert words_for(0, false) == "zero" && words_for(21, false) == "twenty-one" && words_for(105, true) == "one hundred and five" && words_for(1005, true) == "one thousand and five"
+    assert words_for(999999999999999, false) == "nine hundred ninety-nine trillion nine hundred ninety-nine billion nine hundred ninety-nine million nine hundred ninety-nine thousand nine hundred ninety-nine"
+    assert words_for(1000000, false) == "one million" && words_for(2000000000010, false) == "two trillion ten"
+    assert wrote("number-to-words", [("number", "-12.05")]) == "Minus twelve point zero five"
+    // Cents past what a 64-bit decimal can hold must survive.
+    assert wrote("amount-in-words", [("amount", "9,000,000,000,000,000.01")]) == "Nine quadrillion dollars and one cent only"
+    assert wrote("amount-in-words", [("amount", "$1,000,000,000,001.5"), ("currency", "Pounds"), ("only", "no")]) == "One trillion one pounds and fifty pence"
+    assert wrote("amount-in-words", [("amount", "0.99")]) == "Zero dollars and ninety-nine cents only"
+    for bad in ["1.005", "-1", "1.2.3", "abc", ".", "1234567890123456789012"] { assert answered("amount-in-words", [("amount", bad.clone())]) == "refused: amount" }
+    assert answered("amount-in-words", [("amount", "5.5"), ("currency", "Japanese yen")]) == "refused: amount"
+}
+
+test "units use exact definitions" {
+    assert answered("convert-length", [("value", "1")]) == "1.61 kilometers"
+    assert answered("convert-temperature", [("value", "-40")]) == "-40 degrees Celsius"
+    assert answered("convert-area", [("value", "1"), ("from", "acres"), ("to", "square feet")]) == "43,560 square feet"
+    assert answered("convert-pressure", [("value", "1"), ("from", "atmospheres"), ("to", "psi")]) == "14.7 psi"
+    assert answered("convert-energy", [("value", "1"), ("from", "kilowatt hours"), ("to", "BTU")]) == "3,412.14 BTU"
+    assert answered("convert-power", [("value", "1"), ("from", "horsepower"), ("to", "watts")]) == "745.7 watts"
+    assert answered("convert-cooking", [("value", "1"), ("from", "US gallons"), ("to", "US teaspoons")]) == "768 US teaspoons"
+    assert answered("convert-computer-size", [("value", "1"), ("from", "GiB (1024 MiB)"), ("to", "bytes")]) == "1,073,741,824 bytes"
+    // 235.214583 / mpg is the usual published figure for litres per 100 km.
+    assert answered("convert-fuel-economy", [("value", "235.214583")]) == "1 liters per 100 km"
+    assert answered("convert-fuel-economy", [("value", "8"), ("from", "liters per 100 km"), ("to", "km per liter")]) == "12.5 km per liter"
+    assert answered("convert-fuel-economy", [("value", "0")]) == "refused: value"
+}
+
+// The money figures below were checked in python3 by paying the loan down month by month.
+test "loans and mortgages" {
+    assert answered("loan", []) == "193.33 a month" && row("loan", [], "Total interest") == "1,599.68"
+    assert row("loan", [], "After year 1") == "8,231.97 left, 551.90 interest so far"
+    assert row("loan", [], "After year 5") == "0.00 left, 1,599.68 interest so far"
+    assert answered("loan", [("rate", "0")]) == "166.67 a month" && answered("loan", [("years", "0")]) == "refused: years"
+    assert answered("mortgage", []) == "1,438.92 a month" && row("mortgage", [], "Total interest") == "278,011.65"
+    assert answered("mortgage", [("tax", "3600"), ("insurance", "1200")]) == "1,838.92 a month"
+    assert answered("mortgage", [("down", "300000")]) == "refused: down"
+}
+
+test "savings grow the way a month by month sum says" {
+    assert answered("compound-interest", []) == "16,470.09"
+    assert answered("compound-interest", [("compounded", "yearly")]) == "16,288.95"
+    assert answered("compound-interest", [("start", "1000"), ("rate", "4"), ("years", "5"), ("compounded", "daily"), ("monthly", "100")]) == "7,852.37"
+    assert answered("monthly-investing", []) == "92,082.84"
+    assert answered("savings-goal", []) == "1 year 10 months" && row("savings-goal", [], "Balance then") == "10,091.36"
+    assert answered("savings-goal", [("monthly", "0"), ("rate", "0")]) == "refused: monthly"
+    assert answered("cagr", []) == "12.47% a year" && answered("simple-interest", []) == "1,500.00 interest"
+}
+
+test "business sums" {
+    assert answered("profit-margin", []) == "40% margin" && answered("markup", []) == "90.00" && answered("margin-price", []) == "100.00"
+    assert answered("break-even", []) == "250 sales" && answered("break-even", [("variable", "50")]) == "refused: price"
+    assert answered("discount", [("extra", "10"), ("tax", "10")]) == "59.40"
+    assert answered("remove-tax", [("amount", "120")]) == "100.00" && answered("add-tax", []) == "120.00"
+    assert answered("salary", []) == "52,000.00 a year" && answered("salary-to-hourly", []) == "25.00 an hour"
+    assert answered("roi", []) == "35%" && answered("roas", []) == "5x" && answered("ctr", []) == "1.5%" && answered("cpm", []) == "5" && answered("cpc", []) == "1.25"
+    assert answered("conversion-rate", [("visitors", "0")]) == "refused: visitors"
+    assert answered("revenue", [("growth", "0")]) == "24,000.00 in 12 months"
+    assert answered("freelance-rate", []) == "76.52 an hour" && answered("tip", []) == "29.50 each" && answered("split-bill", []) == "25.00 each"
+    assert answered("fuel-cost", []) == "35.00" && answered("electricity-cost", []) == "2.28 a month"
+}

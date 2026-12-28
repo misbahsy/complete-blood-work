@@ -77,7 +77,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.col("content", ui.Box { h: .Fill, gap: 18.0, style: content }) { mut v =>
             match s.page {
                 .Home => home(s, t, mut v)
-                .Quick => quick_page(s, t, mut v)
+                .Group(g) => group_page(s, g, t, mut v)
+                .Bench => bench_page(s, t, mut v)
                 .Tool(id) => tool_page(s, id, t, mut v)
                 .Settings => settings_page(s, t, mut v)
             }
@@ -105,19 +106,22 @@ priv fn sidebar(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 10.0, top: TITLEBAR_H, right: 10.0, bottom: 14.0, specified: true } })
     v.col("sidebar", ui.Box { w: .Fixed(SIDEBAR_W), h: .Fill, gap: 2.0, style: side }) { mut v =>
         nav(s, "Home", "house.fill", RED, .Home, t, mut v)
-        for tool in s.tools {
-            if usable(tool) && !complete_blood_work.catalog.is_quick(tool.id) {
-                nav(s, tool.name, symbol(tool.id), color(tool.id), .Tool(tool.id), t, mut v)
+        v.scroll("tools", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+            for tool in s.tools {
+                if complete_blood_work.catalog.is_studio(tool.id) { nav(s, tool.name, symbol(tool.id), color(tool.id), .Tool(tool.id), t, mut v) }
+            }
+            let line = v.style(ui.Style { bg: .Some(t.border) })
+            v.col("line", ui.Box { pad: ui.Insets.xy(8.0, 7.0) }) { mut v => v.rect("rule", ui.Box { h: .Fixed(1.0), style: line }) }
+            for g in complete_blood_work.kit.GROUPS {
+                if count(s, g) > 0 { nav(s, g.label(), g.symbol(), g.color(), .Group(g), t, mut v) }
             }
         }
-        nav(s, "Quick tools", "bolt.fill", 0xf08c00, .Quick, t, mut v)
-        v.spacer("gap", .Fill, .Fill)
         nav(s, "Settings", "gearshape.fill", GRAY, .Settings, t, mut v)
     }
 }
 
 priv fn nav(s: State, name: str, icon: str, tint: u32, page: Page, t: ui.Theme, mut v: ui.View<Msg>) {
-    let here = s.page == page || (page == .Quick && s.page is .Tool(id) && complete_blood_work.catalog.is_quick(id))
+    let here = s.page == page || (s.page == .Bench && page == .Group(spec(s).group))
     let row = v.style(ui.Style {
         bg: .Some(if here { t.text.with_alpha(0.11) } else { ui.Color.clear() })
         hover_bg: .Some(t.text.with_alpha(if here { 0.13 } else { 0.06 }))
@@ -130,7 +134,7 @@ priv fn nav(s: State, name: str, icon: str, tint: u32, page: Page, t: ui.Theme, 
         v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         tile(icon, tint, 21.0, mut v)
         v.text("name", name, text)
-        if page == .Quick && s.awake_until.is_some() {
+        if page == .Group(.Everyday) && s.awake_until.is_some() {
             v.system_symbol_styled("on", "circle.fill", 8.0, 7.0, 0, .StyleInk, dot)
         }
     }
@@ -159,8 +163,7 @@ priv fn home(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 
     if s.query.is_empty() && s.files.is_empty() {
         if s.awake_until.is_some() { awake_strip(s, t, mut v) }
-        examples(t, mut v)
-        v.spacer("rest", .Fill, .Fill)
+        gallery(s, t, mut v)
         return
     }
     let list = shown(s)
@@ -173,42 +176,7 @@ priv fn home(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         return
     }
     v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
-        for i in 0..list.len() { tool_row(s.tools[list[i]], s.answer.is_none() && i == s.selected, t, mut v) }
-    }
-}
-
-priv struct Example { icon: str, color: u32, say: str, get: str }
-
-priv const EXAMPLES: [Example; 5] = [
-    Example { icon: "ruler.fill", color: 0x1c7ed6, say: "20 miles in km", get: "Convert anything" },
-    Example { icon: "key.fill", color: 0x2f9e44, say: "password 24", get: "Make a strong password" },
-    Example { icon: "qrcode", color: 0x5856d6, say: "qr apple.com", get: "Turn a link into a QR code" },
-    Example { icon: "cup.and.saucer.fill", color: 0xf08c00, say: "awake 2h", get: "Stop your Mac from sleeping" },
-    Example { icon: "thermometer.medium", color: 0x1c7ed6, say: "72 f", get: "Skip the \"in\" and it guesses" },
-]
-
-priv fn examples(t: ui.Theme, mut v: ui.View<Msg>) {
-    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
-    let sub = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
-    v.col("intro", ui.Box { gap: 3.0, pad: ui.Insets { left: 2.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
-        v.text("title", "Type it the way you would say it", title)
-        v.text("sub", "Pick one to try, then press Return to use the answer.", sub)
-    }
-    let say = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
-    let row = v.style(ui.Style {
-        radius: 9.0, pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(t.surface)
-        bg: .Some(ui.Color.clear())
-    })
-    v.col("examples", ui.Box { gap: 0.0 }) { mut v =>
-        for i in 0..EXAMPLES.len() {
-            if i > 0 { v.rect("line${i}", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border) }) }) }
-            v.row(EXAMPLES[i].say, ui.Box { h: .Fixed(52.0), gap: 14.0, align: .Center, style: row }) { mut v =>
-                v.on_click(.Example(EXAMPLES[i].say.clone()))
-                tile(EXAMPLES[i].icon, EXAMPLES[i].color, 28.0, mut v)
-                v.text_box("say", EXAMPLES[i].say, .Fixed(170.0), .Hug, say)
-                v.text("get", EXAMPLES[i].get, sub)
-            }
-        }
+        for i in 0..std.num.min<u64>(list.len(), 40) { tool_row(s.all[list[i]], list[i], s.answer.is_none() && i == s.selected, t, mut v) }
     }
 }
 
@@ -350,16 +318,16 @@ priv fn files_card(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn tool_row(tool: complete_blood_work.catalog.Tool, selected: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+priv fn tool_row(tool: complete_blood_work.kit.Spec, at: u64, selected: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let row = v.style(ui.Style {
         bg: .Some(if selected { ui.Color.over_srgb(t.surface, t.text, 0.08) } else { ui.Color.clear() })
         hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.04)), radius: 9.0, pad: ui.Insets.xy(12.0, 0.0)
     })
     let name = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
     let summary = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
-    v.row(tool.name, ui.Box { h: .Fixed(50.0), style: row, gap: 14.0, align: .Center }) { mut v =>
-        v.on_click(.Show(.Tool(tool.id)))
-        tile(symbol(tool.id), color(tool.id), 30.0, mut v)
+    v.row(tool.id, ui.Box { h: .Fixed(50.0), style: row, gap: 14.0, align: .Center }) { mut v =>
+        v.on_click(.Bench(.Open(at)))
+        tile(tool.icon, tool.color(), 30.0, mut v)
         v.col("words", ui.Box { gap: 1.0 }) { mut v =>
             v.text("name", tool.name, name)
             v.text("summary", tool.summary, summary)

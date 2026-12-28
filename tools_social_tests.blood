@@ -1,0 +1,28 @@
+namespace complete_blood_work.tools.social
+
+test "every platform size is read from its name" {
+    for size in SIZES {
+        let wh = pixels(size)
+        assert size.contains("(${wh.0} x ${wh.1})")
+    }
+    assert pixels(SIZES[3]).0 == "1600" && pixels(SIZES[3]).1 == "900"
+    assert pixels("nonsense").0 == "1080"
+}
+
+test "social variations settle a size that is on the list" {
+    let bad: Vec<str> = []
+    for s in specs() {
+        for p in s.preset {
+            if p.0 != "size" { continue }
+            let listed = false
+            for size in SIZES { if size == p.1 { listed = true } }
+            if !listed { bad.push(s.id.clone()) }
+        }
+    }
+    assert std.text.join(bad, " ") == ""
+}
+
+test "keep-clear advice is given where a site covers the picture" {
+    assert advice(SIZES[2]).contains("250") && advice(SIZES[8]).contains("1546 x 423")
+    assert advice(SIZES[0]) == ""
+}

@@ -1,9 +1,2146 @@
 namespace complete_blood_work.tools.data
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+priv const SAMPLE: str = "name,city,amount\nAna,Lisbon,12.50\nBen,Porto,8\nAna,Lisbon,12.50\nCara,,20"
+priv const SAMPLE_JSON: str = "{\"name\": \"Ana\", \"id\": 9007199254740993, \"tags\": [\"a\", \"b\"], \"address\": {\"city\": \"Lisbon\"}}"
+priv const SEPARATORS: [str; 5] = ["Detect", "Comma", "Semicolon", "Tab", "Pipe"]
+priv const MADE: [str; 4] = ["Comma", "Semicolon", "Tab", "Pipe"]
+
+priv fn spec(id: str, name: str, icon: str, summary: str, keywords: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    complete_blood_work.kit.Spec { id: id.clone(), name: name.clone(), group: .Data, icon: icon.clone(), summary: summary.clone(), keywords: keywords.clone(), fields }
+}
+
+priv fn going(move s: complete_blood_work.kit.Spec, go: str) -> complete_blood_work.kit.Spec { s.go = go.clone(); s }
+
+priv fn csv_area(key: str = "text", label: str = "Table (CSV)", start: str = SAMPLE) -> complete_blood_work.kit.Field {
+    complete_blood_work.kit.area(key, label, start)
+}
+
+priv fn pick_file(takes: str = "csv tsv txt") -> complete_blood_work.kit.Field {
+    complete_blood_work.kit.file("file", "Or pick a file", takes).maybe().hinted("Used instead of the text. The result is saved next to it")
+}
+
+priv fn header() -> complete_blood_work.kit.Field { complete_blood_work.kit.switch("header", "First row is the headings", true) }
+priv fn column(key: str, label: str, start: str = "") -> complete_blood_work.kit.Field {
+    complete_blood_work.kit.line(key, label, start).maybe().hinted("A heading or a number, such as 2")
+}
+priv fn json_area(key: str = "text", label: str = "JSON", start: str = SAMPLE_JSON) -> complete_blood_work.kit.Field {
+    complete_blood_work.kit.area(key, label, start)
+}
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let out: Vec<complete_blood_work.kit.Spec> = []
+    for s in table_specs() { out.push(s.clone()) }
+    for s in json_specs() { out.push(s.clone()) }
+    for s in number_specs() { out.push(s.clone()) }
+    out
+}
+
+priv fn table_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let convert = spec("csv-delimiter", "Change CSV separator", "arrow.left.arrow.right", "Switch a table between commas, semicolons, tabs and pipes", "delimiter excel semicolon tab pipe convert",
+        [csv_area(), complete_blood_work.kit.choice("from", "Separated by", SEPARATORS), complete_blood_work.kit.choice("to", "Change to", ["Semicolon", "Comma", "Tab", "Pipe"])])
+    let from_tabs = convert.variant("tsv-to-csv", "Tab-separated to CSV", "Turn tab-separated text, such as copied cells, into CSV", [("from", "Tab"), ("to", "Comma")])
+    from_tabs.fields[0].start = SAMPLE.replace(",", "\t")
+    [
+        going(spec("csv-summary", "Summarize a table", "chart.bar.doc.horizontal", "See what is in each column: types, totals, averages and odd values", "csv analyze profile statistics outliers explore columns",
+            [csv_area(), pick_file(), header()]), "Summarize")
+        going(spec("csv-clean", "Clean a table", "sparkles", "Trim spaces and remove empty or repeated rows from a CSV", "tidy trim dedupe normalize format quoting line endings",
+            [
+                csv_area(), pick_file(), header()
+                complete_blood_work.kit.switch("trim", "Trim spaces around cells", true)
+                complete_blood_work.kit.switch("spaces", "Turn repeated spaces into one")
+                complete_blood_work.kit.switch("empty", "Remove empty rows", true)
+                complete_blood_work.kit.switch("columns", "Remove empty columns")
+                complete_blood_work.kit.switch("duplicates", "Remove repeated rows", true)
+                complete_blood_work.kit.choice("endings", "Line endings", ["Mac", "Windows"])
+            ]), "Clean it")
+        going(spec("csv-duplicates", "Find duplicate rows", "doc.on.doc", "Count repeated rows and give back the table without them", "dedupe unique repeated csv remove",
+            [csv_area(), pick_file(), header(), column("column", "Only compare this column")]), "Find them")
+        spec("csv-missing", "Find empty cells", "questionmark.square.dashed", "See how many cells are empty in each column, and where", "missing values blank null csv",
+            [csv_area(), header(), complete_blood_work.kit.switch("words", "Also count NA, N/A, null and -", true)])
+        going(spec("csv-validate", "Check a CSV for problems", "checkmark.seal", "Find broken quotes, uneven rows and repeated headings", "validate lint errors ragged csv",
+            [csv_area(), pick_file()]), "Check it")
+        spec("csv-format", "Tidy CSV quoting", "quote.opening", "Put quotes only where needed and even out line endings", "format normalize quotes crlf lf",
+            [csv_area(), complete_blood_work.kit.switch("all", "Quote every cell"), complete_blood_work.kit.choice("endings", "Line endings", ["Mac", "Windows"])])
+        convert.clone()
+        from_tabs.clone()
+        convert.variant("csv-to-tsv", "CSV to tab-separated", "Turn CSV into tab-separated text that pastes into a spreadsheet", [("from", "Comma"), ("to", "Tab")])
+        going(spec("csv-to-json", "CSV to JSON", "curlybraces.square", "Turn each row of a table into a JSON object", "convert spreadsheet array",
+            [csv_area(), pick_file(), header(), complete_blood_work.kit.switch("types", "Read numbers and true or false", true)]), "Convert")
+        spec("csv-to-markdown", "CSV to Markdown table", "tablecells.badge.ellipsis", "Turn a table into Markdown for notes, chats and GitHub", "md convert readme",
+            [csv_area(), header()])
+        spec("csv-columns", "Pick or reorder columns", "rectangle.split.3x1", "Keep or drop columns, in the order you want", "select remove delete move csv",
+            [csv_area(), header(), complete_blood_work.kit.line("columns", "Columns", "name, amount").hinted("Headings or numbers, separated by commas"), complete_blood_work.kit.choice("action", "Do what", ["Keep them", "Remove them"])])
+        spec("csv-rename-headings", "Rename column headings", "character.cursor.ibeam", "Give the columns of a table new names", "header rename csv",
+            [csv_area(), complete_blood_work.kit.line("names", "New names", "person, town, total").hinted("In order, separated by commas. Leave one blank to keep it")])
+        spec("csv-split-column", "Split a column", "square.split.2x1", "Break one column into several, for example a full name", "delimiter text to columns csv",
+            [csv_area("text", "Table (CSV)", "name,city\nAna Silva,Lisbon\nBen Costa,Porto"), header(), column("column", "Column to split", "name"), complete_blood_work.kit.line("by", "Split at", " ").maybe().hinted("A space, comma, dash, or the word tab")])
+        spec("csv-merge-columns", "Join columns into one", "arrow.triangle.merge", "Combine two or more columns with a space or other text", "merge concatenate combine csv",
+            [csv_area(), header(), complete_blood_work.kit.line("columns", "Columns", "name, city"), complete_blood_work.kit.line("by", "Put between them", " ").maybe(), complete_blood_work.kit.line("name", "New heading", "combined")])
+        spec("csv-sort", "Sort a table", "arrow.up.arrow.down", "Put the rows in order by any column", "order csv spreadsheet",
+            [csv_area(), header(), column("column", "Sort by", "amount"), complete_blood_work.kit.choice("order", "Order", ["Smallest first", "Largest first"])])
+        spec("csv-filter", "Filter table rows", "line.3.horizontal.decrease.circle", "Keep only the rows that match what you ask for", "search where csv",
+            [csv_area(), header(), column("column", "Column", "city"), complete_blood_work.kit.choice("rule", "Keep rows where it", ["contains", "does not contain", "is exactly", "is not", "starts with", "is more than", "is less than", "is empty", "is not empty"]), complete_blood_work.kit.line("value", "Value", "Lisbon").maybe()])
+        spec("csv-totals", "Totals by group", "sum", "Add up, count or average a column for each name or category", "pivot group subtotal sumif accounting",
+            [csv_area(), header(), column("group", "Group by", "name"), column("value", "Add up", "amount")])
+        spec("csv-join", "Match two tables", "link", "Add columns from a second table by matching a shared column", "vlookup join merge lookup csv",
+            [
+                csv_area("text", "First table", "id,name\n1,Ana\n2,Ben\n3,Cara"), csv_area("other", "Second table", "id,total\n1,40\n3,15")
+                column("column", "Matching column", "id"), complete_blood_work.kit.choice("keep", "Keep", ["Every row of the first", "Only matching rows"])
+            ])
+        spec("csv-stack", "Put tables together", "square.stack", "Add the rows of one table under another, matching headings", "append combine concat merge files csv",
+            [csv_area("text", "First table", "name,total\nAna,40"), csv_area("other", "Second table", "total,name\n15,Cara")])
+        spec("csv-compare", "Compare two tables", "rectangle.split.2x1", "See which rows were added, removed or changed", "diff difference csv changes",
+            [
+                csv_area("text", "Before", "id,total\n1,40\n2,15"), csv_area("other", "After", "id,total\n1,45\n3,9")
+                header(), column("column", "Column that names each row", "id")
+            ])
+        spec("csv-transpose", "Swap rows and columns", "rectangle.portrait.rotate", "Turn a table on its side", "transpose flip pivot csv",
+            [csv_area()])
+    ]
+}
+
+priv fn json_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let format = spec("json-format", "Format JSON", "curlybraces", "Lay JSON out neatly, or squeeze it onto one line", "beautify pretty print indent minify",
+        [json_area(), complete_blood_work.kit.choice("indent", "Layout", ["2 spaces", "4 spaces", "Tabs", "One line"]), complete_blood_work.kit.switch("sort", "Sort the names A to Z")])
+    [
+        format.clone()
+        format.variant("json-minify", "Minify JSON", "Remove every extra space so JSON is as small as possible", [("indent", "One line")])
+        format.variant("json-sort-keys", "Sort JSON names", "Put the names in every JSON object in A to Z order", [("sort", "yes")])
+        spec("json-validate", "Check JSON", "checkmark.circle", "Find out if JSON is correct, with the line and column of a mistake", "validate lint syntax error",
+            [json_area()])
+        spec("json-tree", "Show JSON as an outline", "list.bullet.indent", "Read a large JSON as an indented list", "viewer tree explore",
+            [json_area(), complete_blood_work.kit.number("depth", "Levels to show", "8")])
+        spec("json-flatten", "Flatten JSON", "arrow.down.right.and.arrow.up.left", "Turn nested JSON into one level with names like a.b[0]", "flat dot path",
+            [json_area()])
+        spec("json-unflatten", "Unflatten JSON", "arrow.up.left.and.arrow.down.right", "Rebuild nested JSON from names like a.b[0]", "nest expand dot path",
+            [json_area("text", "Flat JSON", "{\"user.name\": \"Ana\", \"user.tags[0]\": \"a\"}")])
+        spec("json-diff", "Compare two JSON", "plus.forwardslash.minus", "See what differs between two JSON texts, whatever the order of names", "diff difference changes",
+            [json_area("text", "Before", "{\"a\": 1, \"b\": [1, 2]}"), json_area("other", "After", "{\"b\": [1, 3], \"a\": 1.0, \"c\": true}")])
+        spec("json-query", "Search inside JSON", "magnifyingglass", "Pull values out of JSON with a path such as $.items[*].name", "jsonpath query extract jq",
+            [json_area("text", "JSON", "{\"items\": [{\"name\": \"pen\", \"price\": 2}, {\"name\": \"book\", \"price\": 12}]}"), complete_blood_work.kit.line("path", "Path", "$.items[*].name").hinted("Supports . [n] [*] [a:b] and ..name")])
+        spec("json-to-typescript", "JSON to TypeScript", "t.square", "Write TypeScript types that match your JSON", "interface types generate",
+            [json_area(), complete_blood_work.kit.line("name", "Type name", "Root")])
+        spec("json-schema", "JSON Schema from an example", "doc.text.magnifyingglass", "Describe the shape of your JSON as a JSON Schema", "generate infer validate",
+            [json_area()])
+        going(spec("json-to-csv", "JSON to CSV", "tablecells", "Turn a list of JSON objects into a spreadsheet table", "convert excel flatten",
+            [json_area("text", "JSON", "[{\"name\": \"Ana\", \"address\": {\"city\": \"Lisbon\"}}, {\"name\": \"Ben\", \"age\": 30}]"), pick_file("json txt"), complete_blood_work.kit.choice("to", "Separated by", MADE)]), "Convert")
+        spec("json-to-lines", "JSON to JSON Lines", "list.dash", "Put each item of a JSON list on its own line", "jsonl ndjson convert",
+            [json_area("text", "JSON list", "[{\"a\": 1}, {\"a\": 2}]")])
+        spec("lines-to-json", "JSON Lines to JSON", "list.bullet.rectangle", "Join lines of JSON into one neat list", "jsonl ndjson convert log",
+            [json_area("text", "JSON Lines", "{\"a\": 1}\n{\"a\": 2}")])
+        spec("yaml-to-json", "YAML to JSON", "arrow.right.square", "Turn a YAML settings file into JSON", "yml convert config",
+            [complete_blood_work.kit.area("text", "YAML", "name: Ana\ntags:\n  - a\n  - b\nactive: true")])
+        spec("json-to-yaml", "JSON to YAML", "arrow.left.square", "Turn JSON into easy to read YAML", "yml convert config",
+            [json_area()])
+        spec("yaml-validate", "Check YAML", "checkmark.rectangle", "Find out if YAML is correct, with the line of a mistake", "validate lint yml",
+            [complete_blood_work.kit.area("text", "YAML", "name: Ana\nactive: true")])
+    ]
+}
+
+priv fn number_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let stats = spec("statistics", "Statistics calculator", "function", "Average, middle, spread and unusual values of a list of numbers", "mean median mode outliers variance",
+        [
+            complete_blood_work.kit.area("numbers", "Numbers", "12 15 11 19 15 22 14 48")
+            complete_blood_work.kit.choice("show", "Show", ["Everything", "Standard deviation", "Percentiles"])
+            complete_blood_work.kit.number("percentile", "Your own percentile", "90").maybe()
+        ])
+    [
+        stats.clone()
+        stats.variant("standard-deviation", "Standard deviation", "How spread out your numbers are, for a sample or everything", [("show", "Standard deviation"), ("percentile", "")]).shown_in(.Numbers)
+        stats.variant("percentiles", "Percentiles and quartiles", "Quartiles and the values that cut your list at 10% to 99%", [("show", "Percentiles")])
+    ]
+}
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     match id {
+        "csv-summary" | "csv-clean" | "csv-duplicates" | "csv-validate" | "csv-to-json" | "json-to-csv" => with_file(id, a)?
+        _ => pure(id, a)?
+    }
+}
+
+@derive(std.Json)
+priv struct Read { path: str }
+@derive(std.Json)
+priv struct Words { text: str, note: str = "" }
+@derive(std.Json)
+priv struct Save { folder: str, name: str, ending: str, text: str }
+@derive(std.Json)
+priv struct Saved { files: Vec<str> }
+
+/// The tools that can read a file, and then save their result next to it.
+priv fn with_file(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let path = a.get("file")
+    if path.is_empty() {
+        return made(id, a, a.get("text"))?.out
+    }
+    let reply = complete_blood_work.native.kit("files.read", std.json.encode(Read { path: path.clone() }))?
+    let .Ok(words) = try std.json.decode<Words>(reply) else { fail complete_blood_work.kit.wrong("file", "That file could not be read.") }
+    let done = made(id, a, words.text)?
+    let out = done.out
+    if !words.note.is_empty() { out.note = if out.note.is_empty() { words.note.clone() } else { "${words.note} ${out.note}" } }
+    if done.ending.is_empty() { return out }
+    let at = std.text.split(path, "/")
+    let leaf = at[at.len() - 1].clone()
+    let folder = std.text.join(at[0..at.len() - 1].to_vec(), "/")
+    let dots = std.text.split(leaf, ".")
+    let stem = if dots.len() > 1 { std.text.join(dots[0..dots.len() - 1].to_vec(), ".") } else { leaf.clone() }
+    let save = Save { folder, name: "$stem ${done.label}", ending: done.ending.clone(), text: out.text.clone() }
+    let saved = complete_blood_work.native.kit("files.save", std.json.encode(save))?
+    let .Ok(s) = try std.json.decode<Saved>(saved) else { fail complete_blood_work.kit.problem("The result could not be saved.") }
+    out.files = s.files
+    out.text = preview(out.text)
+    out
+}
+
+/// A result, and how to name it when it becomes a file. No ending means it is only shown.
+pub struct Made {
+    pub out: complete_blood_work.kit.Out
+    pub ending: str = ""
+    pub label: str = ""
+}
+
+pub fn made(id: str, a: complete_blood_work.kit.Args, source: str) -> Made fails { complete_blood_work.kit.Problem } {
+    match id {
+        "csv-summary" => Made { out: summary(a, source)? }
+        "csv-validate" => Made { out: validate_csv(source) }
+        "csv-clean" => Made { out: clean(a, source)?, ending: "csv", label: "(cleaned)" }
+        "csv-duplicates" => Made { out: duplicates(a, source)?, ending: "csv", label: "(no duplicates)" }
+        "csv-to-json" => Made { out: csv_to_json(a, source)?, ending: "json", label: "(as JSON)" }
+        "json-to-csv" => Made { out: json_to_csv(a, source)?, ending: if a.get("to") == "Tab" { "tsv" } else { "csv" }, label: "(as table)" }
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
+}
+
+priv fn preview(words: str) -> str {
+    if words.len() <= 4000 { return words.clone() }
+    "${words[0..words.floor_char_boundary(4000)]}\n..."
+}
+
+/// Every tool that works on pasted text alone.
+pub fn pure(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    match id {
+        "csv-missing" => missing(a)?
+        "csv-format" => reformat(a)?
+        "csv-delimiter" => redelimit(a)?
+        "csv-to-markdown" => markdown(a)?
+        "csv-columns" => pick_columns(a)?
+        "csv-rename-headings" => rename_headings(a)?
+        "csv-split-column" => split_column(a)?
+        "csv-merge-columns" => merge_columns(a)?
+        "csv-sort" => sort_table(a)?
+        "csv-filter" => filter(a)?
+        "csv-totals" => totals(a)?
+        "csv-join" => join_tables(a)?
+        "csv-stack" => stack(a)?
+        "csv-compare" => compare_tables(a)?
+        "csv-transpose" => transpose(a)?
+        "json-format" => format_json(a)?
+        "json-validate" => validate_json(a)?
+        "json-tree" => tree(a)?
+        "json-flatten" => flatten_tool(a)?
+        "json-unflatten" => unflatten_tool(a)?
+        "json-diff" => diff(a)?
+        "json-query" => query(a)?
+        "json-to-typescript" => typescript(a)?
+        "json-schema" => schema(a)?
+        "json-to-lines" => to_lines(a)?
+        "lines-to-json" => from_lines(a)?
+        "yaml-to-json" => yaml_to_json(a)?
+        "json-to-yaml" => json_to_yaml(a)?
+        "yaml-validate" => validate_yaml(a)?
+        "statistics" => statistics(a)?
+        _ => fail complete_blood_work.kit.problem("This tool is missing.")
+    }
+}
+
+// Tables
+
+pub struct Table {
+    pub rows: Vec<Vec<str>> = []
+    /// The line each row starts on.
+    pub lines: Vec<u64> = []
+    pub sep: u8 = ','
+}
+
+priv fn sep_of(name: str) -> u8 {
+    match name { "Semicolon" => ';', "Tab" => '\t', "Pipe" => '|', _ => ',' }
+}
+
+priv fn sep_name(sep: u8) -> str {
+    match sep { ';' => "semicolons", '\t' => "tabs", '|' => "pipes", _ => "commas" }
+}
+
+/// The separator that gives the most rows the same number of cells.
+pub fn detect(text: str) -> u8 {
+    let data = std.bytes.of_str(text)
+    let best: u8 = ','
+    let best_score: u64 = 0
+    let marks: Vec<u8> = [',', ';', '\t', '|']
+    for sep in marks {
+        let cursor = csv.Cursor.new(csv.bom_len(data.view_of()), 1)
+        let record = csv.OwnedRecord.new()
+        let width: u64 = 0
+        let same: u64 = 0
+        let seen: u64 = 0
+        while seen < 30 {
+            let step = try cursor.next_record(data.view_of(), csv.Options { delimiter: sep }, mut record)
+            let .Ok(.Some(row)) = step else { break }
+            if row.fields == 0 { continue }
+            if seen == 0 { width = row.fields }
+            if row.fields == width { same += 1 }
+            seen += 1
+        }
+        if width < 2 { continue }
+        let score = same * 1_000_000 / seen * 1000 + std.num.min(width, 999)
+        if score > best_score { best = sep; best_score = score }
+    }
+    best
+}
+
+/// Blank lines are left out. Rows keep the number of cells they were written with.
+pub fn parse_table(text: str, key: str = "text", sep: Option<u8> = .None) -> Table fails { complete_blood_work.kit.Problem } {
+    let data = std.bytes.of_str(text)
+    let table = Table { sep: sep ?? detect(text) }
+    let cursor = csv.Cursor.new(csv.bom_len(data.view_of()), 1)
+    let record = csv.OwnedRecord.new()
+    let line: u64 = 1
+    while true {
+        let step = try cursor.next_record(data.view_of(), csv.Options { delimiter: table.sep }, mut record)
+        let next = match step {
+            .Ok(n) => n
+            .Err(e) => fail complete_blood_work.kit.wrong(key, csv_problem(e))
+        }
+        let .Some(row) = next else { break }
+        if row.fields > 0 {
+            let cells: Vec<str> = []
+            for i in 0..row.fields { cells.push(std.text.from_utf8_lossy(record.field(i))) }
+            table.rows.push(cells)
+            table.lines.push(line)
+        }
+        line = row.line
+    }
+    if table.rows.is_empty() { fail complete_blood_work.kit.wrong(key, "There is no table here yet. Paste some rows.") }
+    table
+}
+
+priv fn csv_problem(e: csv.Error) -> str {
+    match e {
+        .UnclosedQuote { line, .. } => "Line $line opens a quote that is never closed. Add the closing \" mark."
+        .BareQuote { line, .. } => "Line $line has a quote in the middle of a cell. Put the whole cell in quotes and double the inner ones."
+        .TrailingAfterQuote { line, .. } => "Line $line has text after a closing quote."
+        .FieldTooLarge { line, .. } => "Line $line has a cell that is too large."
+        .TooManyFields { line, .. } => "Line $line has too many cells."
+    }
+}
+
+pub fn write_table(rows: [Vec<str>], sep: u8, crlf: bool = false, all: bool = false) -> str {
+    let out = std.bytes.Bytes.new()
+    let options = csv.Options { delimiter: sep }
+    for row in rows {
+        for i in 0..row.len() {
+            if i > 0 { out.push_byte(sep) }
+            if all {
+                out.push_byte('"')
+                out.push_str(row[i].replace("\"", "\"\""))
+                out.push_byte('"')
+            } else if row.len() == 1 && row[0].is_empty() {
+                out.push_str("\"\"")
+            } else {
+                csv.write_field(mut out, std.bytes.of_str(row[i]).view_of(), options)
+            }
+        }
+        if crlf { out.push_byte('\r') }
+        out.push_byte('\n')
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn width(rows: [Vec<str>]) -> u64 {
+    let w: u64 = 0
+    for r in rows { w = std.num.max(w, r.len()) }
+    w
+}
+
+priv fn cell(row: [str], i: u64) -> str { if i < row.len() { row[i].clone() } else { "" } }
+
+priv fn padded(row: [str], w: u64) -> Vec<str> { [cell(row, i) for i in 0..w] }
+
+/// Headings and the other rows, all the same width. Without headings they are called "Column 1" and so on.
+priv fn split_head(t: Table, has_header: bool) -> (Vec<str>, Vec<Vec<str>>) {
+    let w = width(t.rows)
+    let head = if has_header { padded(t.rows[0], w) } else { ["Column ${i + 1}" for i in 0..w] }
+    let from: u64 = if has_header { 1 } else { 0 }
+    let body = [padded(t.rows[i], w) for i in from..t.rows.len()]
+    (head, body)
+}
+
+priv fn put_table(head: [str], body: [Vec<str>], has_header: bool, sep: u8, words: str) -> complete_blood_work.kit.Out {
+    let all: Vec<Vec<str>> = []
+    if has_header { all.push(head.to_vec()) }
+    for r in body { all.push(r.clone()) }
+    let out = complete_blood_work.kit.text(write_table(all, sep))
+    out.answer = words.clone()
+    out
+}
+
+priv fn count(n: u64, one: str) -> str {
+    "${complete_blood_work.kit.pretty(n.to_f64())} $one${if n == 1 { "" } else { "s" }}"
+}
+
+/// A column by its heading, or its number from 1. Blank means the first.
+priv fn find_column(head: [str], wanted: str, key: str) -> u64 fails { complete_blood_work.kit.Problem } {
+    let name = wanted.trim()
+    if name.is_empty() { return 0 }
+    for i in 0..head.len() { if head[i].trim() == name { return i } }
+    for i in 0..head.len() { if std.text.lower(head[i].trim()) == std.text.lower(name) { return i } }
+    if whole_number(name) is .Some(n) { if n >= 1 && n <= head.len().to_i64() { return n.to_u64() - 1 } }
+    fail complete_blood_work.kit.wrong(key, "There is no column \"$name\". The columns are: ${std.text.join(head.to_vec(), ", ")}.")
+}
+
+priv fn find_columns(head: [str], wanted: str, key: str) -> Vec<u64> fails { complete_blood_work.kit.Problem } {
+    let picked: Vec<u64> = []
+    for name in std.text.split(wanted, ",") {
+        if name.trim().is_empty() { continue }
+        picked.push(find_column(head, name, key)?)
+    }
+    if picked.is_empty() { fail complete_blood_work.kit.wrong(key, "Say which columns, separated by commas.") }
+    picked
+}
+
+priv fn digits_only(s: str) -> bool {
+    for c in s.chars() { if c < '0' || c > '9' { return false } }
+    !s.is_empty()
+}
+
+/// Commas between groups of three digits, as in 1,234,567.
+priv fn grouped(whole: str, mark: str) -> bool {
+    let parts = std.text.split(whole, mark)
+    if parts[0].len() > 3 || !digits_only(parts[0]) { return false }
+    for i in 1..parts.len() { if parts[i].len() != 3 || !digits_only(parts[i]) { return false } }
+    true
+}
+
+/// A number as people and spreadsheets write it: currency signs, grouped thousands, a percent sign,
+/// or (12.50) for a negative one. With `comma`, the decimal mark is a comma.
+pub fn read_number(text: str, comma: bool = false) -> Option<f64> {
+    let s = text.trim().replace("$", "").replace("€", "").replace("£", "").replace("¥", "").replace("\u{a0}", " ").trim().clone()
+    let negative = false
+    if s.len() > 2 && s.starts_with("(") && s.ends_with(")") { negative = true; s = s[1..s.len() - 1].trim().clone() }
+    if s.ends_with("%") { s = s[0..s.len() - 1].trim().clone() }
+    if s.starts_with("-") { negative = !negative; s = s[1..].trim().clone() }
+    else if s.starts_with("+") { s = s[1..].clone() }
+    let mark = if comma { "," } else { "." }
+    let group = if comma { "." } else { "," }
+    let parts = std.text.split(s, mark)
+    if parts.len() > 2 { return .None }
+    let whole = parts[0].clone()
+    if whole.contains(group) {
+        if !grouped(whole, group) { return .None }
+        whole = whole.replace(group, "")
+    }
+    let fraction = if parts.len() == 2 { parts[1].clone() } else { "" }
+    let exponent = ""
+    if parts.len() == 1 {
+        let e = std.text.split(std.text.lower(whole), "e")
+        if e.len() == 2 {
+            let power = if e[1].starts_with("-") || e[1].starts_with("+") { e[1][1..].clone() } else { e[1].clone() }
+            if !digits_only(power) { return .None }
+            whole = e[0].clone()
+            exponent = "e${e[1]}"
+        }
+    }
+    if (!whole.is_empty() && !digits_only(whole)) || (!fraction.is_empty() && !digits_only(fraction)) || (whole.is_empty() && fraction.is_empty()) { return .None }
+    let plain = "${if whole.is_empty() { "0" } else { whole }}.${if fraction.is_empty() { "0" } else { fraction }}"
+    if !exponent.is_empty() { plain = "$whole$exponent" }
+    let x = (try std.num.parse_f64(plain)).ok()?
+    .Some(if negative { -x } else { x })
+}
+
+/// Semicolon files usually come from places that write 1,5 for one and a half.
+priv fn decimal_comma(sep: u8, body: [Vec<str>], col: u64) -> bool {
+    if sep != ';' { return false }
+    for row in body {
+        let v = row[col].trim()
+        if v.contains(",") && read_number(v, true).is_some() && read_number(v).is_none() { return true }
+        let parts = std.text.split(v, ",")
+        if parts.len() == 2 && parts[1].len() != 3 && read_number(v, true).is_some() { return true }
+    }
+    false
+}
+
+/// The column's numbers, or `.None` if any filled cell is not one. Codes such as 007 are not numbers.
+priv fn numbers_in(sep: u8, body: [Vec<str>], col: u64) -> Option<Vec<f64>> {
+    let comma = decimal_comma(sep, body, col)
+    let out: Vec<f64> = []
+    for row in body {
+        let v = row[col].trim()
+        if v.is_empty() { continue }
+        if v.len() > 1 && v.starts_with("0") && digits_only(v) { return .None }
+        let .Some(x) = read_number(v, comma) else { return .None }
+        out.push(x)
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+priv fn summary(a: complete_blood_work.kit.Args, source: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(source)?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let out = complete_blood_work.kit.answer("${count(body.len(), "row")}, ${count(head.len(), "column")}")
+    let words: Vec<str> = []
+    for c in 0..head.len() {
+        let values: Vec<str> = []
+        for row in body { if !row[c].trim().is_empty() { values.push(row[c].clone()) } }
+        let seen: Map<str, u64> = Map.new()
+        for v in values { seen.insert(v.clone(), (seen.lookup(v.clone()) ?? 0) + 1) }
+        let empty = body.len() - values.len()
+        words.push("${head[c]}\n  ${count(values.len(), "value")}, ${count(empty, "empty cell")}, ${count(seen.len(), "different value")}")
+        if values.is_empty() { continue }
+        if numbers_in(t.sep, body, c) is .Some(xs) {
+            xs.sort_by { x, y => order(x, y) }
+            let total = sum(xs)
+            words.push("  Numbers from ${show(xs[0])} to ${show(xs[xs.len() - 1])}")
+            words.push("  Total ${show(total)}, average ${show(total / xs.len().to_f64())}, middle ${show(percentile(xs, 50.0))}")
+            let odd = outliers(xs)
+            if !odd.is_empty() { words.push("  Unusual values: ${listed(odd, 8)}") }
+        } else {
+            let longest: u64 = 0
+            let top = ""
+            let times: u64 = 0
+            for v in values {
+                let letters: u64 = 0
+                for _ch in v.chars() { letters += 1 }
+                longest = std.num.max(longest, letters)
+                let n = seen.lookup(v.clone()) ?? 0
+                if n > times { top = v.clone(); times = n }
+            }
+            let kind = if all_dates(values) { "Dates" } else if all_yes_no(values) { "Yes or no" } else { "Text" }
+            words.push("  $kind, longest is ${count(longest, "letter")}")
+            if times > 1 { words.push("  Most common: $top (${count(times, "time")})") }
+        }
+    }
+    out.text = std.text.join(words, "\n")
+    out.note = "Read as separated by ${sep_name(t.sep)}. Unusual values are more than 1.5 times the middle half away from it."
+    out
+}
+
+priv fn all_dates(values: [str]) -> bool {
+    for v in values {
+        let s = v.trim()
+        let dash = std.text.split(s, "-")
+        let slash = std.text.split(s, "/")
+        let parts = if dash.len() == 3 { dash } else { slash }
+        if parts.len() != 3 || !(digits_only(parts[0]) && digits_only(parts[1]) && digits_only(parts[2])) { return false }
+        if !(parts[0].len() == 4 || parts[2].len() == 4 || parts[2].len() == 2) { return false }
+    }
+    true
+}
+
+priv fn all_yes_no(values: [str]) -> bool {
+    for v in values {
+        let s = std.text.lower(v.trim())
+        if !(s == "yes" || s == "no" || s == "true" || s == "false") { return false }
+    }
+    true
+}
+
+priv fn clean(a: complete_blood_work.kit.Args, source: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(source)?
+    let w = width(t.rows)
+    let rows: Vec<Vec<str>> = []
+    let seen: Set<str> = Set.new()
+    let empty: u64 = 0
+    let repeated: u64 = 0
+    for i in 0..t.rows.len() {
+        let row = padded(t.rows[i], w)
+        for c in 0..w {
+            if a.on("trim") { row[c] = row[c].trim().clone() }
+            if a.on("spaces") {
+                while row[c].contains("  ") { row[c] = row[c].replace("  ", " ") }
+            }
+        }
+        if a.on("empty") && blank(row) { empty += 1; continue }
+        if a.on("duplicates") && !(i == 0 && a.on("header")) && !seen.insert(std.json.encode(joined(row))) { repeated += 1; continue }
+        rows.push(row)
+    }
+    let dropped: u64 = 0
+    if a.on("columns") && !rows.is_empty() {
+        let keep: Vec<u64> = []
+        for c in 0..w {
+            let used = false
+            let from: u64 = if a.on("header") && rows.len() > 1 { 1 } else { 0 }
+            for i in from..rows.len() { if !rows[i][c].trim().is_empty() { used = true; break } }
+            if used { keep.push(c) }
+        }
+        dropped = w - keep.len()
+        rows = [[row[c].clone() for c in keep] for row in rows]
+    }
+    let out = complete_blood_work.kit.text(write_table(rows, t.sep, a.get("endings") == "Windows"))
+    out.answer = count(rows.len(), "row")
+    out.row("Empty rows removed", "$empty")
+    out.row("Repeated rows removed", "$repeated")
+    out.row("Empty columns removed", "$dropped")
+    out
+}
+
+priv fn blank(row: [str]) -> bool {
+    for c in row { if !c.trim().is_empty() { return false } }
+    true
+}
+
+/// A row as one text that no other row shares.
+priv fn joined(row: [str]) -> str { std.text.join([std.json.encode(c.clone()) for c in row], ",") }
+
+priv fn duplicates(a: complete_blood_work.kit.Args, source: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(source)?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let by: Option<u64> = .None
+    if !a.get("column").trim().is_empty() { by = .Some(find_column(head, a.get("column"), "column")?) }
+    let first: Map<str, u64> = Map.new()
+    let kept: Vec<Vec<str>> = []
+    let found: Vec<str> = []
+    let extra: u64 = 0
+    for i in 0..body.len() {
+        let key = if by is .Some(c) { body[i][c].clone() } else { joined(body[i]) }
+        let line = t.lines[i + (if has_header { 1 } else { 0 })]
+        if first.lookup(key.clone()) is .Some(seen) {
+            extra += 1
+            if found.len() < 50 { found.push("Line $line repeats line $seen") }
+        } else {
+            first.insert(key, line)
+            kept.push(body[i].clone())
+        }
+    }
+    let out = put_table(head, kept, has_header, t.sep, if extra == 0 { "No repeated rows" } else { count(extra, "repeated row") })
+    if extra > 0 { out.row("Where", std.text.join(found, "; ")) }
+    out.row("Rows kept", "${kept.len()}")
+    out
+}
+
+priv fn missing(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let total: u64 = 0
+    let out = complete_blood_work.kit.Out {}
+    for c in 0..head.len() {
+        let lines: Vec<str> = []
+        let n: u64 = 0
+        for i in 0..body.len() {
+            let v = std.text.lower(body[i][c].trim())
+            if v.is_empty() || (a.on("words") && (v == "na" || v == "n/a" || v == "null" || v == "-")) {
+                n += 1
+                if lines.len() < 8 { lines.push("${t.lines[i + (if has_header { 1 } else { 0 })]}") }
+            }
+        }
+        total += n
+        let share = if body.is_empty() { 0.0 } else { n.to_f64() * 100.0 / body.len().to_f64() }
+        let place = if n == 0 { "" } else { " on line ${std.text.join(lines, ", ")}${if n > 8 { " and more" } else { "" }}" }
+        out.row(head[c], "$n empty (${complete_blood_work.kit.pretty(share, 1)}%)$place")
+    }
+    out.answer = if total == 0 { "No empty cells" } else { count(total, "empty cell") }
+    out
+}
+
+priv fn validate_csv(source: str) -> complete_blood_work.kit.Out {
+    let sep = detect(source)
+    let t = match try parse_table(source, "text", .Some(sep)) {
+        .Ok(t) => t
+        .Err(e) => return complete_blood_work.kit.answer("This file is broken").noted(e.message)
+    }
+    let problems: Vec<str> = []
+    let data = std.bytes.of_str(source)
+    let cursor = csv.Cursor.new(csv.bom_len(data.view_of()), 1)
+    let record = csv.OwnedRecord.new()
+    while true {
+        let step = try cursor.next_record(data.view_of(), csv.Options { delimiter: sep, strict_quotes: true }, mut record)
+        match step {
+            .Ok(.Some(_)) => {}
+            .Ok(.None) => break
+            .Err(e) => { problems.push(csv_problem(e)); break }
+        }
+    }
+    let w = t.rows[0].len()
+    let uneven: u64 = 0
+    for i in 1..t.rows.len() {
+        if t.rows[i].len() == w { continue }
+        uneven += 1
+        if uneven <= 20 { problems.push("Line ${t.lines[i]} has ${count(t.rows[i].len(), "cell")}, but the first row has $w.") }
+    }
+    if uneven > 20 { problems.push("${uneven - 20} more rows have a different number of cells.") }
+    let seen: Set<str> = Set.new()
+    for i in 0..w {
+        let name = t.rows[0][i].trim()
+        if name.is_empty() { problems.push("Column ${i + 1} has no heading.") }
+        else if !seen.insert(std.text.lower(name)) { problems.push("The heading \"$name\" is used more than once.") }
+    }
+    let out = complete_blood_work.kit.answer(if problems.is_empty() { "No problems found" } else { count(problems.len(), "problem") })
+    out.text = std.text.join(problems, "\n")
+    out.row("Rows", "${t.rows.len()}")
+    out.row("Columns", "$w")
+    out.row("Separated by", sep_name(sep))
+    out
+}
+
+priv fn reformat(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    complete_blood_work.kit.text(write_table(t.rows, t.sep, a.get("endings") == "Windows", a.on("all")))
+}
+
+priv fn redelimit(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let from: Option<u8> = .None
+    if a.get("from") != "Detect" { from = .Some(sep_of(a.get("from"))) }
+    let t = parse_table(a.get("text"), "text", from)?
+    complete_blood_work.kit.text(write_table(t.rows, sep_of(a.get("to"))))
+}
+
+priv fn json_scalar(v: str, comma: bool) -> std.json.Value {
+    if v == "true" { return .Bool { value: true } }
+    if v == "false" { return .Bool { value: false } }
+    let s = if comma { v.replace(",", ".") } else { v.clone() }
+    if json_number(s) { return .Number { value: std.json.Number { text: s } } }
+    .Str { value: v.clone() }
+}
+
+/// Written exactly as JSON writes numbers, so that no digit of an id or a code changes.
+pub fn json_number(s: str) -> bool {
+    let at: u64 = if s.starts_with("-") { 1 } else { 0 }
+    let start = at
+    while at < s.len() && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1 }
+    if at == start || (s.byte(start) == '0' && at > start + 1) { return false }
+    if at < s.len() && s.byte(at) == '.' {
+        at += 1
+        let from = at
+        while at < s.len() && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1 }
+        if at == from { return false }
+    }
+    if at < s.len() && (s.byte(at) == 'e' || s.byte(at) == 'E') {
+        at += 1
+        if at < s.len() && (s.byte(at) == '+' || s.byte(at) == '-') { at += 1 }
+        let from = at
+        while at < s.len() && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1 }
+        if at == from { return false }
+    }
+    at == s.len()
+}
+
+priv fn csv_to_json(a: complete_blood_work.kit.Args, source: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(source)?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let names: Vec<str> = []
+    for h in head {
+        let name = h.clone()
+        let n: u64 = 2
+        while names.contains(name) { name = "$h $n"; n += 1 }
+        names.push(name)
+    }
+    let comma = [decimal_comma(t.sep, body, c) for c in 0..head.len()]
+    let items = std.buf.new<std.json.Value>()
+    for row in body {
+        let values: Vec<std.json.Value> = []
+        for c in 0..head.len() {
+            values.push(if a.on("types") { json_scalar(row[c], comma[c]) } else { .Str { value: row[c].clone() } })
+        }
+        if has_header {
+            let object = std.json.object()
+            for c in 0..head.len() { object.push(names[c], values[c]) }
+            items.push(object.finish())
+        } else {
+            let list = std.buf.new<std.json.Value>()
+            for v in values { list.push(v.clone()) }
+            items.push(.List { items: list })
+        }
+    }
+    let out = complete_blood_work.kit.text(pretty_json(.List { items }, "  "))
+    out.answer = count(body.len(), if has_header { "object" } else { "row" })
+    out
+}
+
+priv fn markdown(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let (head, body) = split_head(t, a.on("header"))
+    let lines: Vec<str> = [md_row(head), md_row([if numbers_in(t.sep, body, c).is_some() { "---:" } else { "---" } for c in 0..head.len()])]
+    for row in body { lines.push(md_row(row)) }
+    complete_blood_work.kit.text(std.text.join(lines, "\n"))
+}
+
+priv fn md_row(row: [str]) -> str {
+    "| ${std.text.join([c.replace("|", "\\|").replace("\r\n", "<br>").replace("\n", "<br>") for c in row], " | ")} |"
+}
+
+priv fn pick_columns(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let picked = find_columns(head, a.get("columns"), "columns")?
+    if a.get("action") == "Remove them" {
+        let rest: Vec<u64> = []
+        for c in 0..head.len() { if !picked.contains(c) { rest.push(c) } }
+        picked = rest
+    }
+    if picked.is_empty() { fail complete_blood_work.kit.wrong("columns", "That would remove every column.") }
+    let rows = [[row[c].clone() for c in picked] for row in body]
+    put_table([head[c].clone() for c in picked], rows, has_header, t.sep, count(picked.len(), "column"))
+}
+
+priv fn rename_headings(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let (head, body) = split_head(t, true)
+    let names = std.text.split(a.get("names"), ",")
+    if names.len() > head.len() { fail complete_blood_work.kit.wrong("names", "There are only ${count(head.len(), "column")}.") }
+    for i in 0..names.len() { if !names[i].trim().is_empty() { head[i] = names[i].trim().clone() } }
+    put_table(head, body, true, t.sep, "")
+}
+
+priv fn split_column(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let c = find_column(head, a.get("column"), "column")?
+    let by = a.get("by")
+    if std.text.lower(by.trim()) == "tab" { by = "\t" }
+    if by.is_empty() { fail complete_blood_work.kit.wrong("by", "Say what to split at, such as a space or a comma.") }
+    let parts: Vec<Vec<str>> = []
+    let most: u64 = 1
+    for row in body {
+        let pieces: Vec<str> = if row[c].is_empty() { [""] } else { std.text.split(row[c], by) }
+        most = std.num.max(most, pieces.len())
+        parts.push(pieces)
+    }
+    if most > 100 { fail complete_blood_work.kit.wrong("by", "That would make $most columns. Choose a different mark.") }
+    let new_head: Vec<str> = []
+    for i in 0..head.len() {
+        if i != c { new_head.push(head[i].clone()); continue }
+        for p in 0..most { new_head.push("${head[c]} ${p + 1}") }
+    }
+    let rows: Vec<Vec<str>> = []
+    for r in 0..body.len() {
+        let row: Vec<str> = []
+        for i in 0..head.len() {
+            if i != c { row.push(body[r][i].clone()); continue }
+            for p in 0..most { row.push(cell(parts[r], p)) }
+        }
+        rows.push(row)
+    }
+    put_table(new_head, rows, has_header, t.sep, count(most, "new column"))
+}
+
+priv fn merge_columns(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let picked = find_columns(head, a.get("columns"), "columns")?
+    let place = picked[0]
+    for p in picked { place = std.num.min(place, p) }
+    let new_head: Vec<str> = []
+    for i in 0..head.len() {
+        if i == place { new_head.push(a.get("name")) }
+        if !picked.contains(i) { new_head.push(head[i].clone()) }
+    }
+    let rows: Vec<Vec<str>> = []
+    for row in body {
+        let pieces: Vec<str> = []
+        for p in picked { if !row[p].is_empty() { pieces.push(row[p].clone()) } }
+        let next: Vec<str> = []
+        for i in 0..head.len() {
+            if i == place { next.push(std.text.join(pieces, a.get("by"))) }
+            if !picked.contains(i) { next.push(row[i].clone()) }
+        }
+        rows.push(next)
+    }
+    put_table(new_head, rows, has_header, t.sep, "")
+}
+
+priv fn order(x: f64, y: f64) -> std.Ordering {
+    if x < y { .Less } else if x > y { .Greater } else { .Equal }
+}
+
+priv fn text_order(x: str, y: str) -> std.Ordering {
+    let n = std.num.min(x.len(), y.len())
+    for i in 0..n {
+        if x.byte(i) < y.byte(i) { return .Less }
+        if x.byte(i) > y.byte(i) { return .Greater }
+    }
+    if x.len() < y.len() { .Less } else if x.len() > y.len() { .Greater } else { .Equal }
+}
+
+priv fn sort_table(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let c = find_column(head, a.get("column"), "column")?
+    let down = a.get("order") == "Largest first"
+    let comma = decimal_comma(t.sep, body, c)
+    let numeric = numbers_in(t.sep, body, c).is_some()
+    let keys: Vec<(bool, f64, str, u64)> = []
+    for i in 0..body.len() {
+        let v = body[i][c].trim()
+        keys.push((v.is_empty(), if numeric { read_number(v, comma) ?? 0.0 } else { 0.0 }, std.text.lower(v), i))
+    }
+    keys.sort_by { x, y =>
+        if x.0 != y.0 { return if x.0 { .Greater } else { .Less } }
+        let by = if numeric { order(x.1, y.1) } else { text_order(x.2, y.2) }
+        if by != .Equal { return if !down { by } else if by == .Less { .Greater } else { .Less } }
+        x.3.cmp(y.3)
+    }
+    let rows = [body[k.3].clone() for k in keys]
+    put_table(head, rows, has_header, t.sep, "")
+}
+
+priv fn filter(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let c = find_column(head, a.get("column"), "column")?
+    let rule = a.get("rule")
+    let wanted = std.text.lower(a.get("value").trim())
+    let comma = decimal_comma(t.sep, body, c)
+    let limit = 0.0
+    if rule == "is more than" || rule == "is less than" {
+        let .Some(n) = read_number(wanted, comma) else { fail complete_blood_work.kit.wrong("value", "Type a number to compare with.") }
+        limit = n
+    }
+    let rows: Vec<Vec<str>> = []
+    for row in body {
+        let v = std.text.lower(row[c].trim())
+        let keep = match rule {
+            "contains" => v.contains(wanted)
+            "does not contain" => !v.contains(wanted)
+            "is exactly" => v == wanted
+            "is not" => v != wanted
+            "starts with" => v.starts_with(wanted)
+            "is more than" => match read_number(v, comma) { .Some(x) => x > limit, .None => false }
+            "is less than" => match read_number(v, comma) { .Some(x) => x < limit, .None => false }
+            "is empty" => v.is_empty()
+            _ => !v.is_empty()
+        }
+        if keep { rows.push(row.clone()) }
+    }
+    put_table(head, rows, has_header, t.sep, "${rows.len()} of ${count(body.len(), "row")}")
+}
+
+priv fn totals(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let has_header = a.on("header")
+    let (head, body) = split_head(t, has_header)
+    let g = find_column(head, a.get("group"), "group")?
+    let v = find_column(head, a.get("value"), "value")?
+    let comma = decimal_comma(t.sep, body, v)
+    let groups: Map<str, (f64, u64)> = Map.new()
+    let skipped: Vec<str> = []
+    let all = 0.0
+    for i in 0..body.len() {
+        let key = body[i][g].trim().clone()
+        let text = body[i][v].trim()
+        if text.is_empty() { continue }
+        let .Some(x) = read_number(text, comma) else {
+            if skipped.len() < 5 { skipped.push("line ${t.lines[i + (if has_header { 1 } else { 0 })]} (\"$text\")") }
+            continue
+        }
+        let now = groups.lookup(key.clone()) ?? (0.0, 0)
+        groups.insert(key, (now.0 + x, now.1 + 1))
+        all += x
+    }
+    let rows: Vec<Vec<str>> = []
+    for key in groups.keys_view() {
+        let now = groups.lookup(key.clone()) ?? (0.0, 0)
+        rows.push([key.clone(), plain(now.0), "${now.1}", plain(now.0 / now.1.to_f64())])
+    }
+    let out = put_table([head[g].clone(), "total", "count", "average"], rows, true, t.sep, "Total ${show(all)}")
+    if !skipped.is_empty() { out.note = "Left out, not a number: ${std.text.join(skipped, ", ")}." }
+    out
+}
+
+priv fn join_tables(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let first = parse_table(a.get("text"))?
+    let second = parse_table(a.get("other"), "other")?
+    let (head, body) = split_head(first, true)
+    let (other_head, other_body) = split_head(second, true)
+    let c = find_column(head, a.get("column"), "column")?
+    let d = find_column(other_head, head[c], "other")?
+    let extra: Vec<u64> = []
+    for i in 0..other_head.len() { if i != d { extra.push(i) } }
+    let lookup: Map<str, Vec<u64>> = Map.new()
+    for i in 0..other_body.len() {
+        let key = other_body[i][d].trim().clone()
+        let at = lookup.lookup(key.clone()) ?? []
+        at.push(i)
+        lookup.insert(key, at)
+    }
+    let rows: Vec<Vec<str>> = []
+    let unmatched: u64 = 0
+    for row in body {
+        let hits = lookup.lookup(row[c].trim().clone()) ?? []
+        if hits.is_empty() {
+            unmatched += 1
+            if a.get("keep") == "Only matching rows" { continue }
+            let next = row.clone()
+            for _e in extra { next.push("") }
+            rows.push(next)
+        }
+        for h in hits {
+            let next = row.clone()
+            for e in extra { next.push(other_body[h][e].clone()) }
+            rows.push(next)
+        }
+    }
+    let new_head = head.clone()
+    for e in extra { new_head.push(other_head[e].clone()) }
+    let out = put_table(new_head, rows, true, first.sep, count(rows.len(), "row"))
+    out.row("Rows of the first with no match", "$unmatched")
+    out
+}
+
+priv fn stack(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let first = parse_table(a.get("text"))?
+    let second = parse_table(a.get("other"), "other")?
+    let (head, body) = split_head(first, true)
+    let (other_head, other_body) = split_head(second, true)
+    let names = head.clone()
+    let place: Vec<u64> = []
+    for h in other_head {
+        let found: Option<u64> = .None
+        for i in 0..names.len() {
+            if std.text.lower(names[i].trim()) == std.text.lower(h.trim()) && !place.contains(i) { found = .Some(i); break }
+        }
+        if found is .Some(i) { place.push(i) } else { place.push(names.len()); names.push(h.clone()) }
+    }
+    let rows = [padded(row, names.len()) for row in body]
+    for row in other_body {
+        let next = ["" for _i in 0..names.len()]
+        for i in 0..row.len() { next[place[i]] = row[i].clone() }
+        rows.push(next)
+    }
+    put_table(names, rows, true, first.sep, count(rows.len(), "row"))
+}
+
+priv fn compare_tables(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let before = parse_table(a.get("text"))?
+    let after = parse_table(a.get("other"), "other")?
+    let has_header = a.on("header")
+    let (head, old) = split_head(before, has_header)
+    let (new_head, new) = split_head(after, has_header)
+    let c = find_column(head, a.get("column"), "column")?
+    let d = if has_header { find_column(new_head, head[c], "other")? } else { c }
+    if d >= new_head.len() { fail complete_blood_work.kit.wrong("other", "The second table has too few columns.") }
+    let changes: Vec<str> = []
+    if has_header {
+        for h in head { if !new_head.contains(h) { changes.push("Column removed: $h") } }
+        for h in new_head { if !head.contains(h) { changes.push("Column added: $h") } }
+    }
+    // Rows that share a name are matched in order.
+    let waiting: Map<str, Vec<u64>> = Map.new()
+    for i in 0..old.len() {
+        let key = old[i][c].clone()
+        let at = waiting.lookup(key.clone()) ?? []
+        at.push(i)
+        waiting.insert(key, at)
+    }
+    let added: u64 = 0
+    let changed: u64 = 0
+    let matched: Set<u64> = Set.new()
+    for row in new {
+        let at = waiting.lookup(row[d].clone()) ?? []
+        if at.is_empty() {
+            added += 1
+            changes.push("Added: ${std.text.join(row, ", ")}")
+            continue
+        }
+        let i = at[0]
+        waiting.insert(row[d].clone(), at[1..].to_vec())
+        let _ = matched.insert(i)
+        let parts: Vec<str> = []
+        for x in 0..head.len() {
+            let y = if has_header {
+                let found: Option<u64> = .None
+                for k in 0..new_head.len() { if new_head[k] == head[x] { found = .Some(k); break } }
+                let .Some(k) = found else { continue }
+                k
+            } else { x }
+            let now = cell(row, y)
+            if now != old[i][x] { parts.push("${head[x]} \"${old[i][x]}\" became \"$now\"") }
+        }
+        if !parts.is_empty() { changed += 1; changes.push("Changed ${row[d]}: ${std.text.join(parts, ", ")}") }
+    }
+    let removed: u64 = 0
+    for i in 0..old.len() {
+        if matched.contains(i) { continue }
+        removed += 1
+        changes.push("Removed: ${std.text.join(old[i].clone(), ", ")}")
+    }
+    let out = complete_blood_work.kit.answer(if changes.is_empty() { "The tables hold the same rows" } else { "$added added, $removed removed, $changed changed" })
+    out.text = std.text.join(changes, "\n")
+    out
+}
+
+priv fn transpose(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = parse_table(a.get("text"))?
+    let w = width(t.rows)
+    if w > 100_000 { fail complete_blood_work.kit.problem("This table is too wide.") }
+    let rows = [[cell(row, c) for row in t.rows] for c in 0..w]
+    complete_blood_work.kit.text(write_table(rows, t.sep))
+}
+
+// JSON
+
+/// The line and column (in letters, from 1) of a byte position.
+priv fn place(text: str, at: u64) -> (u64, u64) {
+    let line: u64 = 1
+    let col: u64 = 1
+    for i in 0..std.num.min(at, text.len()) {
+        let b = text.byte(i)
+        if b == '\n' { line += 1; col = 1 }
+        else if b < 0x80 || b >= 0xc0 { col += 1 }
+    }
+    (line, col)
+}
+
+pub fn parse_json(source: str, key: str = "text") -> std.json.Value fails { complete_blood_work.kit.Problem } {
+    let text = if source.starts_with("\u{feff}") { source[3..].clone() } else { source.clone() }
+    if text.trim().is_empty() { fail complete_blood_work.kit.wrong(key, "There is no JSON here yet.") }
+    match try std.json.decode<std.json.Value>(text) {
+        .Ok(v) => v
+        .Err(bad) => fail complete_blood_work.kit.wrong(key, json_problem(text, bad.at, bad.expected))
+    }
+}
+
+priv fn json_problem(text: str, at: u64, expected: str) -> str {
+    let stop = std.num.min(at, text.len())
+    let before = stop
+    while before > 0 && (text.byte(before - 1) == ' ' || text.byte(before - 1) == '\n' || text.byte(before - 1) == '\t' || text.byte(before - 1) == '\r') { before -= 1 }
+    let prev: u8 = if before > 0 { text.byte(before - 1) } else { 0 }
+    let here: u8 = if stop < text.len() { text.byte(stop) } else { 0 }
+    let spot = stop
+    let why = if stop >= text.len() {
+        "The JSON ends too early. A bracket or a quote is probably not closed."
+    } else if (here == '}' || here == ']') && prev == ',' {
+        spot = before - 1
+        "There is a comma after the last item. Remove it."
+    } else if here == '\'' {
+        "Use double quotes, not single quotes."
+    } else if here == '/' {
+        "JSON cannot have comments."
+    } else if expected.contains("depth") || expected.contains("nest") {
+        "The JSON is nested too deeply."
+    } else if here == '"' && (prev == '"' || prev == '}' || prev == ']' || (prev >= '0' && prev <= '9')) {
+        "A comma or colon is missing before this."
+    } else {
+        "This is not valid JSON (expected ${expected.replace("`", "")})."
+    }
+    let (line, col) = place(text, spot)
+    "Line $line, column $col: $why"
+}
+
+priv fn quoted(s: str) -> str { std.json.encode(s.clone()) }
+
+pub fn pretty_json(v: std.json.Value, indent: str) -> str {
+    if indent.is_empty() { return v.encode() }
+    let out = ""
+    lay_out(v, indent, "\n", mut out)
+    out
+}
+
+priv fn lay_out(v: std.json.Value, indent: str, newline: str, mut out: str) {
+    let inner = "$newline$indent"
+    match v {
+        .List { items } => {
+            if items.len() == 0 { out.push("[]"); return }
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                out.push(inner)
+                lay_out(items[i], indent, inner, mut out)
+            }
+            out.push(newline)
+            out.push("]")
+        }
+        .Object { keys, values } => {
+            if keys.len() == 0 { out.push("{}"); return }
+            out.push("{")
+            for i in 0..keys.len() {
+                if i > 0 { out.push(",") }
+                out.push(inner)
+                out.push(quoted(keys[i]))
+                out.push(": ")
+                lay_out(values[i], indent, inner, mut out)
+            }
+            out.push(newline)
+            out.push("}")
+        }
+        _ => out.push(v.encode())
+    }
+}
+
+/// The same value with the names of every object in order.
+pub fn sorted(v: std.json.Value) -> std.json.Value {
+    match v {
+        .List { items } => {
+            let next = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { next.push(sorted(items[i])) }
+            .List { items: next }
+        }
+        .Object { keys, values } => {
+            let order: Vec<(str, u64)> = [(keys[i].clone(), i) for i in 0..keys.len()]
+            order.sort_by { x, y =>
+                let by = text_order(x.0, y.0)
+                if by == .Equal { x.1.cmp(y.1) } else { by }
+            }
+            let object = std.json.object()
+            for o in order { object.push(o.0, sorted(values[o.1])) }
+            object.finish()
+        }
+        _ => v.clone()
+    }
+}
+
+priv fn format_json(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = parse_json(a.get("text"))?
+    if a.on("sort") { v = sorted(v) }
+    let indent = match a.get("indent") { "4 spaces" => "    ", "Tabs" => "\t", "One line" => "", _ => "  " }
+    complete_blood_work.kit.text(pretty_json(v, indent))
+}
+
+priv fn survey(v: std.json.Value, depth: u64, mut counts: Vec<u64>, mut repeated: Vec<str>) {
+    counts[5] = std.num.max(counts[5], depth)
+    match v {
+        .Object { keys, values } => {
+            counts[0] += 1
+            let seen: Set<str> = Set.new()
+            for i in 0..keys.len() {
+                if !seen.insert(keys[i].clone()) && repeated.len() < 5 { repeated.push(keys[i].clone()) }
+                survey(values[i], depth + 1, mut counts, mut repeated)
+            }
+        }
+        .List { items } => {
+            counts[1] += 1
+            for i in 0..items.len() { survey(items[i], depth + 1, mut counts, mut repeated) }
+        }
+        .Str { .. } => counts[2] += 1
+        .Number { .. } => counts[3] += 1
+        _ => counts[4] += 1
+    }
+}
+
+priv fn validate_json(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = parse_json(a.get("text"))?
+    let counts: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    let repeated: Vec<str> = []
+    survey(v, 0, mut counts, mut repeated)
+    let out = complete_blood_work.kit.answer("This is valid JSON")
+    out.row("Objects", "${counts[0]}")
+    out.row("Lists", "${counts[1]}")
+    out.row("Texts", "${counts[2]}")
+    out.row("Numbers", "${counts[3]}")
+    out.row("True, false or null", "${counts[4]}")
+    out.row("Levels deep", "${counts[5]}")
+    if !repeated.is_empty() { out.note = "A name is used twice in one object: ${std.text.join(repeated, ", ")}." }
+    out
+}
+
+priv fn outline(v: std.json.Value, label: str, depth: u64, most: u64, mut out: Vec<str>) {
+    if out.len() >= 3000 { return }
+    let pad = ""
+    for _i in 0..depth { pad.push("  ") }
+    match v {
+        .Object { keys, values } => {
+            out.push("$pad$label  {${count(keys.len(), "name")}}")
+            if depth >= most { return }
+            for i in 0..keys.len() { outline(values[i], keys[i], depth + 1, most, mut out) }
+        }
+        .List { items } => {
+            out.push("$pad$label  [${count(items.len(), "item")}]")
+            if depth >= most { return }
+            for i in 0..items.len() { outline(items[i], "$i", depth + 1, most, mut out) }
+        }
+        _ => out.push("$pad$label: ${v.encode()}")
+    }
+}
+
+priv fn tree(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let most = a.whole("depth", 1, 100)?
+    let v = parse_json(a.get("text"))?
+    let lines: Vec<str> = []
+    outline(v, "top", 0, most.to_u64(), mut lines)
+    let out = complete_blood_work.kit.text(std.text.join(lines, "\n"))
+    if lines.len() >= 3000 { out.note = "Only the first 3,000 lines are shown." }
+    out
+}
+
+/// A name that can be written after a dot.
+priv fn bare(key: str) -> bool {
+    if key.is_empty() { return false }
+    for c in key.chars() { if c == '.' || c == '[' || c == ']' || c == '"' || c == '\'' || c <= ' ' { return false } }
+    true
+}
+
+priv fn step_name(path: str, key: str) -> str {
+    if !bare(key) { "$path[${quoted(key)}]" } else if path.is_empty() { key.clone() } else { "$path.$key" }
+}
+
+priv fn flatten(v: std.json.Value, path: str, mut out: std.json.ObjectBuilder) {
+    match v {
+        .Object { keys, values } if keys.len() > 0 => {
+            for i in 0..keys.len() { flatten(values[i], step_name(path, keys[i]), mut out) }
+        }
+        .List { items } if items.len() > 0 => {
+            for i in 0..items.len() { flatten(items[i], "$path[$i]", mut out) }
+        }
+        _ => out.push(path, v)
+    }
+}
+
+priv fn flatten_tool(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let out = std.json.object()
+    flatten(parse_json(a.get("text"))?, "", mut out)
+    complete_blood_work.kit.text(pretty_json(out.finish(), "  "))
+}
+
+@derive(Eq, Show)
+pub enum Step {
+    Name { name: str }
+    Index { at: i64 }
+    All,
+    Deep { name: str }
+    Slice { from: Option<i64>, to: Option<i64> }
+}
+
+priv fn whole_number(s: str) -> Option<i64> {
+    try { .Some(std.num.parse_i64(s.trim())?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+}
+
+/// The steps of a path such as `$.items[0]["a b"]`. A leading `$` may be left out.
+pub fn read_path(path: str) -> Option<Vec<Step>> {
+    let steps: Vec<Step> = []
+    let at: u64 = if path.starts_with("$") { 1 } else { 0 }
+    let n = path.len()
+    while at < n {
+        let b = path.byte(at)
+        let deep = false
+        if b == '.' {
+            at += 1
+            if at < n && path.byte(at) == '.' { deep = true; at += 1 }
+        } else if b != '[' && at != 0 {
+            return .None
+        }
+        if at >= n { return .None }
+        if path.byte(at) == '[' {
+            let end = at + 1
+            let inside: Step = .All
+            if end >= n { return .None }
+            let q = path.byte(end)
+            if q == '"' || q == '\'' {
+                end += 1
+                while end < n && path.byte(end) != q { end += if path.byte(end) == '\\' { 2 } else { 1 } }
+                if end + 1 >= n || path.byte(end + 1) != ']' { return .None }
+                let raw = path[at + 2..end].clone()
+                let name = if q == '"' {
+                    match try std.json.decode<str>(path[at + 1..end + 1]) { .Ok(s) => s, .Err(_) => return .None }
+                } else { raw.replace("\\'", "'") }
+                inside = if deep { .Deep { name } } else { .Name { name } }
+                at = end + 2
+            } else {
+                while end < n && path.byte(end) != ']' { end += 1 }
+                if end >= n { return .None }
+                let words = path[at + 1..end].trim()
+                if words == "*" {
+                    inside = .All
+                } else if words.contains(":") {
+                    let parts = std.text.split(words, ":")
+                    if parts.len() != 2 { return .None }
+                    let from = whole_number(parts[0])
+                    let to = whole_number(parts[1])
+                    if (from.is_none() && !parts[0].trim().is_empty()) || (to.is_none() && !parts[1].trim().is_empty()) { return .None }
+                    inside = .Slice { from, to }
+                } else {
+                    let .Some(i) = whole_number(words) else { return .None }
+                    inside = .Index { at: i }
+                }
+                if deep { return .None }
+                at = end + 1
+            }
+            steps.push(inside.clone())
+        } else {
+            let end = at
+            while end < n && path.byte(end) != '.' && path.byte(end) != '[' { end += 1 }
+            if end == at { return .None }
+            let name = path[at..end].clone()
+            steps.push(if name == "*" && !deep { .All } else if deep { .Deep { name } } else { .Name { name } })
+            at = end
+        }
+    }
+    .Some(steps)
+}
+
+/// A flat name's steps: the whole key if it is not a path.
+priv fn key_steps(key: str) -> Vec<Step> {
+    if read_path(if key.starts_with("$") { "x$key" } else { key }) is .Some(steps) {
+        let plain = true
+        for s in steps { match s { .Name { .. } => {}, .Index { at } => if at < 0 { plain = false }, _ => plain = false } }
+        if plain && !steps.is_empty() { return steps }
+    }
+    if key.is_empty() { [] } else { [.Name { name: key.clone() }] }
+}
+
+/// Puts `value` at the end of `steps`, making objects and lists on the way.
+priv fn plant(node: std.json.Value, steps: [Step], value: std.json.Value) -> std.json.Value fails { complete_blood_work.kit.Problem } {
+    let clash = complete_blood_work.kit.wrong("text", "Two names disagree: one needs a value where the other needs a list or object.")
+    if steps.is_empty() {
+        if node != .Null { fail clash }
+        return value.clone()
+    }
+    match steps[0] {
+        .Name { name } => {
+            let object = std.json.object()
+            let done = false
+            match node {
+                .Null => {}
+                .Object { keys, values } => {
+                    for i in 0..keys.len() {
+                        if keys[i] == name && !done {
+                            object.push(keys[i], plant(values[i], steps[1..], value)?)
+                            done = true
+                        } else { object.push(keys[i], values[i]) }
+                    }
+                }
+                _ => fail clash
+            }
+            if !done { object.push(name, plant(.Null, steps[1..], value)?) }
+            object.finish()
+        }
+        .Index { at } => {
+            if at > 100_000 { fail complete_blood_work.kit.wrong("text", "A list position is too large.") }
+            let i = at.to_u64()
+            let items = std.buf.new<std.json.Value>()
+            let old: u64 = 0
+            match node {
+                .Null => {}
+                .List { items: had } => old = had.len()
+                _ => fail clash
+            }
+            for k in 0..std.num.max(old, i + 1) {
+                let have: std.json.Value = .Null
+                if k < old { have = member(node, k) }
+                items.push(if k == i { plant(have, steps[1..], value)? } else { have })
+            }
+            .List { items }
+        }
+        _ => fail clash
+    }
+}
+
+priv fn unflatten_tool(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = parse_json(a.get("text"))?
+    let .Object { keys, values } = v else { fail complete_blood_work.kit.wrong("text", "Paste an object whose names are paths, such as {\"a.b\": 1}.") }
+    if keys.len() > 20_000 { fail complete_blood_work.kit.wrong("text", "This has too many names to rebuild.") }
+    let out: std.json.Value = .Null
+    for i in 0..keys.len() { out = plant(out, key_steps(keys[i]), values[i])? }
+    if keys.len() == 0 { out = v.clone() }
+    complete_blood_work.kit.text(pretty_json(out, "  "))
+}
+
+/// The member of an object; the last of a repeated name counts.
+priv fn lookup(v: std.json.Value, name: str) -> Option<std.json.Value> {
+    try { .Some(v.get(name)?) } catch { NotFound { .. } => .None }
+}
+
+priv fn member(v: std.json.Value, i: u64) -> std.json.Value {
+    try { v.at(i)? } catch { NotFound { .. } => .Null }
+}
+
+priv fn inside(v: std.json.Value) -> Vec<std.json.Value> {
+    match v {
+        .List { items } => [items[i].clone() for i in 0..items.len()]
+        .Object { values, .. } => [values[i].clone() for i in 0..values.len()]
+        _ => []
+    }
+}
+
+priv fn named(v: std.json.Value, name: str, mut out: Vec<std.json.Value>) {
+    if v is .Object { keys, values } { for i in 0..keys.len() { if keys[i] == name { out.push(values[i].clone()) } } }
+    for child in inside(v) { named(child, name, mut out) }
+}
+
+pub fn follow(v: std.json.Value, steps: [Step]) -> Vec<std.json.Value> {
+    let now: Vec<std.json.Value> = [v.clone()]
+    for s in steps {
+        let next: Vec<std.json.Value> = []
+        for node in now {
+            match s {
+                .Name { name } => if lookup(node, name) is .Some(found) { next.push(found) }
+                .Index { at } => {
+                    if node is .List { items } {
+                        let i = if at < 0 { items.len().to_i64() + at } else { at }
+                        if i >= 0 && i < items.len().to_i64() { next.push(items[i.to_u64()].clone()) }
+                    }
+                }
+                .All => for c in inside(node) { next.push(c.clone()) }
+                .Deep { name } => if name == "*" { everything(node, mut next) } else { named(node, name, mut next) }
+                .Slice { from, to } => {
+                    if node is .List { items } {
+                        let n = items.len().to_i64()
+                        let start = from ?? 0
+                        let end = to ?? n
+                        if start < 0 { start += n }
+                        if end < 0 { end += n }
+                        start = std.num.clamp(start, 0, n)
+                        end = std.num.clamp(end, 0, n)
+                        let i = start
+                        while i < end { next.push(items[i.to_u64()].clone()); i += 1 }
+                    }
+                }
+            }
+        }
+        now = next
+    }
+    now
+}
+
+priv fn everything(v: std.json.Value, mut out: Vec<std.json.Value>) {
+    for child in inside(v) {
+        out.push(child.clone())
+        everything(child, mut out)
+    }
+}
+
+priv fn query(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = parse_json(a.get("text"))?
+    let .Some(steps) = read_path(a.get("path").trim()) else { fail complete_blood_work.kit.wrong("path", "That path cannot be read. Try something like $.items[0].name") }
+    let found = follow(v, steps)
+    let out = complete_blood_work.kit.answer(count(found.len(), "match").replace("matchs", "matches"))
+    let items = std.buf.new<std.json.Value>()
+    for f in found { items.push(f.clone()) }
+    if found.len() == 1 {
+        out.text = match found[0] { .Str { value } => value.clone(), _ => pretty_json(found[0], "  ") }
+    } else if !found.is_empty() {
+        out.text = pretty_json(.List { items }, "  ")
+    }
+    out
+}
+
+/// A number as sign, digits and power of ten, so that 1, 1.0 and 10e-1 match without rounding.
+pub fn exact_number(text: str) -> str {
+    let s = std.text.lower(text)
+    let sign = ""
+    if s.starts_with("-") { sign = "-"; s = s[1..].clone() }
+    let halves = std.text.split(s, "e")
+    let power: i64 = if halves.len() > 1 { whole_number(halves[1].replace("+", "")) ?? 0 } else { 0 }
+    let parts = std.text.split(halves[0], ".")
+    let digits = parts[0].clone()
+    if parts.len() > 1 {
+        digits.push(parts[1])
+        power -= parts[1].len().to_i64()
+    }
+    while digits.starts_with("0") { digits = digits[1..].clone() }
+    while digits.ends_with("0") { digits = digits[0..digits.len() - 1].clone(); power += 1 }
+    if digits.is_empty() { "0" } else { "$sign${digits}e$power" }
+}
+
+priv fn short(v: std.json.Value) -> str {
+    let s = v.encode()
+    if s.len() <= 80 { s } else { "${s[0..s.floor_char_boundary(77)]}..." }
+}
+
+priv fn differences(x: std.json.Value, y: std.json.Value, path: str, mut out: Vec<str>) {
+    let at = if path.is_empty() { "(top)" } else { path.clone() }
+    match x {
+        .Object { keys, values } => {
+            if y is .Object { keys: other, values: theirs } {
+                // The last of a repeated name counts, as most programs read it.
+                let done: Set<str> = Set.new()
+                for i in 0..keys.len() {
+                    if !done.insert(keys[i].clone()) { continue }
+                    let mine = lookup(x, keys[i]) ?? .Null
+                    if lookup(y, keys[i]) is .Some(found) { differences(mine, found, step_name(path, keys[i]), mut out) }
+                    else { out.push("Removed ${step_name(path, keys[i])}: ${short(mine)}") }
+                }
+                for i in 0..other.len() {
+                    if done.insert(other[i].clone()) {
+                        out.push("Added ${step_name(path, other[i])}: ${short(lookup(y, other[i]) ?? .Null)}")
+                    }
+                }
+                return
+            }
+        }
+        .List { items } => {
+            if y is .List { items: theirs } {
+                for i in 0..std.num.max(items.len(), theirs.len()) {
+                    if i >= theirs.len() { out.push("Removed $path[$i]: ${short(items[i])}") }
+                    else if i >= items.len() { out.push("Added $path[$i]: ${short(theirs[i])}") }
+                    else { differences(items[i], theirs[i], "$path[$i]", mut out) }
+                }
+                return
+            }
+        }
+        .Number { value } => {
+            if y is .Number { value: other } {
+                if exact_number(value.text) != exact_number(other.text) { out.push("Changed $at: ${value.text} became ${other.text}") }
+                return
+            }
+        }
+        _ => if x == y { return }
+    }
+    out.push("Changed $at: ${short(x)} became ${short(y)}")
+}
+
+priv fn diff(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = parse_json(a.get("text"))?
+    let y = parse_json(a.get("other"), "other")?
+    let changes: Vec<str> = []
+    differences(x, y, "", mut changes)
+    let out = complete_blood_work.kit.answer(if changes.is_empty() { "They hold the same data" } else { count(changes.len(), "difference") })
+    out.text = std.text.join(changes, "\n")
+    out
+}
+
+/// What the values seen in one place have in common, for TypeScript and JSON Schema.
+priv struct Shape {
+    nothing: bool = false
+    yes_no: bool = false
+    whole: bool = false
+    fraction: bool = false
+    words: bool = false
+    list: bool = false
+    items: Vec<Shape> = []
+    object: bool = false
+    /// How many objects were seen, and in how many each name was.
+    objects: u64 = 0
+    names: Vec<str> = []
+    seen: Vec<u64> = []
+    under: Vec<Shape> = []
+}
+
+priv fn learn(mut s: Shape, v: std.json.Value) {
+    match v {
+        .Null => s.nothing = true
+        .Bool { .. } => s.yes_no = true
+        .Number { value } => if value.text.contains(".") || value.text.contains("e") || value.text.contains("E") { s.fraction = true } else { s.whole = true }
+        .Str { .. } => s.words = true
+        .List { items } => {
+            s.list = true
+            for i in 0..items.len() {
+                if s.items.is_empty() { s.items.push(Shape {}) }
+                learn(mut s.items[0], items[i])
+            }
+        }
+        .Object { keys, values } => {
+            s.object = true
+            s.objects += 1
+            let here: Set<str> = Set.new()
+            for i in 0..keys.len() {
+                if !here.insert(keys[i].clone()) { continue }
+                let found: Option<u64> = .None
+                for k in 0..s.names.len() { if s.names[k] == keys[i] { found = .Some(k); break } }
+                if found.is_none() {
+                    found = .Some(s.names.len())
+                    s.names.push(keys[i].clone())
+                    s.seen.push(0)
+                    s.under.push(Shape {})
+                }
+                if found is .Some(k) {
+                    s.seen[k] += 1
+                    learn(mut s.under[k], values[i])
+                }
+            }
+        }
+    }
+}
+
+priv fn type_name(words: str) -> str {
+    let out = ""
+    let upper = true
+    for c in words.chars() {
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c > 127
+        if !letter { upper = true; continue }
+        let one = ""
+        one.push_char(c)
+        out.push(if upper { std.text.upper(one) } else { one })
+        upper = false
+    }
+    if out.is_empty() { "Item" } else if out.byte(0) >= '0' && out.byte(0) <= '9' { "T$out" } else { out }
+}
+
+priv fn identifier(s: str) -> bool {
+    if s.is_empty() || (s.byte(0) >= '0' && s.byte(0) <= '9') { return false }
+    for c in s.chars() {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$') { return false }
+    }
+    true
+}
+
+/// The TypeScript for a shape. Objects become interfaces, added to `declared`.
+priv fn ts_type(s: Shape, hint: str, mut declared: Vec<(str, str)>) -> str {
+    let kinds: Vec<str> = []
+    if s.words { kinds.push("string") }
+    if s.whole || s.fraction { kinds.push("number") }
+    if s.yes_no { kinds.push("boolean") }
+    if s.list {
+        let item = if s.items.is_empty() { "unknown" } else { ts_type(s.items[0], singular(hint), mut declared) }
+        kinds.push(if item.contains(" | ") { "($item)[]" } else { "$item[]" })
+    }
+    if s.object { kinds.push(ts_interface(s, hint, mut declared)) }
+    if s.nothing { kinds.push("null") }
+    if kinds.is_empty() { "unknown" } else { std.text.join(kinds, " | ") }
+}
+
+priv fn singular(name: str) -> str {
+    if name.ends_with("ies") { "${name[0..name.len() - 3]}y" }
+    else if name.ends_with("s") && !name.ends_with("ss") && name.len() > 1 { name[0..name.len() - 1].clone() }
+    else { "${name}Item" }
+}
+
+priv fn ts_interface(s: Shape, hint: str, mut declared: Vec<(str, str)>) -> str {
+    let lines: Vec<str> = []
+    for k in 0..s.names.len() {
+        let key = if identifier(s.names[k]) { s.names[k].clone() } else { quoted(s.names[k]) }
+        let value = ts_type(s.under[k], type_name(s.names[k]), mut declared)
+        lines.push("  $key${if s.seen[k] < s.objects { "?" } else { "" }}: $value;")
+    }
+    let body = std.text.join(lines, "\n")
+    let name = hint.clone()
+    let n: u64 = 2
+    while true {
+        let taken = false
+        let same = false
+        for d in declared { if d.0 == name { taken = true; same = d.1 == body } }
+        if same { return name }
+        if !taken { break }
+        name = "$hint$n"
+        n += 1
+    }
+    declared.push((name.clone(), body))
+    name
+}
+
+priv fn typescript(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = parse_json(a.get("text"))?
+    let shape = Shape {}
+    learn(mut shape, v)
+    let root = type_name(a.get("name"))
+    let declared: Vec<(str, str)> = []
+    let top = ts_type(shape, root, mut declared)
+    let blocks: Vec<str> = []
+    if top != root { blocks.push("export type $root = $top;") }
+    let i = declared.len()
+    while i > 0 {
+        i -= 1
+        let body = declared[i].1.clone()
+        blocks.push(if body.is_empty() { "export interface ${declared[i].0} {}" } else { "export interface ${declared[i].0} {\n$body\n}" })
+    }
+    complete_blood_work.kit.text(std.text.join(blocks, "\n\n"))
+}
+
+priv fn name_value(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+priv fn schema_of(s: Shape) -> std.json.Value {
+    let kinds: Vec<str> = []
+    if s.object { kinds.push("object") }
+    if s.list { kinds.push("array") }
+    if s.words { kinds.push("string") }
+    if s.fraction { kinds.push("number") } else if s.whole { kinds.push("integer") }
+    if s.yes_no { kinds.push("boolean") }
+    if s.nothing { kinds.push("null") }
+    let out = std.json.object()
+    if kinds.len() == 1 { out.push("type", name_value(kinds[0])) }
+    else if kinds.len() > 1 {
+        let list = std.buf.new<std.json.Value>()
+        for k in kinds { list.push(name_value(k)) }
+        out.push("type", .List { items: list })
+    }
+    if s.object {
+        let properties = std.json.object()
+        let required = std.buf.new<std.json.Value>()
+        for k in 0..s.names.len() {
+            properties.push(s.names[k], schema_of(s.under[k]))
+            if s.seen[k] == s.objects { required.push(name_value(s.names[k])) }
+        }
+        out.push("properties", properties.finish())
+        if required.len() > 0 { out.push("required", .List { items: required }) }
+    }
+    if s.list && !s.items.is_empty() { out.push("items", schema_of(s.items[0])) }
+    out.finish()
+}
+
+priv fn schema(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = parse_json(a.get("text"))?
+    let shape = Shape {}
+    learn(mut shape, v)
+    let out = std.json.object()
+    out.push("$$schema", name_value("https://json-schema.org/draft/2020-12/schema"))
+    if schema_of(shape) is .Object { keys, values } { for i in 0..keys.len() { out.push(keys[i], values[i]) } }
+    complete_blood_work.kit.text(pretty_json(out.finish(), "  "))
+}
+
+priv fn json_to_csv(a: complete_blood_work.kit.Args, source: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = parse_json(source)?
+    let items: Vec<std.json.Value> = []
+    match v {
+        .List { .. } => items = inside(v)
+        .Object { values, .. } => {
+            // An answer such as {"results": [...]} holds the rows one level down.
+            let lists: Vec<std.json.Value> = []
+            for i in 0..values.len() { if values[i] is .List { .. } { lists.push(values[i].clone()) } }
+            items = if lists.len() == 1 && inside(lists[0]).len() > 0 && inside(lists[0])[0] is .Object { .. } { inside(lists[0]) } else { [v.clone()] }
+        }
+        _ => fail complete_blood_work.kit.wrong("text", "Paste a JSON list of objects, such as [{\"a\": 1}].")
+    }
+    if items.is_empty() { fail complete_blood_work.kit.wrong("text", "The list is empty.") }
+    let head: Vec<str> = []
+    let place: Map<str, u64> = Map.new()
+    let rows: Vec<Vec<(u64, str)>> = []
+    for item in items {
+        let flat = std.json.object()
+        if item is .Object { .. } { row_of(item, "", mut flat) } else { flat.push("value", item) }
+        let row: Vec<(u64, str)> = []
+        if flat.finish() is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if !place.contains(keys[i]) { place.insert(keys[i].clone(), head.len()); head.push(keys[i].clone()) }
+                let text = match values[i] { .Str { value } => value.clone(), .Null => "", _ => values[i].encode() }
+                row.push((place.lookup(keys[i].clone()) ?? 0, text))
+            }
+        }
+        rows.push(row)
+    }
+    if head.is_empty() { fail complete_blood_work.kit.wrong("text", "The objects have no names to make columns from.") }
+    let all: Vec<Vec<str>> = [head.clone()]
+    for row in rows {
+        let cells = ["" for _i in 0..head.len()]
+        for c in row { cells[c.0] = c.1.clone() }
+        all.push(cells)
+    }
+    let out = complete_blood_work.kit.text(write_table(all, sep_of(a.get("to"))))
+    out.answer = "${count(rows.len(), "row")}, ${count(head.len(), "column")}"
+    out
+}
+
+/// Objects inside objects become columns such as address.city. A list stays in one cell.
+priv fn row_of(v: std.json.Value, path: str, mut out: std.json.ObjectBuilder) {
+    match v {
+        .Object { keys, values } if keys.len() > 0 => {
+            for i in 0..keys.len() { row_of(values[i], if path.is_empty() { keys[i].clone() } else { "$path.${keys[i]}" }, mut out) }
+        }
+        _ => out.push(path, v)
+    }
+}
+
+priv fn to_lines(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = parse_json(a.get("text"))?
+    let .List { items } = v else { fail complete_blood_work.kit.wrong("text", "Paste a JSON list, which starts with [.") }
+    let lines = [items[i].encode() for i in 0..items.len()]
+    let out = complete_blood_work.kit.text(std.text.join(lines, "\n"))
+    out.answer = count(lines.len(), "line")
+    out
+}
+
+priv fn from_lines(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let lines = a.lines("text")
+    let items = std.buf.new<std.json.Value>()
+    for i in 0..lines.len() {
+        if lines[i].trim().is_empty() { continue }
+        match try parse_json(lines[i]) {
+            .Ok(v) => items.push(v)
+            .Err(e) => fail complete_blood_work.kit.wrong("text", e.message.replace("Line 1,", "Line ${i + 1},"))
+        }
+    }
+    let n = items.len()
+    let out = complete_blood_work.kit.text(pretty_json(.List { items }, "  "))
+    out.answer = count(n, "item")
+    out
+}
+
+// YAML
+
+priv fn read_yaml(text: str) -> std.json.Value fails { complete_blood_work.kit.Problem } {
+    if text.trim().is_empty() { fail complete_blood_work.kit.wrong("text", "There is no YAML here yet.") }
+    let doc = match try yaml.parse_all(text) {
+        .Ok(d) => d
+        .Err(e) => fail complete_blood_work.kit.wrong("text", "Line ${e.line}, column ${e.col}: ${e.msg}")
+    }
+    let budget: u64 = 200_000
+    let values: Vec<std.json.Value> = []
+    for i in 0..doc.doc_count() {
+        let .Some(root) = doc.doc_root(i) else { values.push(.Null); continue }
+        values.push(yaml_value(doc, root, 0, mut budget)?)
+    }
+    if values.len() == 1 { return values[0].clone() }
+    let items = std.buf.new<std.json.Value>()
+    for v in values { items.push(v.clone()) }
+    .List { items }
+}
+
+priv fn yaml_value(doc: yaml.Doc, id: yaml.NodeId, depth: u64, mut budget: u64) -> std.json.Value fails { complete_blood_work.kit.Problem } {
+    // Aliases can repeat a part many times over, so the whole result is counted.
+    if budget == 0 || depth > 100 { fail complete_blood_work.kit.wrong("text", "This YAML grows too large when its shortcuts are followed.") }
+    budget -= 1
+    match doc.kind(id) {
+        .Alias => {
+            let .Some(to) = doc.resolve(id) else { fail complete_blood_work.kit.wrong("text", "A shortcut (*name) points at something that is not there.") }
+            yaml_value(doc, to, depth + 1, mut budget)?
+        }
+        .Seq => {
+            let items = std.buf.new<std.json.Value>()
+            let next = doc.first_child(id)
+            while next is .Some(c) {
+                items.push(yaml_value(doc, c, depth + 1, mut budget)?)
+                next = doc.next_child(id, c)
+            }
+            .List { items }
+        }
+        .Map => {
+            let object = std.json.object()
+            let next = doc.first_child(id)
+            while next is .Some(k) {
+                let key = match yaml_value(doc, k, depth + 1, mut budget)? {
+                    .Str { value } => value.clone()
+                    .Number { value } => value.text.clone()
+                    .Bool { value } => if value { "true" } else { "false" }
+                    .Null => "null"
+                    _ => fail complete_blood_work.kit.wrong("text", "A name in this YAML is itself a list or object, which JSON cannot hold.")
+                }
+                let .Some(v) = doc.next_child(id, k) else { break }
+                object.push(key, yaml_value(doc, v, depth + 1, mut budget)?)
+                next = doc.next_child(id, v)
+            }
+            object.finish()
+        }
+        _ => yaml_scalar(doc, id)
+    }
+}
+
+priv fn yaml_scalar(doc: yaml.Doc, id: yaml.NodeId) -> std.json.Value {
+    let s = doc.as_str(id) ?? ""
+    let tag = std.text.from_utf8_lossy(doc.tag(id) ?? std.bytes.of_str("").view_of())
+    if doc.scalar_style(id) != .Plain || tag.ends_with("str") || tag == "!" { return .Str { value: s } }
+    if doc.is_null(id) { return .Null }
+    if doc.as_bool(id) is .Some(b) { return .Bool { value: b } }
+    if json_number(s) { return .Number { value: std.json.Number { text: s } } }
+    if doc.as_i64(id) is .Some(n) { return std.json.Value.from_i64(n) }
+    if doc.as_f64(id) is .Some(x) { if std.f64.is_finite(x) { return std.json.Value.from_f64(x) } }
+    .Str { value: s }
+}
+
+priv fn yaml_to_json(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    complete_blood_work.kit.text(pretty_json(read_yaml(a.get("text"))?, "  "))
+}
+
+priv fn validate_yaml(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let v = read_yaml(a.get("text"))?
+    let out = complete_blood_work.kit.answer("This is valid YAML")
+    match v {
+        .Object { keys, .. } => out.row("At the top", count(keys.len(), "name"))
+        .List { items } => out.row("At the top", count(items.len(), "item"))
+        _ => out.row("At the top", "one value")
+    }
+    out
+}
+
+/// Text that YAML cannot take for anything but itself.
+priv fn yaml_text(s: str) -> str {
+    let plain = !s.is_empty() && !s.ends_with(" ")
+    if plain {
+        let first = s.byte(0)
+        plain = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_'
+    }
+    for c in s.chars() {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '_' || c == '-' || c == '.' || c == '/') { plain = false }
+    }
+    let low = std.text.lower(s)
+    for word in ["null", "true", "false", "yes", "no", "on", "off", "y", "n"] { if low == word { plain = false } }
+    if plain { s.clone() } else { quoted(s).replace("\u{7f}", "\\u007f") }
+}
+
+priv fn yaml_block(v: std.json.Value, pad: str, mut out: Vec<str>) {
+    match v {
+        .Object { keys, values } if keys.len() > 0 => {
+            for i in 0..keys.len() { yaml_entry("$pad${yaml_text(keys[i])}:", values[i], pad, mut out) }
+        }
+        .List { items } if items.len() > 0 => {
+            for i in 0..items.len() {
+                match items[i] {
+                    .Object { keys, .. } if keys.len() > 0 => {
+                        let from = out.len()
+                        yaml_block(items[i], "$pad  ", mut out)
+                        out[from] = "$pad- ${out[from][pad.len() + 2..]}"
+                    }
+                    _ => yaml_entry("$pad-", items[i], pad, mut out)
+                }
+            }
+        }
+        _ => out.push("$pad${yaml_leaf(v)}")
+    }
+}
+
+priv fn yaml_leaf(v: std.json.Value) -> str {
+    match v {
+        .Str { value } => yaml_text(value)
+        // YAML 1.1 readers take 1e5 for text, so give the exponent a dot and a sign.
+        .Number { value } => if value.text.contains("e") || value.text.contains("E") {
+            let parts = std.text.split(std.text.lower(value.text), "e")
+            let base = if parts[0].contains(".") { parts[0].clone() } else { "${parts[0]}.0" }
+            let power = if parts[1].starts_with("-") || parts[1].starts_with("+") { parts[1].clone() } else { "+${parts[1]}" }
+            "${base}e$power"
+        } else { value.text.clone() }
+        _ => v.encode()
+    }
+}
+
+priv fn yaml_entry(start: str, v: std.json.Value, pad: str, mut out: Vec<str>) {
+    let nested = match v {
+        .Object { keys, .. } => keys.len() > 0
+        .List { items } => items.len() > 0
+        _ => false
+    }
+    if nested {
+        out.push(start.clone())
+        yaml_block(v, "$pad  ", mut out)
+    } else {
+        out.push("$start ${yaml_leaf(v)}")
+    }
+}
+
+priv fn json_to_yaml(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let lines: Vec<str> = []
+    yaml_block(parse_json(a.get("text"))?, "", mut lines)
+    complete_blood_work.kit.text(std.text.join(lines, "\n"))
+}
+
+// Statistics
+
+priv fn sum(xs: [f64]) -> f64 {
+    let total = 0.0
+    for x in xs { total += x }
+    total
+}
+
+priv fn show(x: f64) -> str { complete_blood_work.kit.pretty(x, 6) }
+
+/// For a table cell: no thousands marks, so it can be read back.
+priv fn plain(x: f64) -> str { show(x).replace(",", "") }
+
+/// Linear interpolation between the two nearest ranks of sorted values, as Excel's PERCENTILE does.
+pub fn percentile(sorted: [f64], p: f64) -> f64 {
+    let rank = p / 100.0 * (sorted.len() - 1).to_f64()
+    let below = std.f64.floor(rank).to_u64()
+    let above = std.num.min(below + 1, sorted.len() - 1)
+    sorted[below] + (rank - below.to_f64()) * (sorted[above] - sorted[below])
+}
+
+priv fn outliers(sorted: [f64]) -> Vec<f64> {
+    let low = percentile(sorted, 25.0)
+    let high = percentile(sorted, 75.0)
+    let reach = 1.5 * (high - low)
+    [x for x in sorted if x < low - reach || x > high + reach]
+}
+
+priv fn listed(xs: [f64], most: u64) -> str {
+    let parts = [show(xs[i]) for i in 0..std.num.min(most, xs.len())]
+    "${std.text.join(parts, ", ")}${if xs.len() > most { " and ${xs.len() - most} more" } else { "" }}"
+}
+
+pub struct Numbers {
+    pub values: Vec<f64> = []
+    pub skipped: Vec<str> = []
+    /// Commas were taken as thousands marks.
+    pub thousands: bool = false
+}
+
+/// Numbers split by spaces, lines, semicolons or commas. "1,200 3,400" holds two numbers.
+pub fn read_numbers(text: str) -> Numbers {
+    let tokens = std.text.split_whitespace(text.replace(";", " "))
+    let out = Numbers {}
+    let groups: u64 = 0
+    let lists = false
+    for t in tokens {
+        if !t.contains(",") { continue }
+        let bare = t.replace("$", "").replace("€", "").replace("£", "").replace("-", "").replace("%", "")
+        let whole = std.text.split(bare, ".")[0].clone()
+        if grouped(whole, ",") { groups += 1 } else { lists = true }
+    }
+    out.thousands = groups > 0 && !lists && tokens.len() > 1
+    for t in tokens {
+        let pieces: Vec<str> = if out.thousands { [t.clone()] } else { std.text.split(t, ",") }
+        for p in pieces {
+            if p.is_empty() || p == "$" { continue }
+            if read_number(p) is .Some(x) { out.values.push(x) } else { out.skipped.push(p.clone()) }
+        }
+    }
+    out
+}
+
+priv fn statistics(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let n = read_numbers(a.get("numbers"))
+    let xs = n.values.clone()
+    if xs.is_empty() { fail complete_blood_work.kit.wrong("numbers", "Type some numbers, separated by spaces.") }
+    for x in xs { if !std.f64.is_finite(x) { fail complete_blood_work.kit.wrong("numbers", "A number is too large.") } }
+    xs.sort_by { x, y => order(x, y) }
+    let size = xs.len().to_f64()
+    let total = sum(xs)
+    let mean = total / size
+    let squares = 0.0
+    for x in xs { squares += (x - mean) * (x - mean) }
+    let whole = squares / size
+    let part = if xs.len() > 1 { squares / (size - 1.0) } else { 0.0 }
+    let want = a.get("show")
+    let out = complete_blood_work.kit.Out {}
+    let notes: Vec<str> = []
+    if want == "Standard deviation" {
+        out.answer = if xs.len() > 1 { show(std.f64.sqrt(part)) } else { "0" }
+        notes.push("The large figure is the sample one.")
+        out.row("Sample standard deviation (n - 1)", if xs.len() > 1 { show(std.f64.sqrt(part)) } else { "needs two numbers" })
+        out.row("Population standard deviation (n)", show(std.f64.sqrt(whole)))
+        out.row("Sample variance", if xs.len() > 1 { show(part) } else { "needs two numbers" })
+        out.row("Population variance", show(whole))
+        out.row("Mean", show(mean))
+        out.row("How many", "${xs.len()}")
+    } else if want == "Percentiles" {
+        notes.push("Percentiles are interpolated between the nearest ranks, like Excel's PERCENTILE.")
+        out.answer = "Median ${show(percentile(xs, 50.0))}"
+        let cuts: Vec<f64> = [10.0, 25.0, 50.0, 75.0, 90.0, 95.0, 99.0]
+        for p in cuts { out.row("P${show(p)}", show(percentile(xs, p))) }
+        out.row("Quartile range (P75 - P25)", show(percentile(xs, 75.0) - percentile(xs, 25.0)))
+        if !a.get("percentile").trim().is_empty() {
+            let p = a.num("percentile")
+            if p < 0.0 || p > 100.0 { fail complete_blood_work.kit.wrong("percentile", "A percentile is from 0 to 100.") }
+            out.row("Your percentile, P${show(p)}", show(percentile(xs, p)))
+        }
+    } else {
+        out.answer = "Mean ${show(mean)}"
+        out.row("How many", "${xs.len()}")
+        out.row("Sum", show(total))
+        out.row("Smallest", show(xs[0]))
+        out.row("Largest", show(xs[xs.len() - 1]))
+        out.row("Range", show(xs[xs.len() - 1] - xs[0]))
+        out.row("Median", show(percentile(xs, 50.0)))
+        out.row("Mode", modes(xs))
+        out.row("Sample standard deviation", if xs.len() > 1 { show(std.f64.sqrt(part)) } else { "needs two numbers" })
+        out.row("Population standard deviation", show(std.f64.sqrt(whole)))
+        out.row("Quartiles (25%, 75%)", "${show(percentile(xs, 25.0))} and ${show(percentile(xs, 75.0))}")
+        if !a.get("percentile").trim().is_empty() {
+            let p = a.num("percentile")
+            if p < 0.0 || p > 100.0 { fail complete_blood_work.kit.wrong("percentile", "A percentile is from 0 to 100.") }
+            out.row("P${show(p)}", show(percentile(xs, p)))
+        }
+        let odd = outliers(xs)
+        out.row("Unusual values", if odd.is_empty() { "none" } else { listed(odd, 12) })
+    }
+    if n.thousands { notes.push("Commas were read as thousands marks.") }
+    if !n.skipped.is_empty() { notes.push("Left out, not a number: ${std.text.join(n.skipped[0..std.num.min(5, n.skipped.len())].to_vec(), ", ")}.") }
+    out.note = std.text.join(notes, " ")
+    out
+}
+
+/// The values seen most often, if any is seen more than once.
+priv fn modes(sorted: [f64]) -> str {
+    let most: u64 = 1
+    let found: Vec<f64> = []
+    let i: u64 = 0
+    while i < sorted.len() {
+        let j = i
+        while j < sorted.len() && sorted[j] == sorted[i] { j += 1 }
+        if j - i > most { most = j - i; found = [] }
+        if j - i == most && most > 1 { found.push(sorted[i]) }
+        i = j
+    }
+    if found.is_empty() { "none, every value appears once" } else { "${listed(found, 8)} (${most} times)" }
 }

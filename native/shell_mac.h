@@ -45,4 +45,7 @@ void cbw_shell_allow_sleep(void);
 // history apps leave it out. Returns 1 on success.
 uint32_t cbw_shell_copy_secret(const uint8_t *text, uint64_t len);
 
+// The full path of this program. Returns its length, or 0 if out is too small.
+uint64_t cbw_shell_program(uint8_t *out, uint64_t cap);
+
 #endif

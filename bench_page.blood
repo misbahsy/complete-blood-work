@@ -1,0 +1,497 @@
+/// The page every small tool shares: its fields, its answer, and the gallery that leads to it.
+namespace complete_blood_work.app
+
+pub enum BenchJob {
+    /// Puts text in one of the Mac's text boxes.
+    Fill { box: u32, text: str }
+    Run { token: u64, request: str }
+    Cancel
+    Choose(u64)
+    Reveal(str)
+}
+
+pub enum BenchMsg {
+    Open(u64)
+    Set { at: u64, text: str }
+    /// A text box changed.
+    Typed { box: u64, text: str }
+    /// Opens or closes a field's menu.
+    Menu(u64)
+    Choose(u64)
+    Go
+    Cancel
+    Done(str)
+    /// Time to look at how far along it is.
+    Progress
+    Copy
+    CopyText(str)
+    Reveal(str)
+}
+
+pub struct Bench {
+    /// Index into `State.all`.
+    pub tool: u64 = 0
+    /// One for each field, in order.
+    pub values: Vec<str> = []
+    pub out: Option<complete_blood_work.kit.Out> = .None
+    pub problem: str = ""
+    pub wrong: str = ""
+    pub busy: bool = false
+    pub done: f64 = 0.0
+    pub token: u64 = 0
+    pub menu: Option<u64> = .None
+    pub back: Page = .Home
+}
+
+/// The text box that shows long answers. The ones before it are for typing.
+pub const ANSWER_BOX: u64 = 2
+
+@derive(std.Json)
+priv struct Reply {
+    token: u64
+    reply: Body
+}
+
+@derive(std.Json)
+priv struct Body {
+    error: str = ""
+    field: str = ""
+    answer: str = ""
+    text: str = ""
+    rows: Vec<complete_blood_work.kit.Row> = []
+    files: Vec<str> = []
+    colors: Vec<str> = []
+    note: str = ""
+    secret: bool = false
+}
+
+pub fn spec(s: State) -> complete_blood_work.kit.Spec { s.all[s.bench.tool].clone() }
+
+/// The fields shown as big text boxes, at most two of them.
+pub fn areas(tool: complete_blood_work.kit.Spec) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..tool.fields.len() { if tool.fields[i].kind == .Area && out.len() < ANSWER_BOX { out.push(i) } }
+    out
+}
+
+pub fn open_tool(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    let tool = s.all[i].clone()
+    let back = if s.page == .Bench { s.bench.back } else { s.page }
+    if tool.opens is .Some(id) {
+        s.bench.back = back
+        go(mut s, .Tool(id))
+        return
+    }
+    let token = s.bench.token
+    s.bench = Bench { tool: i, token, back, values: [f.start.clone() for f in tool.fields] }
+    s.page = .Bench
+    s.notice = ""
+    if !s.files.is_empty() { take_files(mut s, std.mem.replace(mut s.files, [])) }
+    fill_boxes(mut s)
+    run_if_instant(mut s)
+    for f in tool.fields {
+        if f.kind == .Line || f.kind == .Number || f.kind == .Secret {
+            cmds.focus(field_id(f.key))
+            break
+        }
+    }
+}
+
+priv fn fill_boxes(mut s: State) {
+    let tool = spec(s)
+    let shown = areas(tool)
+    for n in 0..shown.len() { s.todo.bench.push(.Fill { box: n.to_u32(), text: s.bench.values[shown[n]].clone() }) }
+}
+
+/// Puts dropped or chosen files in the first field that takes files. False when there is none.
+priv fn take_files(mut s: State, move files: Vec<str>) -> bool {
+    let tool = spec(s)
+    for i in 0..tool.fields.len() {
+        let kind = tool.fields[i].kind
+        if kind == .Files {
+            let all = [p.clone() for p in std.text.split(s.bench.values[i], "\n") if !p.is_empty()]
+            for path in files { if !all.contains(path) { all.push(path.clone()) } }
+            s.bench.values[i] = std.text.join(all, "\n")
+            return true
+        }
+        if kind == .File || kind == .Folder {
+            s.bench.values[i] = files[0].clone()
+            return true
+        }
+    }
+    false
+}
+
+priv fn run_if_instant(mut s: State) { if spec(s).go.is_empty() { start(mut s) } }
+
+priv fn start(mut s: State) {
+    let tool = spec(s)
+    let w = std.json.Writer.new()
+    w.object() { mut w =>
+        w.field_str("tool", tool.id)
+        w.field_object("args") { mut w =>
+            for i in 0..tool.fields.len() { w.field_str(tool.fields[i].key, s.bench.values[i]) }
+        }
+    }
+    s.bench.token += 1
+    s.bench.busy = true
+    s.bench.done = 0.0
+    s.bench.menu = .None
+    s.todo.bench.push(.Run { token: s.bench.token, request: w.finish() })
+}
+
+pub fn update_bench(mut s: State, move msg: BenchMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Open(i) => open_tool(mut s, i, mut cmds)
+        .Set { at, text } => {
+            s.bench.menu = .None
+            if s.bench.values[at] == text { return }
+            s.bench.values[at] = text
+            run_if_instant(mut s)
+        }
+        .Typed { box, text } => {
+            let shown = areas(spec(s))
+            if box < shown.len() { update_bench(mut s, .Set { at: shown[box], text }, mut cmds) }
+        }
+        .Menu(at) => s.bench.menu = if s.bench.menu == .Some(at) { .None } else { .Some(at) }
+        .Choose(at) => s.todo.bench.push(.Choose(at))
+        .Go => if !s.bench.busy { start(mut s) }
+        .Cancel => {
+            s.bench.token += 1
+            s.bench.busy = false
+            s.todo.bench.push(.Cancel)
+        }
+        .Progress => {}
+        .Done(json) => finished(mut s, json)
+        .Copy => if s.bench.out is .Some(o) {
+            let words = if !o.text.is_empty() { o.text.clone() } else if !o.answer.is_empty() { o.answer.clone() } else { o.plain() }
+            if o.secret { s.todo.copy_secret = .Some(words) } else { s.todo.copy = .Some(words) }
+        }
+        .CopyText(text) => s.todo.copy = .Some(text)
+        .Reveal(path) => s.todo.bench.push(.Reveal(path))
+    }
+}
+
+priv fn finished(mut s: State, json: str) {
+    let decoded = try std.json.decode<Reply>(json)
+    let .Ok(r) = decoded else {
+        s.bench.busy = false
+        s.bench.problem = "This tool gave an answer that could not be read."
+        return
+    }
+    if r.token != s.bench.token { return }
+    s.bench.busy = false
+    s.bench.wrong = r.reply.field.clone()
+    s.bench.problem = r.reply.error.clone()
+    if !r.reply.error.is_empty() {
+        s.bench.out = .None
+        return
+    }
+    let b = r.reply.clone()
+    s.todo.bench.push(.Fill { box: ANSWER_BOX.to_u32(), text: b.text.clone() })
+    s.bench.out = .Some(complete_blood_work.kit.Out { answer: b.answer, text: b.text, rows: b.rows, files: b.files, colors: b.colors, note: b.note, secret: b.secret })
+}
+
+/// True while an instant tool only waits for its first input, which is no mistake.
+priv fn waiting(s: State) -> bool {
+    let tool = spec(s)
+    for i in 0..tool.fields.len() { if tool.fields[i].key == s.bench.wrong { return s.bench.values[i].trim().is_empty() } }
+    false
+}
+
+// Places on screen, which `main` needs for the Mac's own text boxes.
+
+priv fn bench_id() -> ui.Id { ui.key("root").child("content").child("bench") }
+priv fn field_id(key: str) -> ui.Id { bench_id().child("fields").child("grid").child(key).child("input") }
+
+/// The place kept free for a text box, or none while something else has to be seen there.
+pub fn box_place(s: State, box: u64) -> Option<ui.Id> {
+    if s.page != .Bench || s.bench.menu.is_some() || s.dragging { return .None }
+    if box == ANSWER_BOX {
+        let .Some(o) = s.bench.out else { return .None }
+        return if o.text.is_empty() { .None } else { .Some(bench_id().child("result").child("text")) }
+    }
+    if box < areas(spec(s)).len() { .Some(bench_id().child("areas").child("area$box").child("box")) } else { .None }
+}
+
+// The page
+
+priv fn boxed(t: ui.Theme, wrong: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(t.surface), border: .Some(if wrong { t.accent } else { t.border }), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 0.0) })
+}
+
+priv fn bench_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let tool = spec(s)
+    v.row("top", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+        tile(tool.icon, tool.color(), 44.0, mut v)
+        let big = ink(mut v, t.text, 22.0, ui.FACE_BOLD)
+        let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+        v.col("words", ui.Box { gap: 3.0, w: .Fill }) { mut v =>
+            v.text("title", tool.name, big)
+            v.describe_heading()
+            v.text("sub", tool.summary, small)
+        }
+        ui.kit.button(mut v, "back", if s.bench.back is .Group(g) { "‹ ${g.label()}" } else { "‹ Back" }, ui.kit.ButtonStyle { size: .Sm }, theme(s), .Escape)
+    }
+    v.col("bench", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+        fields(s, tool, t, mut v)
+        let big = areas(tool)
+        if !big.is_empty() {
+            v.row("areas", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+                for n in 0..big.len() {
+                    let f = tool.fields[big[n]]
+                    v.col("area$n", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+                        v.text("label", f.label, ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM))
+                        v.col("box", ui.Box { h: .Fill, style: boxed(t, false, mut v) }) { _v => }
+                    }
+                }
+            }
+        }
+        if !tool.go.is_empty() { go_row(s, tool, t, mut v) }
+        bench_result(s, big.is_empty(), t, mut v)
+    }
+}
+
+priv fn fields(s: State, tool: complete_blood_work.kit.Spec, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small: Vec<u64> = []
+    let shown = areas(tool)
+    for i in 0..tool.fields.len() { if !shown.contains(i) { small.push(i) } }
+    if small.is_empty() { return }
+    let rows = (small.len() + 1) / 2
+    // Long forms scroll, so that the answer always keeps some room.
+    let tall = rows.to_f32() * 72.0
+    let room = std.num.max<f32>(150.0, s.window.h - 420.0)
+    v.scroll("fields", ui.Box { h: .Fixed(std.num.min<f32>(tall, room)) }) { mut v =>
+        v.grid("grid", ui.Box { gap: 12.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
+            for i in small { field(s, tool.fields[i], i, t, mut v) }
+        }
+    }
+}
+
+priv fn field(s: State, f: complete_blood_work.kit.Field, i: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let value = s.bench.values[i]
+    let label = ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM)
+    let wrong = f.key == s.bench.wrong && !s.bench.problem.is_empty() && !value.trim().is_empty()
+    v.col(f.key, ui.Box { h: .Fixed(60.0), gap: 5.0 }) { mut v =>
+        if f.kind != .Switch { v.text("label", if f.optional { "${f.label} (optional)" } else { f.label }, label) }
+        match f.kind {
+            .Choice => choice_field(s, f, i, t, mut v)
+            .Switch => {
+                v.spacer("drop", .Fixed(1.0), .Fixed(16.0))
+                ui.kit.switch(mut v, "input", f.label, value == "yes", .Bench(.Set { at: i, text: if value == "yes" { "no" } else { "yes" } }), theme(s))
+            }
+            .File | .Files | .Folder => file_field(s, f, i, t, mut v)
+            _ => {
+                let id = v.scope_id().child("input")
+                let st = v.style(ui.Style {
+                    bg: .Some(t.surface), border: .Some(if wrong { t.accent } else { t.border }), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(11.0, 8.0)
+                    font: ui.Font.sized(14.0, ui.FACE_REGULAR), focus_for: id, color: .Some(if value.is_empty() { t.subtle } else { t.text })
+                })
+                let hint = if f.hint.is_empty() { f.label.clone() } else { f.hint.clone() }
+                v.field("input", hint, value, ui.FieldSpec { h: .Fixed(36.0), style: st }) { move text => .Bench(.Set { at: i, text }) }
+                v.on_key(.Enter, ui.Mods {}, .Bench(if s.all[s.bench.tool].go.is_empty() { .Copy } else { .Go }))
+            }
+        }
+    }
+}
+
+priv fn choice_field(s: State, f: complete_blood_work.kit.Field, i: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let at: u64 = 0
+    let letters: u64 = 0
+    for n in 0..f.choices.len() {
+        if f.choices[n] == s.bench.values[i] { at = n }
+        letters += f.choices[n].len() + 3
+    }
+    if letters <= 34 {
+        ui.kit.segments(mut v, "input", f.choices, at, 290.0, theme(s)) { n => Msg.Bench(.Set { at: i, text: f.choices[n].clone() }) }
+    } else {
+        ui.kit.select(mut v, "input", f.label, f.choices, .Some(at), s.bench.menu == .Some(i), theme(s), .Bench(.Menu(i))) { n => Msg.Bench(.Set { at: i, text: f.choices[n].clone() }) }
+    }
+}
+
+priv fn file_field(s: State, f: complete_blood_work.kit.Field, i: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let paths = [p.clone() for p in std.text.split(s.bench.values[i], "\n") if !p.is_empty()]
+    let words = ink(mut v, if paths.is_empty() { t.subtle } else { t.text }, 13.0, ui.FACE_REGULAR)
+    let say = if paths.is_empty() { if f.kind == .Files { "Drop files here" } else if f.kind == .Folder { "Pick a folder" } else { "Drop a file here" } } else { files_title(paths) }
+    v.row("input", ui.Box { h: .Fixed(36.0), gap: 8.0, align: .Center, style: boxed(t, false, mut v) }) { mut v =>
+        v.text_box("name", say, .Fill, .Hug, words)
+        if !paths.is_empty() { ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme(s), .Bench(.Set { at: i, text: "" })) }
+        ui.kit.button(mut v, "choose", if f.kind == .Files && !paths.is_empty() { "Add…" } else { "Choose…" }, ui.kit.ButtonStyle { size: .Sm }, theme(s), .Bench(.Choose(i)))
+    }
+}
+
+priv fn go_row(s: State, tool: complete_blood_work.kit.Spec, t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.row("go", ui.Box { h: .Fixed(34.0), gap: 12.0, align: .Center }) { mut v =>
+        if s.bench.busy {
+            ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme(s), .Bench(.Cancel))
+            v.text("busy", if s.bench.done > 0.005 { "Working… ${(s.bench.done * 100.0).to_u64()}%" } else { "Working…" }, small)
+            v.describe_live_polite()
+        } else {
+            ui.kit.button(mut v, "start", tool.go, ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Bench(.Go))
+        }
+    }
+}
+
+priv fn bench_result(s: State, alone: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+    let muted = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    if !s.bench.problem.is_empty() {
+        let calm = waiting(s)
+        let red = ink(mut v, t.text, 13.0, ui.FACE_REGULAR)
+        v.text("problem", s.bench.problem, if calm { muted } else { red })
+        v.describe_live_polite()
+        if alone { v.spacer("rest", .Fill, .Fill) }
+        return
+    }
+    let .Some(o) = s.bench.out else {
+        if alone { v.spacer("rest", .Fill, .Fill) }
+        return
+    }
+    let long = !o.text.is_empty()
+    v.col("result", ui.Box { h: if long || alone { .Fill } else { .Hug }, gap: 10.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            if o.answer.is_empty() { v.text_box("title", if o.files.is_empty() { "Result" } else { "Done" }, .Fill, .Hug, ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM)) }
+            else { v.text_box("answer", o.answer, .Fill, .Hug, ink(mut v, t.text, if o.answer.len() > 40 { 17.0 } else { 28.0 }, ui.FACE_SEMIBOLD)) }
+            v.describe_live_polite()
+            if o.files.is_empty() {
+                v.text("toast", s.toast, muted)
+                ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Bench(.Copy))
+            }
+        }
+        if long { v.col("text", ui.Box { h: .Fill, style: boxed(t, false, mut v) }) { _v => } }
+        if !o.colors.is_empty() { swatches(o.colors, t, mut v) }
+        if !o.files.is_empty() { made(s, o.files, t, mut v) }
+        if !o.rows.is_empty() { rows(o.rows, long, t, mut v) }
+        if !o.note.is_empty() { v.text("note", o.note, muted) }
+        if !long && alone && o.rows.is_empty() { v.spacer("rest", .Fill, .Fill) }
+    }
+}
+
+priv fn rows(list: [complete_blood_work.kit.Row], long: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+    let name = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    let value = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+    let line = v.style(ui.Style { hover_bg: .Some(t.surface), bg: .Some(ui.Color.clear()), radius: 7.0, pad: ui.Insets.xy(10.0, 6.0) })
+    v.scroll("rows", ui.Box { h: if long { .Fixed(std.num.min<f32>(list.len().to_f32() * 30.0, 120.0)) } else { .Fill } }) { mut v =>
+        for i in 0..list.len() {
+            v.row("row$i", ui.Box { gap: 12.0, style: line }) { mut v =>
+                v.on_click(.Bench(.CopyText(list[i].value.clone())))
+                v.text_box("name", list[i].label, .Fixed(190.0), .Hug, name)
+                v.text_box("value", list[i].value, .Fill, .Hug, value)
+            }
+        }
+    }
+}
+
+priv fn hex(color: str) -> Option<u32> {
+    if color.len() != 7 || !color.starts_with("#") { return .None }
+    let n: u32 = 0
+    for at in 1u64..7 {
+        let c = color.byte(at)
+        let digit = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        n = n * 16 + digit.to_u32()
+    }
+    .Some(n)
+}
+
+priv fn swatches(colors: [str], t: ui.Theme, mut v: ui.View<Msg>) {
+    let small = ink(mut v, t.muted, 11.0, ui.FACE_MONO)
+    v.row("colors", ui.Box { gap: 8.0 }) { mut v =>
+        for i in 0..std.num.min<u64>(colors.len(), 8) {
+            let .Some(rgb) = hex(colors[i]) else { continue }
+            let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)), radius: 9.0, border: .Some(t.border), border_w: 1.0 })
+            v.col("color$i", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                v.row("fill", ui.Box { h: .Fixed(46.0), style: st }) { mut v =>
+                    v.on_click(.Bench(.CopyText(colors[i].clone())))
+                    v.describe(0, "Copy ${colors[i]}")
+                }
+                v.text("name", colors[i], small)
+            }
+        }
+    }
+}
+
+priv fn made(s: State, files: [str], t: ui.Theme, mut v: ui.View<Msg>) {
+    let name = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
+    let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    let folder = std.text.split(files[0], "/")
+    v.row("files", ui.Box { gap: 12.0, align: .Center, style: card(t, mut v) }) { mut v =>
+        v.system_symbol_styled("ok", "checkmark.circle.fill", 26.0, 20.0, 1, .StyleInk, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x2f9e44, 1.0)) }))
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("name", files_title(files), name)
+            v.text("where", if folder.len() > 1 { "In ${folder[folder.len() - 2]}" } else { "" }, small)
+        }
+        ui.kit.button(mut v, "show", "Show in Finder", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Bench(.Reveal(files[0].clone())))
+    }
+}
+
+// The gallery
+
+priv const POPULAR: [str; 12] = ["image-studio", "pdf-studio", "screenshot-studio", "recording-studio", "copy-text-from-screen", "merge-pdf", "heic-to-jpg", "compress-video", "invoice", "password-maker", "calculator", "qr-code-maker"]
+
+/// An icon with its name underneath.
+priv fn icon(tool: complete_blood_work.kit.Spec, i: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { hover_bg: .Some(t.surface), bg: .Some(ui.Color.clear()), radius: 11.0, pad: ui.Insets.xy(4.0, 9.0) })
+    let name = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_align: .Some(.Center) })
+    v.col(tool.id, ui.Box { h: .Fixed(92.0), gap: 7.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Bench(.Open(i)))
+        v.describe(0, tool.name)
+        tile(tool.icon, tool.color(), 40.0, mut v)
+        v.text("name", tool.name, name)
+    }
+}
+
+priv const SIX: [ui.GridTrack; 6] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+
+/// Every category on one long page: its first tools, and a way to see the rest.
+priv fn gallery(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+    let sub = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    v.scroll("gallery", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+        v.col("popular", ui.Box { gap: 4.0 }) { mut v =>
+            v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text_box("title", "Popular", .Fill, .Hug, title)
+                v.text("count", "${s.all.len()} tools, all on this Mac", sub)
+            }
+            v.grid("grid", ui.Box { gap: 2.0 }, SIX) { mut v =>
+                for id in POPULAR { if complete_blood_work.registry.find(s.all, id) is .Some(i) { icon(s.all[i], i, t, mut v) } }
+            }
+        }
+        for g in complete_blood_work.kit.GROUPS {
+            let n = count(s, g)
+            if n == 0 { continue }
+            v.col(g.key(), ui.Box { gap: 4.0 }) { mut v =>
+                v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.text_box("title", g.label(), .Fill, .Hug, title)
+                    if n > 6 { ui.kit.button(mut v, "all", "See all $n ›", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme(s), .Show(.Group(g))) }
+                }
+                v.grid("grid", ui.Box { gap: 2.0 }, SIX) { mut v =>
+                    let left: u64 = 6
+                    for i in 0..s.all.len() {
+                        if s.all[i].group != g || left == 0 { continue }
+                        left -= 1
+                        icon(s.all[i], i, t, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn count(s: State, g: complete_blood_work.kit.Group) -> u64 {
+    let n: u64 = 0
+    for tool in s.all { if tool.group == g { n += 1 } }
+    n
+}
+
+priv fn group_page(s: State, g: complete_blood_work.kit.Group, t: ui.Theme, mut v: ui.View<Msg>) {
+    let n = count(s, g)
+    v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+        tile(g.symbol(), g.color(), 48.0, mut v)
+        heading(g.label(), if n == 1 { "1 tool" } else { "$n tools" }, t, mut v)
+    }
+    v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+        v.grid("grid", ui.Box { gap: 2.0 }, SIX) { mut v =>
+            for i in 0..s.all.len() { if s.all[i].group == g { icon(s.all[i], i, t, mut v) } }
+        }
+    }
+}

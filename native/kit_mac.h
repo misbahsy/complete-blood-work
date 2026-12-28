@@ -12,10 +12,14 @@ NSDictionary *cbw_kit_video(NSString *job, NSDictionary *args, NSString **why);
 NSDictionary *cbw_kit_audio(NSString *job, NSDictionary *args, NSString **why);
 NSDictionary *cbw_kit_files(NSString *job, NSDictionary *args, NSString **why);
 NSDictionary *cbw_kit_misc(NSString *job, NSDictionary *args, NSString **why);
+NSDictionary *cbw_kit_screen(NSString *job, NSDictionary *args, NSString **why);
 
 // An empty hidden file's path in `folder`, for writing before it is given its real name. Whatever is
 // left there is removed when the job ends or is cancelled. nil when the folder cannot be written to.
 NSString *cbw_kit_temp(NSString *folder, NSString *ending);
+
+// The same promise for a temp file that somebody else writes.
+void cbw_kit_unfinished(const uint8_t *path, uint64_t len);
 
 // Gives a finished temp file its name, never replacing anything: "name.ext", "name 2.ext", and so on.
 // Returns the full path, or nil.
@@ -23,6 +27,13 @@ NSString *cbw_kit_place(NSString *temp, NSString *folder, NSString *name, NSStri
 
 // How far along a slow job is, from 0 to 1.
 void cbw_kit_progress(double done);
+
+// Has macOS refuse this process any internet connection, for good. 0 when it could not, which is normal
+// when an agent already runs this program in a sandbox.
+uint32_t cbw_kit_offline(void);
+
+// The first thing every command does: no internet, and no half-made files if it is stopped.
+void cbw_kit_start(void);
 
 // From Blood. The reply's length, then the reply.
 uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args, uint64_t args_len);

@@ -10,6 +10,7 @@ pub extern service Shell {
     fn allow_sleep() = "cbw_shell_allow_sleep"
     fn recording(on: u32) = "cbw_shell_recording"
     fn copy_secret(text: [u8]) -> u32 = "cbw_shell_copy_secret"
+    fn program(mut out: [u8]) -> u64 = "cbw_shell_program"
 }
 
 pub extern service Shots {
@@ -183,9 +184,15 @@ pub fn take_pdfs_result() -> str needs { Pdfs } {
 }
 
 /// Mac jobs for the tools in `kit`: each takes and returns JSON, on the calling thread.
+/// Files to remove if this copy of the app is told to stop before it is done.
+pub extern service Tidy {
+    fn unfinished(path: [u8]) = "cbw_kit_unfinished"
+}
+
 pub extern service Kit {
     fn call(op: [u8], args: [u8]) -> u64 = "cbw_kit_call"
     fn take(mut out: [u8]) -> u64 = "cbw_kit_take"
+    fn start() = "cbw_kit_start"
 }
 
 @derive(std.Json)
@@ -232,4 +239,10 @@ pub fn box_text(at: u32) -> str needs { Box } {
     let bytes = Vec.filled<u8>(Box.len(at), 0)
     let _ = Box.take(at, mut bytes)
     std.text.from_utf8(bytes) ?? ""
+}
+
+pub fn program() -> str needs { Shell } {
+    let bytes = Vec.filled<u8>(4096, 0)
+    let n = Shell.program(mut bytes)
+    std.text.from_utf8_lossy(bytes[0..n])
 }

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#include <sandbox.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include "kit_mac.h"
@@ -37,6 +38,13 @@ NSString *cbw_kit_temp(NSString *folder, NSString *ending) {
     return path;
 }
 
+void cbw_kit_unfinished(const uint8_t *path, uint64_t len) {
+    @autoreleasepool {
+        NSMutableSet *set = temps();
+        @synchronized (set) { [set addObject:string_of(path, len)]; }
+    }
+}
+
 NSString *cbw_kit_place(NSString *temp, NSString *folder, NSString *name, NSString *ending) {
     NSString *clean = [[name stringByReplacingOccurrencesOfString:@"/" withString:@"-"] stringByReplacingOccurrencesOfString:@":" withString:@"-"];
     if (!clean.length) clean = @"Untitled";
@@ -68,13 +76,8 @@ void cbw_kit_progress(double done) {
 uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args, uint64_t args_len) {
     @autoreleasepool {
         NSString *name = string_of(job, job_len), *why = nil;
-        if ([name isEqualToString:@"helper"]) { // Being cancelled must not leave half a file behind
+        if ([name isEqualToString:@"helper"]) {
             g_helper = YES;
-            signal(SIGTERM, SIG_IGN);
-            static dispatch_source_t term;
-            term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
-            dispatch_source_set_event_handler(term, ^{ remove_temps(); _exit(0); });
-            dispatch_resume(term);
             g_reply = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
             return g_reply.length;
         }
@@ -89,11 +92,43 @@ uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args,
         else if ([kind isEqualToString:@"audio"]) answer = cbw_kit_audio(rest, given, &why);
         else if ([kind isEqualToString:@"files"]) answer = cbw_kit_files(rest, given, &why);
         else if ([kind isEqualToString:@"misc"]) answer = cbw_kit_misc(rest, given, &why);
+        else if ([kind isEqualToString:@"screen"]) answer = cbw_kit_screen(rest, given, &why);
         remove_temps();
         if (!answer) answer = @{@"error": why ?: @"That did not work. Please try again."};
         g_reply = [NSJSONSerialization dataWithJSONObject:answer options:0 error:nil];
         return g_reply.length;
     }
+}
+
+// Being stopped must not leave half a file behind.
+static void tidy_when_stopped(int number) {
+    static NSMutableArray *sources;
+    if (!sources) sources = [NSMutableArray array];
+    signal(number, SIG_IGN);
+    dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)number, 0, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+    dispatch_source_set_event_handler(source, ^{ remove_temps(); _exit(128 + number); });
+    dispatch_resume(source);
+    [sources addObject:source];
+}
+
+void cbw_kit_start(void) {
+    tidy_when_stopped(SIGTERM);
+    tidy_when_stopped(SIGINT);
+    tidy_when_stopped(SIGHUP);
+    cbw_kit_offline();
+}
+
+extern int sandbox_check(pid_t pid, const char *operation, int type, ...);
+
+uint32_t cbw_kit_offline(void) {
+    if (sandbox_check(getpid(), NULL, 0)) return 0; // A second sandbox is refused, with a complaint on stderr.
+    char *why = NULL;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    int failed = sandbox_init("no-internet", SANDBOX_NAMED, &why);
+    if (why) sandbox_free_error(why);
+#pragma clang diagnostic pop
+    return !failed;
 }
 
 uint64_t cbw_kit_take(uint8_t *out, uint64_t cap) {
