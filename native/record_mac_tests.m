@@ -469,6 +469,47 @@ static void test_no_picture(void) {
     CHECK([expect(@"failed")[@"why"] containsString:@"no picture"] && !exists(folder));
 }
 
+// Two pauses: what changed during one shows from the resume on, also while the screen stays still after it.
+static void test_resume(void) {
+    g_fake = 6700;
+    CbwRecording *r = new_recording(@"resume.cbwrec", 320, 200, NO, NO, NO);
+    r->area = CGRectMake(0, 0, 100, 100);
+    g_wait_for_input = YES;
+    feed_screen(r, 60, 6700);
+    expect(@"started");
+    dispatch_sync(queue(), ^{
+        [r pointer:CGPointMake(10, 10) host:6700.5];
+        [r pointer:CGPointMake(20, 10) host:6701.010]; // Sampled before the click below is handled
+        [r click:CGPointMake(30, 10) button:0 host:6701.004];
+    });
+    g_fake = 6702;
+    cbw_record_pause(1);
+    feed_screen(r, 255, 6703);
+    g_fake = 6705;
+    cbw_record_pause(0);
+    feed_screen(r, 60, 6706); // White from 2 s to 3 s of recording
+    g_fake = 6707;
+    cbw_record_pause(1);
+    feed_screen(r, 255, 6708);
+    g_fake = 6709;
+    cbw_record_pause(0); // White again from 4 s, and nothing more comes
+    for (int i = 0; i <= 20; i++) tick(r, g_fake = 6709 + i * 0.1);
+    g_fake = 6712;
+    cbw_record_pause(1);
+    feed_screen(r, 60, 6712.5);
+    g_fake = 6713;
+    cbw_record_stop();
+    NSDictionary *saved = expect(@"saved");
+    NEAR([saved[@"seconds"] doubleValue], 7, 0.001);
+    Track screen = read_track(saved[@"folder"], @"screen.mov");
+    CHECK(screen.nloud == 2);
+    NEAR(screen.loud[0], 2, 0.02);
+    NEAR(screen.loud[1], 4, 0.02);
+    NEAR(screen.end, 7, 0.05);
+    double last = 0;
+    for (NSArray *m in json(saved[@"folder"], @"pointer.json")[@"moves"]) { CHECK([m[0] doubleValue] >= last); last = [m[0] doubleValue]; }
+}
+
 // Run by test_kill in a process of its own, which is then killed.
 static void child(void) {
     g_fake = 7000;
@@ -574,7 +615,7 @@ int main(int argc, char **argv) {
         cbw_record_stop();
         cbw_record_pause(1);
         cbw_record_discard();
-        struct { const char *name; void (*run)(void); } tests[] = {{"sizes", test_sizes}, {"shapes", test_shapes}, {"sync", test_sync}, {"drift", test_drift}, {"no picture", test_no_picture},
+        struct { const char *name; void (*run)(void); } tests[] = {{"sizes", test_sizes}, {"shapes", test_shapes}, {"sync", test_sync}, {"drift", test_drift}, {"resume", test_resume}, {"no picture", test_no_picture},
             {"still screen", test_still_screen}, {"lost devices", test_paused_start_and_lost_devices},
             {"ends by itself", test_ends_by_itself}, {"stop, discard, twice", test_stop_discard_twice}};
         for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {

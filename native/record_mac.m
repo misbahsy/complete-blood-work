@@ -312,7 +312,7 @@ typedef struct { double from, to; } Span;
 
     int logFile;
     BOOL havePointer, moveWritten;
-    double px, py, restAt;
+    double px, py, restAt, moveAt; // moveAt: the latest time written for a move
     NSString *shape, *shapeWritten;
     CGRect area;    // The recorded area in points from the top left of the main screen
     CGRect inVideo; // Where that area is in the video, 0 to 1
@@ -323,7 +323,7 @@ typedef struct { double from, to; } Span;
 
     SCStream *stream;
     AVCaptureSession *micSession, *cameraSession;
-    CMClockRef screenClock, micClock, cameraClock;
+    CMClockRef screenClock;
     dispatch_source_t ticker, pointerTimer, cursorTimer;
     NSArray *monitors; // Main thread only
     id<NSObject> awake;
@@ -356,8 +356,6 @@ static dispatch_queue_t device_queue(void) {
     free(pauses);
     if (logFile >= 0) close(logFile);
     if (screenClock) CFRelease(screenClock);
-    if (micClock) CFRelease(micClock);
-    if (cameraClock) CFRelease(cameraClock);
 }
 
 - (NSDictionary *)info:(double)seconds {
@@ -442,7 +440,10 @@ static dispatch_queue_t device_queue(void) {
 
 - (void)pause:(double)host {
     if (ending || [self pausedNow]) return;
-    if (t0 >= 0) [self restEnds:[self map:host]];
+    if (t0 >= 0) {
+        [self showResumed:[self map:host]];
+        [self restEnds:[self map:host]];
+    }
     Span *more = realloc(pauses, (pauseCount + 1) * sizeof(Span));
     if (!more) return;
     pauses = more;
@@ -461,13 +462,20 @@ static dispatch_queue_t device_queue(void) {
     }
     resumed = YES;
     resumeTime = [self map:host];
-    if (havePointer) [self line:[NSString stringWithFormat:@"m %.3f %.5f %.5f", resumeTime, px, py]];
-    moveWritten = YES;
+    if (havePointer) [self writeMove:resumeTime];
     [self writeShape:resumeTime];
     [self updateClock];
 }
 
 #pragma mark Pictures
+
+// The screen only sends pictures when it changes: what was there at a resume is shown from then on.
+- (void)showResumed:(double)t {
+    if (!resumed || t <= resumeTime) return;
+    screen->shown = latest;
+    [screen append:latest at:resumeTime patient:NO];
+    resumed = NO;
+}
 
 - (void)begin:(double)host {
     t0 = host;
@@ -484,10 +492,7 @@ static dispatch_queue_t device_queue(void) {
         [camera append:cameraEarly at:0 patient:YES];
     }
     cameraEarly = nil;
-    if (havePointer) {
-        [self line:[NSString stringWithFormat:@"m 0.000 %.5f %.5f", px, py]];
-        moveWritten = YES;
-    }
+    if (havePointer) [self writeMove:0];
     [self writeShape:0];
     for (NSArray *held in early) [self sound:held[0] samples:held[1] at:[held[2] doubleValue]];
     [early removeAllObjects];
@@ -501,16 +506,15 @@ static dispatch_queue_t device_queue(void) {
         if (!ending) latest = picture;
         return;
     }
-    latest = picture;
     if (t0 < 0) {
+        latest = picture;
         if (!ending) [self begin:host];
         return;
     }
     double t = [self map:host];
-    // The screen only sends pictures when it changes: what was there at the resume is shown from then on.
-    if (resumed && t > resumeTime) [screen append:screen->shown at:resumeTime patient:NO];
+    [self showResumed:t];
     resumed = NO;
-    screen->shown = picture;
+    latest = screen->shown = picture;
     [screen append:picture at:t patient:NO];
 }
 
@@ -559,6 +563,8 @@ static dispatch_queue_t device_queue(void) {
 
 - (void)place:(CbwSoundFile *)file samples:(const float *)samples count:(int64_t)count at:(int64_t)position {
     int64_t gap = position - file->written, slack = file->resync ? 0 : RATE * 15 / 1000;
+    // Real gaps are filled as they happen, so this is a wrong time stamp and must not fill the disk.
+    if (gap > RATE * 10) return;
     if (gap > slack) [file write:NULL count:gap patient:NO];
     else if (gap < -slack) { samples += -gap * 2; count += gap; }
     file->resync = NO;
@@ -572,10 +578,16 @@ static dispatch_queue_t device_queue(void) {
     if (logFile >= 0) (void)write(logFile, s, strlen(s)); // Straight to the system, so a kill loses nothing
 }
 
+// A click is handled a moment after later positions were sampled, and the moves must stay in order.
+- (void)writeMove:(double)t {
+    moveAt = MAX(t, moveAt);
+    [self line:[NSString stringWithFormat:@"m %.3f %.5f %.5f", moveAt, px, py]];
+    moveWritten = YES;
+}
+
 // Writes the end of a rest, so that the pointer does not glide while it stood still.
 - (void)restEnds:(double)t {
-    if (!moveWritten && havePointer) [self line:[NSString stringWithFormat:@"m %.3f %.5f %.5f", MIN(restAt, t), px, py]];
-    moveWritten = YES;
+    if (!moveWritten && havePointer) [self writeMove:MIN(restAt, t)];
 }
 
 // x and y as in pointer.json.
@@ -594,7 +606,7 @@ static dispatch_queue_t device_queue(void) {
     px = x;
     py = y;
     havePointer = YES;
-    [self line:[NSString stringWithFormat:@"m %.3f %.5f %.5f", t, x, y]];
+    [self writeMove:t];
 }
 
 - (void)pointer:(CGPoint)at host:(double)host {
@@ -661,11 +673,7 @@ static dispatch_queue_t device_queue(void) {
         return;
     }
     double t = [self map:host];
-    if (resumed && t > resumeTime + 0.2) {
-        screen->shown = latest;
-        [screen append:latest at:resumeTime patient:NO];
-        resumed = NO;
-    }
+    if (t > resumeTime + 0.2) [self showResumed:t];
     // A still screen sends nothing, but the file must keep growing to survive a crash. The margin leaves room
     // for pictures that are still on their way.
     if (t - screen->last > 1.5) [screen append:screen->shown at:t - 0.5 patient:NO];
@@ -721,7 +729,6 @@ static dispatch_queue_t device_queue(void) {
     over = YES;
     double seconds = MAX([self map:pauses[pauseCount - 1].from], 1.0 / fps);
     CMTime end = CMTimeMakeWithSeconds(seconds, 600000);
-    if (resumed && seconds > resumeTime) [screen append:screen->shown at:resumeTime patient:YES];
     [screen append:screen->shown at:seconds - 1.0 / fps patient:YES];
     if (camera) [camera append:camera->shown at:seconds - 1.0 / 30 patient:YES];
     [self restEnds:seconds];
@@ -810,10 +817,10 @@ static double host_seconds(CMSampleBufferRef sample, CMClockRef clock) {
         NSData *samples = stereo_floats(sample);
         if (!samples) return;
         meter(samples);
-        [self sound:mic samples:samples at:host_seconds(sample, micClock)];
+        [self sound:mic samples:samples at:host_seconds(sample, micSession.synchronizationClock)];
     } else {
         CVImageBufferRef picture = CMSampleBufferGetImageBuffer(sample);
-        if (picture) [self cameraPicture:picture at:host_seconds(sample, cameraClock)];
+        if (picture) [self cameraPicture:picture at:host_seconds(sample, cameraSession.synchronizationClock)];
     }
 }
 
@@ -946,10 +953,6 @@ static dispatch_source_t every(double seconds, dispatch_queue_t on, dispatch_blo
     dispatch_async(device_queue(), ^{
         [a startRunning];
         [b startRunning];
-        CMClockRef m = a.synchronizationClock, c = b.synchronizationClock;
-        if (m) CFRetain(m);
-        if (c) CFRetain(c);
-        dispatch_async(queue(), ^{ self->micClock = m; self->cameraClock = c; });
     });
     return nil;
 }
