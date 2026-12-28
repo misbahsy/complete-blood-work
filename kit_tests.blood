@@ -59,8 +59,15 @@ test "the text people paste into an agent names this program" {
     let parsed = try std.json.decode<std.json.Value>(complete_blood_work.cli.config(program))
     assert parsed.is_ok()
     let plain = "/Applications/Complete Blood Work.app/Contents/MacOS/complete_blood_work"
-    assert complete_blood_work.cli.claude_command(plain) == "claude mcp add --scope user blood-work -- \"$plain\" mcp"
+    assert complete_blood_work.cli.claude_command(plain) == "claude mcp add --scope user blood-work -- '$plain' mcp"
     let skill = complete_blood_work.cli.skill(plain)
     assert skill.starts_with("---\nname: complete-blood-work\n")
-    assert skill.contains("CBW=\"$plain\"")
+    assert skill.contains("CBW='$plain'\n")
+}
+
+test "a folder name cannot run as a command when the text is pasted" {
+    let odd = "/A \"b\" $$(touch x) `touch y` it's/app"
+    let safe = "'/A \"b\" $$(touch x) `touch y` it'\\''s/app'"
+    assert complete_blood_work.cli.claude_command(odd).contains(" -- $safe mcp")
+    assert complete_blood_work.cli.skill(odd).contains("CBW=$safe\n")
 }

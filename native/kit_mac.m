@@ -89,6 +89,7 @@ uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args,
         else if ([kind isEqualToString:@"audio"]) answer = cbw_kit_audio(rest, given, &why);
         else if ([kind isEqualToString:@"files"]) answer = cbw_kit_files(rest, given, &why);
         else if ([kind isEqualToString:@"misc"]) answer = cbw_kit_misc(rest, given, &why);
+        else if ([kind isEqualToString:@"screen"]) answer = cbw_kit_screen(rest, given, &why);
         remove_temps();
         if (!answer) answer = @{@"error": why ?: @"That did not work. Please try again."};
         g_reply = [NSJSONSerialization dataWithJSONObject:answer options:0 error:nil];

@@ -1,9 +1,53 @@
 namespace complete_blood_work.tools.design
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    [
+        complete_blood_work.kit.Spec {
+            id: "color-picker", name: "Color picker", group: .Design, icon: "eyedropper"
+            summary: "Click anywhere on your screen to get its exact color", keywords: "eyedropper hex rgb hsl sample screen", go: "Pick a color"
+        }
+    ]
+}
+
+@derive(std.Json)
+priv struct Nothing { ok: bool = true }
+@derive(std.Json)
+priv struct Picked { red: u32, green: u32, blue: u32 }
+
+priv fn two(n: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let (hi, lo) = ((n / 16).to_u64(), (n % 16).to_u64())
+    "${digits[hi..hi + 1]}${digits[lo..lo + 1]}"
+}
+
+priv fn p(n: f64) -> str { complete_blood_work.kit.pretty(n, 0) }
+
+/// How the same color is written in each common way.
+pub fn written(red: u32, green: u32, blue: u32) -> complete_blood_work.kit.Out {
+    let (r, g, b) = (red.to_f64() / 255.0, green.to_f64() / 255.0, blue.to_f64() / 255.0)
+    let hi = std.num.max<f64>(r, std.num.max<f64>(g, b))
+    let lo = std.num.min<f64>(r, std.num.min<f64>(g, b))
+    let (d, l) = (hi - lo, (hi + lo) / 2.0)
+    let s = if d == 0.0 { 0.0 } else if l > 0.5 { d / (2.0 - hi - lo) } else { d / (hi + lo) }
+    let h = if d == 0.0 { 0.0 } else if hi == r { 60.0 * ((g - b) / d + if g < b { 6.0 } else { 0.0 }) } else if hi == g { 60.0 * ((b - r) / d + 2.0) } else { 60.0 * ((r - g) / d + 4.0) }
+    let hex = "#${two(red)}${two(green)}${two(blue)}"
+    complete_blood_work.kit.Out {
+        answer: hex.clone()
+        rows: [
+            complete_blood_work.kit.Row { label: "RGB", value: "rgb($red, $green, $blue)" }
+            complete_blood_work.kit.Row { label: "HSL", value: "hsl(${p(h)}, ${p(s * 100.0)}%, ${p(l * 100.0)}%)" }
+        ]
+        colors: [hex]
+    }
+}
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     match id {
+        "color-picker" => {
+            let reply = complete_blood_work.native.kit("screen.color", std.json.encode(Nothing {}))?
+            let .Ok(c) = try std.json.decode<Picked>(reply) else { fail complete_blood_work.kit.problem("No color was picked.") }
+            written(c.red, c.green, c.blue)
+        }
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }

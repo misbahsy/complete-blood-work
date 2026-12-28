@@ -1,0 +1,8 @@
+namespace complete_blood_work.tools.design
+
+test "a picked color is written the usual ways" {
+    let teal = written(0, 128, 128)
+    assert teal.answer == "#008080" && teal.rows[0].value == "rgb(0, 128, 128)" && teal.rows[1].value == "hsl(180, 100%, 25%)"
+    assert written(255, 0, 170).rows[1].value == "hsl(320, 100%, 50%)"
+    assert written(200, 200, 200).rows[1].value == "hsl(0, 0%, 78%)"
+}

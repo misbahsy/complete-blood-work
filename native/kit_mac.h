@@ -12,6 +12,7 @@ NSDictionary *cbw_kit_video(NSString *job, NSDictionary *args, NSString **why);
 NSDictionary *cbw_kit_audio(NSString *job, NSDictionary *args, NSString **why);
 NSDictionary *cbw_kit_files(NSString *job, NSDictionary *args, NSString **why);
 NSDictionary *cbw_kit_misc(NSString *job, NSDictionary *args, NSString **why);
+NSDictionary *cbw_kit_screen(NSString *job, NSDictionary *args, NSString **why);
 
 // An empty hidden file's path in `folder`, for writing before it is given its real name. Whatever is
 // left there is removed when the job ends or is cancelled. nil when the folder cannot be written to.
