@@ -419,6 +419,18 @@ static BOOL wanted(NSString *name, NSArray<NSString *> *only) {
     return NO;
 }
 
+// The mark starts with flags in base 16. One of them says that the user already agreed to open the file,
+// which was true for the ZIP and not for what is inside it.
+static ssize_t unapproved(char *mark, ssize_t length, size_t room) {
+    NSString *text = [[NSString alloc] initWithBytes:mark length:(NSUInteger)length encoding:NSUTF8StringEncoding];
+    NSRange end = [text rangeOfString:@";"];
+    unsigned flags = 0;
+    if (end.location != NSNotFound && [[NSScanner scannerWithString:[text substringToIndex:end.location]] scanHexInt:&flags])
+        text = [NSString stringWithFormat:@"%04x%@", (flags & ~0x40u) | 1u, [text substringFromIndex:end.location]];
+    else text = [NSString stringWithFormat:@"0081;%08lx;Complete Blood Work;", (unsigned long)time(NULL)];
+    return MIN((ssize_t)room - 1, (ssize_t)snprintf(mark, room, "%s", text.UTF8String));
+}
+
 // Puts the "downloaded from the internet" mark on a folder and on everything in it. macOS checks an
 // app's mark on the app's own folder, so marking the files alone would let it open unasked.
 static BOOL mark_all(NSString *root, const char *mark, size_t length) {
@@ -487,6 +499,7 @@ static NSDictionary *unzip(NSDictionary *args, NSString **why) {
     // Files from a downloaded ZIP stay marked as downloaded, so the Mac still checks them.
     char mark[4096];
     ssize_t marked = fgetxattr(fd, "com.apple.quarantine", mark, sizeof mark, 0, 0);
+    if (marked > 0) marked = unapproved(mark, marked, sizeof mark);
     if (marked < 0 && errno != ENOATTR && errno != ENOTSUP) {
         close(fd);
         *why = @"The ZIP's download warning could not be read, so it was not opened. Try a double click in Finder.";

@@ -41,16 +41,16 @@ priv fn expect_near(name: str, got: f64, want: f64, slack: f64) needs { std.sys.
     complete_blood_work.tools.video.expect(close(got, want, slack), "$name: got $got, wanted $want")
 }
 
-priv fn done(id: str, given: [(str, str)]) -> str needs { std.sys.Host, complete_blood_work.native.Kit } {
+priv fn done(id: str, given: [(str, str)]) -> str needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     complete_blood_work.tools.video.made(id, given)
 }
 
-priv fn said(id: str, given: [(str, str)]) -> str needs { std.sys.Host, complete_blood_work.native.Kit } {
+priv fn said(id: str, given: [(str, str)]) -> str needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     complete_blood_work.tools.video.use_tool(id, given).plain()
 }
 
 test "trimming, loudness, fades and normalising do what they say" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         if !std.sys.Fs.exists(complete_blood_work.tools.video.FFMPEG)? { return }
         let dir = std.r#test.TempDir.with_prefix("cbw-audio")?
         defer { let _ = try dir.close() }
@@ -84,7 +84,7 @@ test "trimming, loudness, fades and normalising do what they say" {
 }
 
 test "speed, tempo and pitch change one thing and not the other" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         if !std.sys.Fs.exists(complete_blood_work.tools.video.FFMPEG)? { return }
         let dir = std.r#test.TempDir.with_prefix("cbw-audio")?
         defer { let _ = try dir.close() }
@@ -108,7 +108,7 @@ test "speed, tempo and pitch change one thing and not the other" {
 }
 
 test "quiet parts, channels, joining and file types" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         if !std.sys.Fs.exists(complete_blood_work.tools.video.FFMPEG)? { return }
         let dir = std.r#test.TempDir.with_prefix("cbw-audio")?
         defer { let _ = try dir.close() }
@@ -169,7 +169,7 @@ test "quiet parts, channels, joining and file types" {
 }
 
 test "made sounds, pictures of sound, details and bad input" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         if !std.sys.Fs.exists(complete_blood_work.tools.video.FFMPEG)? { return }
         let dir = std.r#test.TempDir.with_prefix("cbw-audio")?
         defer { let _ = try dir.close() }

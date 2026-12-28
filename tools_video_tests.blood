@@ -37,7 +37,7 @@ pub fn expect(ok: bool, seen: str) needs { std.sys.Stdio } {
 }
 
 /// The files made, or the failure as the answer.
-pub fn use_tool(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } {
+pub fn use_tool(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let all = complete_blood_work.registry.all()
     let .Some(i) = complete_blood_work.registry.find(all, id) else { return complete_blood_work.kit.answer("no such tool") }
     match try complete_blood_work.registry.run(all[i], given) {
@@ -46,7 +46,7 @@ pub fn use_tool(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out nee
     }
 }
 
-pub fn made(id: str, given: [(str, str)]) -> str needs { std.sys.Host, complete_blood_work.native.Kit } {
+pub fn made(id: str, given: [(str, str)]) -> str needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let out = use_tool(id, given)
     expect(out.files.len() == 1, "${id}: ${out.answer}")
     out.files[0].clone()
@@ -93,7 +93,7 @@ test "times are read the way people write them" {
 }
 
 test "pictures and sound stay together through trimming, speed, size and joining" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         if !std.sys.Fs.exists(FFMPEG)? { return }
         let dir = std.r#test.TempDir.with_prefix("cbw-video")?
         defer { let _ = try dir.close() }
@@ -121,7 +121,7 @@ test "pictures and sound stay together through trimming, speed, size and joining
 }
 
 test "turning, several sound tracks, uneven frames, HDR and silent videos" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         if !std.sys.Fs.exists(FFMPEG)? { return }
         let dir = std.r#test.TempDir.with_prefix("cbw-video")?
         defer { let _ = try dir.close() }
@@ -168,7 +168,7 @@ test "turning, several sound tracks, uneven frames, HDR and silent videos" {
 }
 
 test "sizes asked for are met, originals are left alone and bad input is explained" {
-    provide { std.sys.Host, complete_blood_work.native.Kit } {
+    provide { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
         if !std.sys.Fs.exists(FFMPEG)? { return }
         let dir = std.r#test.TempDir.with_prefix("cbw-video")?
         defer { let _ = try dir.close() }
