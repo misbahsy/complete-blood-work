@@ -46,6 +46,8 @@ priv fn tool_page(s: State, id: complete_blood_work.catalog.ToolId, t: ui.Theme,
         .Units => units_page(s, t, mut v)
         .Screenshot => screenshot_page(s, t, mut v)
         .CopyText => capture_page(s, .Read, t, mut v)
+        .Images => images_page(s, t, mut v)
+        .Pdf => pdf_page(s, t, mut v)
         _ => {}
     }
 }

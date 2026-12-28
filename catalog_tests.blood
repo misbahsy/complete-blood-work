@@ -20,7 +20,7 @@ test "all lists every tool once, in enum order" {
 test "only finished tools are ready" {
     let ready: Vec<ToolId> = []
     for t in all() { if t.status == .Ready { ready.push(t.id) } }
-    assert ready == [.KeepAwake, .QrCode, .Passwords, .Units, .Screenshot, .CopyText]
+    assert ready == [.KeepAwake, .QrCode, .Passwords, .Units, .Images, .Pdf, .Screenshot, .CopyText]
 }
 
 test "beginner words find the right tool first" {
@@ -99,13 +99,14 @@ test "odd file names" {
 }
 
 test "suggestions fit every dropped file" {
-    let images: Vec<ToolId> = [.Images, .Screenshot, .CopyText]
+    let images: Vec<ToolId> = [.Images, .Screenshot, .CopyText, .Pdf]
     assert suggest(["a.heic", "b.PNG"]) == images
     assert suggest(["a.pdf", "b.pdf"]) == [ToolId.Pdf]
     assert suggest(["a.mov"]) == [ToolId.Video]
     assert suggest(["a.json"]) == [ToolId.Json]
     assert suggest(["a.md"]) == [ToolId.ReadAloud]
-    assert suggest(["a.png", "b.pdf"]).is_empty()
+    assert suggest(["a.png", "b.pdf"]) == [ToolId.Pdf]
+    assert suggest(["a.png", "b.mov"]).is_empty()
     assert suggest(["a.png", "b"]).is_empty()
     assert suggest(["a.zip"]).is_empty()
     assert suggest([]).is_empty()

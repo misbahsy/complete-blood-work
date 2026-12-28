@@ -1,0 +1,5 @@
+namespace complete_blood_work
+
+/// Does the work on PDFs that the app asked for in this turn.
+pub fn do_pdfs(mut _r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut _s: complete_blood_work.app.State, _jobs: [complete_blood_work.app.PdfJob]) needs { complete_blood_work.native.Pdfs, ui.desktop.Host, ui.WindowHost } {
+}

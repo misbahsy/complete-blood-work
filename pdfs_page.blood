@@ -1,0 +1,26 @@
+namespace complete_blood_work.app
+
+/// Work for `main`, in order.
+@derive(Eq, Show)
+pub enum PdfJob {
+    Add(Vec<str>)
+}
+
+pub struct Pdfs {
+    pub count: u64 = 0
+}
+
+pub enum PdfMsg {
+    /// What a finished piece of native work reports, as JSON.
+    Result(str)
+}
+
+pub fn update_pdfs(mut s: State, move msg: PdfMsg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Result(_) => s.pdfs.count += 1
+    }
+}
+
+priv fn pdf_page(_s: State, _t: ui.Theme, mut v: ui.View<Msg>) {
+    v.spacer("rest", .Fill, .Fill)
+}

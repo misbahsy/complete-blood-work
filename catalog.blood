@@ -53,8 +53,8 @@ pub fn all() -> Vec<Tool> {
         tool(.Units, "Unit converter", "Change between units, like miles and kilometers", "measure length weight temperature pounds celsius", .Ready),
         tool(.ReadAloud, "Read aloud", "Hear the text you selected spoken out loud", "speak speech voice tts listen", .Planned),
         tool(.Clipboard, "Clipboard history", "Find things you copied earlier and use them again", "paste pasteboard copy pin", .Planned),
-        tool(.Images, "Image tools", "Make pictures smaller, resize them or change their file type", "photo heic jpg jpeg png shrink compress convert resize", .Planned),
-        tool(.Pdf, "PDF tools", "Join, split, shrink or sign PDF files", "merge combine compress signature document split", .Planned),
+        tool(.Images, "Image tools", "Make pictures smaller, resize them or change their file type", "photo heic jpg jpeg png shrink compress convert resize", .Ready),
+        tool(.Pdf, "PDF tools", "Join, split, shrink or sign PDF files", "merge combine compress signature document split", .Ready),
         tool(.Screenshot, "Screenshot", "Take a picture of your screen and add arrows, text or blur", "snip snipping capture print screen grab annotate markup edit picture", .Ready),
         tool(.CopyText, "Copy text from screen", "Copy words you can see on screen, even inside a picture or video", "ocr scan recognize extract", .Ready),
         tool(.Windows, "Arrange windows", "Snap windows to halves, quarters or the whole screen", "resize tile split maximize layout", .Planned),
@@ -139,13 +139,17 @@ pub fn suggest(paths: [str]) -> Vec<ToolId> {
         return []
     }
     let kind = file_kind(paths[0])
+    let pages = true
+    let same = true
     for path in paths {
-        if file_kind(path) != kind {
-            return []
-        }
+        let k = file_kind(path)
+        if k != kind { same = false }
+        if k != .Pdf && k != .Image { pages = false }
     }
+    // Pictures can become pages between the pages of a PDF.
+    if !same { return if pages { [.Pdf] } else { [] } }
     match kind {
-        .Image => [.Images, .Screenshot, .CopyText],
+        .Image => [.Images, .Screenshot, .CopyText, .Pdf],
         .Pdf => [.Pdf],
         .Video => [.Video],
         .Json => [.Json],

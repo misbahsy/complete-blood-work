@@ -12,7 +12,7 @@ priv fn main_height(found: complete_blood_work.shots.Found) -> f32 {
     found.screens[0].h
 }
 
-priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots } {
+priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs } {
     match event {
         complete_blood_work.native.TOGGLE => .Toggle
         complete_blood_work.native.OPEN => .Open
@@ -26,6 +26,8 @@ priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_b
         complete_blood_work.native.PICTURE => picture_ready()
         complete_blood_work.native.TEXT => .Shots(.Words(complete_blood_work.native.take_result()))
         complete_blood_work.native.FAILED => .Shots(.Failed(complete_blood_work.native.take_result()))
+        complete_blood_work.native.IMAGES => .Pictures(.Result(complete_blood_work.native.take_pictures_result()))
+        complete_blood_work.native.PDFS => .Pdfs(.Result(complete_blood_work.native.take_pdfs_result()))
         complete_blood_work.native.DRAG_IN => .Dragging(true)
         _ => .Dragging(false)
     }
@@ -117,7 +119,7 @@ priv fn render_wanted(jobs: [complete_blood_work.app.ShotJob]) -> bool {
 priv const QR_SCALE: u64 = 12
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.MacUnsafeHost, complete_blood_work.native.Shell, complete_blood_work.native.Shots, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
+    provide { ui.WindowHost, ui.MacUnsafeHost, complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
         let file = complete_blood_work.settings.path(std.sys.Env.var("HOME") ?? "")
         let s = complete_blood_work.app.State.new(complete_blood_work.settings.load(file))
         s.visible = true
@@ -273,6 +275,8 @@ pub fn main() -> u8 {
                 let _ = r.with_window(complete_blood_work.app.Win.Main) { mut w => let _ = w.bind_external(slot, .PixelBuffer, frame, true) }
                 r.invalidate(complete_blood_work.app.Win.Main)
             }
+            if !todo.pictures.is_empty() { do_pictures(mut r, mut s, todo.pictures) }
+            if !todo.pdfs.is_empty() { do_pdfs(mut r, mut s, todo.pdfs) }
             if todo.copy is .Some(text) {
                 toast = if ui.engine.host_clipboard_write(r.window_handle(complete_blood_work.app.Win.Main), text) { "Copied" } else { "Could not copy" }
             }

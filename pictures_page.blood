@@ -1,0 +1,26 @@
+namespace complete_blood_work.app
+
+/// Work for `main`, in order.
+@derive(Eq, Show)
+pub enum PictureJob {
+    Add(Vec<str>)
+}
+
+pub struct Pictures {
+    pub count: u64 = 0
+}
+
+pub enum PictureMsg {
+    /// What a finished piece of native work reports, as JSON.
+    Result(str)
+}
+
+pub fn update_pictures(mut s: State, move msg: PictureMsg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Result(_) => s.pictures.count += 1
+    }
+}
+
+priv fn images_page(_s: State, _t: ui.Theme, mut v: ui.View<Msg>) {
+    v.spacer("rest", .Fill, .Fill)
+}

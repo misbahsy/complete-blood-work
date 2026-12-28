@@ -97,7 +97,7 @@ test "tools that are not built yet never show up" {
         r.send(.Search(word.clone()))
         for i in shown(r.s) { assert r.s.tools[i].status != .Planned }
     }
-    r.send(.Files(["/a.pdf"]))
+    r.send(.Files(["/a.mov"]))
     assert shown(r.s).is_empty()
 }
 
@@ -215,4 +215,17 @@ test "a dropped picture opens in the editor, and drawing on it works" {
     r.send(.Shots(.Up))
     let .Some(e) = r.s.shots.editor else { assert false; return }
     assert e.doc.marks.len() == 1 && e.doc.marks[0].x1 > 599.0 && e.doc.marks[0].x1 < 601.0
+}
+
+test "files dropped on the image or PDF page go straight into that tool" {
+    let r = rig()
+    r.send(.Show(.Tool(.Images)))
+    r.send(.Files(["/a/one.heic", "/a/two.png"]))
+    assert r.s.page == .Tool(.Images) && r.s.files.is_empty()
+    assert r.s.todo.pictures == [PictureJob.Add(["/a/one.heic", "/a/two.png"])]
+    r.send(.Files(["/a/notes.pdf"]))
+    assert r.s.page == .Home && r.s.files.len() == 1
+    r.send(.Show(.Tool(.Pdf)))
+    r.send(.Files(["/a/notes.pdf", "/a/one.heic"]))
+    assert r.s.page == .Tool(.Pdf) && r.s.todo.pdfs.len() == 2
 }

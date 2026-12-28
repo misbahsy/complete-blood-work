@@ -26,6 +26,8 @@ pub struct Todo {
     pub copy_secret: Option<str> = .None
     pub awake: Option<complete_blood_work.awake.Request> = .None
     pub shots: Vec<ShotJob> = []
+    pub pictures: Vec<PictureJob> = []
+    pub pdfs: Vec<PdfJob> = []
 }
 
 pub struct State {
@@ -55,6 +57,8 @@ pub struct State {
     pub now_ns: u64 = 0
     pub window: ui.app.Size = ui.app.Size { w: 880.0, h: 600.0 }
     pub shots: Shots = Shots {}
+    pub pictures: Pictures = Pictures {}
+    pub pdfs: Pdfs = Pdfs {}
     pub todo: Todo = Todo {}
 }
 
@@ -100,6 +104,8 @@ pub enum Msg {
     Toast(str)
     ToastDone(u64)
     Shots(ShotMsg)
+    Pictures(PictureMsg)
+    Pdfs(PdfMsg)
 }
 
 pub fn search_id() -> ui.Id { ui.key("root").child("content").child("search").child("input") }
@@ -130,6 +136,8 @@ priv fn go(mut s: State, page: Page) {
     s.notice = ""
     if page == .Tool(.Screenshot) { open_dropped(mut s, .Edit) }
     if page == .Tool(.CopyText) { open_dropped(mut s, .Read) }
+    if page == .Tool(.Images) && !s.files.is_empty() { s.todo.pictures.push(.Add(std.mem.replace(mut s.files, []))) }
+    if page == .Tool(.Pdf) && !s.files.is_empty() { s.todo.pdfs.push(.Add(std.mem.replace(mut s.files, []))) }
     if page == .Tool(.Passwords) && s.password.is_empty() { s.todo.password = true }
 }
 
@@ -194,6 +202,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.window = ui.app.Size { w, h }
         }
         .Shots(m) => update_shots(mut s, move m, mut cmds)
+        .Pictures(m) => update_pictures(mut s, move m, mut cmds)
+        .Pdfs(m) => update_pdfs(mut s, move m, mut cmds)
         .Dragging(on) => s.dragging = on
         .Show(page) => {
             go(mut s, page)
@@ -207,9 +217,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Files(files) => {
             s.dragging = false
             if files.is_empty() { return }
+            let here = s.page
             set_query(mut s, "")
             s.files = files
             s.page = .Home
+            // Dropping more files on a tool that takes them adds them there.
+            if (here == .Tool(.Images) || here == .Tool(.Pdf)) && here is .Tool(id) {
+                for fits in complete_blood_work.catalog.suggest(s.files) { if fits == id { go(mut s, here) } }
+            }
             show(mut s, mut cmds)
         }
         .ClearFiles => s.files.clear()

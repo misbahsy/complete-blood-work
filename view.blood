@@ -39,6 +39,8 @@ priv fn color(id: complete_blood_work.catalog.ToolId) -> u32 {
         .ScreenRecorder => 0xe03131
         .Screenshot => 0x7c3aed
         .CopyText => 0x0c8599
+        .Images => 0xd6336c
+        .Pdf => 0xe8590c
         _ => GRAY
     }
 }

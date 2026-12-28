@@ -10,12 +10,12 @@ Package {
         Dep { name: "ui.tokens", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["cbw_shell_*", "cbw_shots_*", "blood_mac_set_external_texture"]
+        symbols: ["cbw_shell_*", "cbw_shots_*", "cbw_pictures_*", "cbw_pdfs_*", "blood_mac_set_external_texture"]
         common: Link { include_dirs: ["native"] }
         macos: Link {
-            c_sources: ["native/shell_mac.m", "native/shots_mac.m"]
+            c_sources: ["native/shell_mac.m", "native/shots_mac.m", "native/pictures_mac.m", "native/pdfs_mac.m"]
             c_flags: ["-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "IOKit", "ScreenCaptureKit", "Vision", "CoreImage", "CoreVideo", "UniformTypeIdentifiers"]
+            frameworks: ["AppKit", "IOKit", "ScreenCaptureKit", "Vision", "CoreImage", "CoreVideo", "UniformTypeIdentifiers", "ImageIO", "PDFKit"]
         }
     }
 }
