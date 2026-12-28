@@ -9,6 +9,7 @@ pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
     for s in data_specs() { out.push(s.clone()) }
     for s in net_specs() { out.push(s.clone()) }
     for s in dev_specs() { out.push(s.clone()) }
+    for s in ref_specs() { out.push(s.clone()) }
     out
 }
 
@@ -73,6 +74,12 @@ priv fn work(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
         "git-branch" => git_branch(a)?
         "commit-message" => commit_message(a)?
         "gitignore" => gitignore(a)?
+        "http-status" => table(STATUS, a.get("search"))
+        "http-headers" => table(HEADERS, a.get("search"))
+        "mime-types" => table(MIME, a.get("search"))
+        "git-commands" => table(GIT, a.get("search"))
+        "ascii-table" => ascii_table(a.get("search"))
+        "user-agent" => user_agent(a)
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }

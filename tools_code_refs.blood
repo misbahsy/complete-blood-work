@@ -1,0 +1,312 @@
+/// Lists to search, and reading a browser's name tag.
+namespace complete_blood_work.tools.code
+
+priv fn ref_specs() -> Vec<complete_blood_work.kit.Spec> {
+    [
+        reference("http-status", "HTTP status codes", "exclamationmark.bubble", "What 404, 500 and every other web status code mean", "error response server")
+        reference("http-headers", "HTTP headers guide", "list.bullet.rectangle.portrait", "What the common web request and response headers do", "cache cors cookie authorization")
+        reference("mime-types", "MIME type finder", "doc.badge.gearshape", "Find the content type for a file ending, or the other way round", "content-type extension media")
+        reference("ascii-table", "ASCII table", "tablecells.badge.ellipsis", "All 128 ASCII characters with their numbers", "character code decimal hex octal binary")
+        reference("git-commands", "Git command guide", "terminal", "Everyday git commands, including how to undo things", "cheat sheet reset revert stash branch")
+        tool("user-agent", "User agent reader", "desktopcomputer", "Read the browser and system from a user agent line", "browser os device parse log", [
+            complete_blood_work.kit.area("agent", "User agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15")
+        ])
+    ]
+}
+
+priv fn reference(id: str, name: str, icon: str, summary: str, keywords: str) -> complete_blood_work.kit.Spec {
+    tool(id, name, icon, summary, keywords, [complete_blood_work.kit.line("search", "Search").maybe()])
+}
+
+priv const STATUS: str = "100 Continue|Keep sending the request body.
+101 Switching Protocols|The server is changing protocol, for example to WebSocket.
+102 Processing|Still working (WebDAV).
+103 Early Hints|Headers to start loading things before the real answer.
+200 OK|It worked.
+201 Created|Something new was made; Location says where.
+202 Accepted|Taken in, to be done later.
+203 Non-Authoritative Information|The answer was changed on the way by a proxy.
+204 No Content|It worked and there is nothing to send back.
+205 Reset Content|It worked; clear the form.
+206 Partial Content|Only the requested range of the file.
+207 Multi-Status|Several results in one answer (WebDAV).
+208 Already Reported|Listed earlier in this answer (WebDAV).
+226 IM Used|The answer is a change applied to an earlier copy.
+300 Multiple Choices|There are several versions to pick from.
+301 Moved Permanently|Use the new address from now on.
+302 Found|Temporarily somewhere else; browsers usually switch to GET.
+303 See Other|Fetch another address with GET, often after a form.
+304 Not Modified|Your cached copy is still good.
+307 Temporary Redirect|Temporarily elsewhere; keep the same method and body.
+308 Permanent Redirect|Moved for good; keep the same method and body.
+400 Bad Request|The server could not understand the request.
+401 Unauthorized|You have to sign in, or the sign-in was not accepted.
+402 Payment Required|Reserved; some services use it for billing.
+403 Forbidden|The server knows who you are and still says no.
+404 Not Found|There is nothing at this address.
+405 Method Not Allowed|This address does not take that method.
+406 Not Acceptable|No version matches what the request will accept.
+407 Proxy Authentication Required|Sign in to the proxy first.
+408 Request Timeout|The request took too long to arrive.
+409 Conflict|It clashes with the current state, such as an edit made meanwhile.
+410 Gone|It was here and has been removed for good.
+411 Length Required|Send a Content-Length header.
+412 Precondition Failed|A condition such as If-Match was not met.
+413 Content Too Large|The body is bigger than the server takes.
+414 URI Too Long|The address is too long.
+415 Unsupported Media Type|The server does not take this kind of content.
+416 Range Not Satisfiable|The requested part is outside the file.
+417 Expectation Failed|The Expect header could not be met.
+418 I'm a teapot|An old joke: a teapot will not brew coffee.
+421 Misdirected Request|This server cannot answer for that host.
+422 Unprocessable Content|Well formed, but the values make no sense.
+423 Locked|The resource is locked (WebDAV).
+424 Failed Dependency|It failed because an earlier step failed (WebDAV).
+425 Too Early|The server will not risk a replayed request.
+426 Upgrade Required|Switch to a newer protocol.
+428 Precondition Required|Send a condition, so edits do not overwrite each other.
+429 Too Many Requests|Slow down; Retry-After may say for how long.
+431 Request Header Fields Too Large|The headers or cookies are too big.
+451 Unavailable For Legal Reasons|Blocked because of a legal demand.
+500 Internal Server Error|Something broke on the server.
+501 Not Implemented|The server cannot do that method at all.
+502 Bad Gateway|A server in between got a bad answer from the one behind it.
+503 Service Unavailable|Overloaded or down for now; try later.
+504 Gateway Timeout|The server behind did not answer in time.
+505 HTTP Version Not Supported|That HTTP version is not handled.
+506 Variant Also Negotiates|The server's content choosing is set up wrongly.
+507 Insufficient Storage|The server is out of space (WebDAV).
+508 Loop Detected|The request goes round in circles (WebDAV).
+510 Not Extended|The request needs an extension (old and unused).
+511 Network Authentication Required|Sign in to the network first, as on hotel Wi-Fi."
+
+priv const HEADERS: str = "Accept|Request: the content types the sender can read.
+Accept-Encoding|Request: the compressions it can unpack, such as gzip or br.
+Accept-Language|Request: the languages the reader prefers.
+Accept-Ranges|Response: whether parts of a file can be asked for.
+Access-Control-Allow-Credentials|Response (CORS): cookies may be sent from another site.
+Access-Control-Allow-Headers|Response (CORS): which request headers another site may send.
+Access-Control-Allow-Methods|Response (CORS): which methods another site may use.
+Access-Control-Allow-Origin|Response (CORS): which other site may read the answer.
+Access-Control-Max-Age|Response (CORS): how long the permission check can be remembered.
+Age|Response: seconds the answer has sat in a cache.
+Allow|Response: the methods this address takes.
+Authorization|Request: who you are, such as Bearer followed by a token.
+Cache-Control|Both: how, where and how long to cache.
+Connection|Both: keep the connection open or close it.
+Content-Disposition|Response: show in the page or download, and the file name.
+Content-Encoding|Both: how the body is compressed.
+Content-Language|Both: the language of the body.
+Content-Length|Both: size of the body in bytes.
+Content-Range|Response: which part of the file this is.
+Content-Security-Policy|Response: where scripts, styles and images may come from.
+Content-Type|Both: what kind of content the body is.
+Cookie|Request: the cookies the browser holds for this site.
+Date|Both: when the message was made.
+ETag|Response: a fingerprint of this version, for caching and safe edits.
+Expires|Response: when the cached copy goes stale.
+Forwarded|Request: the original client, as added by proxies.
+Host|Request: the domain being asked for.
+If-Match|Request: only act if the version still matches.
+If-Modified-Since|Request: only send it if it changed after this date.
+If-None-Match|Request: only send it if the ETag differs.
+Last-Modified|Response: when the content last changed.
+Link|Response: related addresses, such as the next page or things to preload.
+Location|Response: where to go next, or where the new thing is.
+Origin|Request: the site the request comes from.
+Permissions-Policy|Response: which browser features the page may use.
+Pragma|Both: an old way to say no-cache.
+Range|Request: ask for only part of a file.
+Referer|Request: the page the link was on (the misspelling is official).
+Referrer-Policy|Response: how much of the address to pass along in Referer.
+Retry-After|Response: how long to wait before trying again.
+Server|Response: the software that answered.
+Set-Cookie|Response: store a cookie; use Secure, HttpOnly and SameSite.
+Strict-Transport-Security|Response: always use HTTPS for this site from now on.
+Transfer-Encoding|Both: how the body is sent, such as in chunks.
+Upgrade|Both: switch to another protocol.
+User-Agent|Request: the program making the request.
+Vary|Response: which request headers change the answer, for caches.
+Via|Both: the proxies the message went through.
+WWW-Authenticate|Response: how to sign in after a 401.
+X-Content-Type-Options|Response: nosniff stops browsers guessing the type.
+X-Forwarded-For|Request: the client's IP address, as added by proxies.
+X-Forwarded-Proto|Request: whether the client used http or https.
+X-Frame-Options|Response: whether other pages may put this one in a frame."
+
+priv const MIME: str = ".html .htm|text/html
+.css|text/css
+.js .mjs|text/javascript
+.json|application/json
+.jsonld|application/ld+json
+.xml|application/xml
+.txt|text/plain
+.md|text/markdown
+.csv|text/csv
+.tsv|text/tab-separated-values
+.ics|text/calendar
+.vcf|text/vcard
+.yaml .yml|application/yaml
+.toml|application/toml
+.pdf|application/pdf
+.rtf|application/rtf
+.zip|application/zip
+.gz|application/gzip
+.tar|application/x-tar
+.7z|application/x-7z-compressed
+.rar|application/vnd.rar
+.bz2|application/x-bzip2
+.dmg|application/x-apple-diskimage
+.exe|application/vnd.microsoft.portable-executable
+.jar|application/java-archive
+.wasm|application/wasm
+.bin|application/octet-stream
+.sh|application/x-sh
+.doc|application/msword
+.docx|application/vnd.openxmlformats-officedocument.wordprocessingml.document
+.xls|application/vnd.ms-excel
+.xlsx|application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+.ppt|application/vnd.ms-powerpoint
+.pptx|application/vnd.openxmlformats-officedocument.presentationml.presentation
+.odt|application/vnd.oasis.opendocument.text
+.ods|application/vnd.oasis.opendocument.spreadsheet
+.odp|application/vnd.oasis.opendocument.presentation
+.pages|application/vnd.apple.pages
+.numbers|application/vnd.apple.numbers
+.key|application/vnd.apple.keynote
+.epub|application/epub+zip
+.png|image/png
+.jpg .jpeg|image/jpeg
+.gif|image/gif
+.webp|image/webp
+.avif|image/avif
+.heic|image/heic
+.svg|image/svg+xml
+.bmp|image/bmp
+.tif .tiff|image/tiff
+.ico|image/vnd.microsoft.icon
+.mp3|audio/mpeg
+.m4a|audio/mp4
+.aac|audio/aac
+.wav|audio/wav
+.flac|audio/flac
+.ogg .oga|audio/ogg
+.opus|audio/opus
+.mid .midi|audio/midi
+.mp4|video/mp4
+.mov|video/quicktime
+.webm|video/webm
+.avi|video/x-msvideo
+.mkv|video/matroska
+.mpeg .mpg|video/mpeg
+.ts|video/mp2t
+.3gp|video/3gpp
+.m3u8|application/vnd.apple.mpegurl
+.woff|font/woff
+.woff2|font/woff2
+.ttf|font/ttf
+.otf|font/otf
+.eml|message/rfc822
+.webmanifest|application/manifest+json
+(web forms)|application/x-www-form-urlencoded
+(file uploads)|multipart/form-data
+(live updates)|text/event-stream"
+
+priv const GIT: str = "git init|Start a repository in this folder.
+git clone <url>|Copy a repository to this computer.
+git status|See what changed and what is staged.
+git add <file>|Stage a file for the next commit.
+git add -p|Stage changes piece by piece.
+git commit -m \"message\"|Save the staged changes.
+git commit --amend|Redo the last commit, message or content (before pushing).
+git diff|See changes not yet staged.
+git diff --staged|See what the next commit will contain.
+git log --oneline --graph|See the history as a compact tree.
+git show <commit>|See what one commit changed.
+git blame <file>|See who last changed each line.
+git branch|List your branches.
+git switch <branch>|Move to another branch.
+git switch -c <name>|Make a new branch and move to it.
+git merge <branch>|Bring another branch into this one.
+git merge --abort|Give up on a merge that has conflicts.
+git rebase <branch>|Replay your commits on top of another branch.
+git rebase --abort|Give up on a rebase.
+git cherry-pick <commit>|Copy one commit onto this branch.
+git branch -d <name>|Delete a branch that has been merged.
+git remote -v|See where this repository pushes and pulls.
+git fetch|Download new commits without changing your files.
+git pull|Fetch, then bring the changes into your branch.
+git push|Send your commits to the server.
+git push -u origin <branch>|Push a new branch and remember where it goes.
+git push --force-with-lease|Overwrite the server branch, only if nobody else pushed.
+git stash|Put unfinished changes aside.
+git stash pop|Bring the last stash back.
+git tag -a v1.0.0 -m \"text\"|Mark this commit as a release.
+git restore <file>|Undo changes to a file that are not staged (they are lost).
+git restore --staged <file>|Undo git add, keeping the changes.
+git reset --soft HEAD~1|Undo the last commit, keeping its changes staged.
+git reset HEAD~1|Undo the last commit, keeping its changes unstaged.
+git reset --hard <commit>|Go back and throw away everything since. Careful: changes are lost.
+git revert <commit>|Make a new commit that undoes an old one. Safe after pushing.
+git reflog|Find commits that seem lost, to get them back.
+git clean -nd|List untracked files that git clean -fd would delete.
+git bisect start|Search the history for the commit that broke something."
+
+priv fn ascii_table(search: str) -> complete_blood_work.kit.Out {
+    let controls = std.text.split_whitespace("NUL SOH STX ETX EOT ENQ ACK BEL BS TAB LF VT FF CR SO SI DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN EM SUB ESC FS GS RS US")
+    let wanted = search.trim()
+    let out = complete_blood_work.kit.Out {}
+    for code in 0..128 {
+        let n: u64 = code
+        let face = if n < 32 { controls[n].clone() } else if n == 32 { "Space" } else if n == 127 { "DEL" } else { one(n.to_u32()) }
+        let value = "decimal $n · hex ${in_base(n, 16, 2)} · octal ${in_base(n, 8, 3)} · binary ${in_base(n, 2, 8)}"
+        // One character looks itself up; longer text searches names and numbers.
+        let matches = wanted.is_empty()
+            || (wanted.len() == 1 && face == wanted)
+            || (wanted.len() > 1 && (std.text.lower(face) == std.text.lower(wanted) || "$n" == wanted || "0x${in_base(n, 16, 2)}" == std.text.lower(wanted)))
+        if matches { out.row(face, value) }
+    }
+    if out.rows.is_empty() { out.answer = "Nothing found" }
+    out
+}
+
+priv fn between(t: str, mark: str) -> str {
+    let .Ok(at) = try t.find(mark) else { return "" }
+    let from = at + mark.len()
+    let end = from
+    while end < t.len() && (std.text.is_ascii_digit(t.byte(end)) || t.byte(end) == '.' || t.byte(end) == '_') { end += 1 }
+    t[from..end].clone().replace("_", ".")
+}
+
+priv fn user_agent(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let t = a.get("agent").trim().clone()
+    // Order matters: most browsers also claim to be the ones they grew from.
+    let browsers: [(str, str); 13] = [("Edg/", "Microsoft Edge"), ("EdgA/", "Microsoft Edge"), ("EdgiOS/", "Microsoft Edge"), ("OPR/", "Opera"), ("SamsungBrowser/", "Samsung Internet"), ("FxiOS/", "Firefox"), ("Firefox/", "Firefox"), ("CriOS/", "Chrome"), ("Chrome/", "Chrome"), ("curl/", "curl"), ("Wget/", "Wget"), ("python-requests/", "Python requests"), ("PostmanRuntime/", "Postman")]
+    let browser = "Unknown"
+    for b in browsers {
+        if t.contains(b.0) { browser = "${b.1} ${between(t, b.0)}"; break }
+    }
+    if browser == "Unknown" && t.contains("Safari/") && t.contains("Version/") { browser = "Safari ${between(t, "Version/")}" }
+    if t.contains("bot") || t.contains("Bot") || t.contains("spider") || t.contains("Spider") || t.contains("crawler") { browser = "A robot (crawler)${if browser == "Unknown" { "" } else { ", claiming $browser" }}" }
+    let engine = if t.contains("Firefox/") { "Gecko" } else if t.contains("Chrome/") || t.contains("Edg/") { "Blink" } else if t.contains("AppleWebKit/") { "WebKit" } else if t.contains("Trident/") { "Trident (Internet Explorer)" } else { "Unknown" }
+    let system = if t.contains("Windows NT 10.0") { "Windows 10 or 11" }
+        else if t.contains("Windows") { "Windows ${between(t, "Windows NT ")}".trim().clone() }
+        else if t.contains("iPhone") { "iOS ${between(t, "iPhone OS ")}" }
+        else if t.contains("iPad") { "iPadOS ${between(t, "CPU OS ")}" }
+        else if t.contains("Android") { "Android ${between(t, "Android ")}" }
+        else if t.contains("CrOS") { "ChromeOS" }
+        else if t.contains("Mac OS X") { "macOS" }
+        else if t.contains("Linux") { "Linux" }
+        else { "Unknown" }
+    let device = if t.contains("iPad") || t.contains("Tablet") || (t.contains("Android") && !t.contains("Mobile")) { "Tablet" }
+        else if t.contains("Mobile") || t.contains("iPhone") { "Phone" }
+        else if system.starts_with("Windows") || system == "macOS" || system == "Linux" || system == "ChromeOS" { "Computer" }
+        else { "Unknown" }
+    let out = complete_blood_work.kit.answer(browser)
+    out.row("Browser", browser.clone())
+    out.row("Engine", engine)
+    out.row("System", system.clone())
+    out.row("Device", device)
+    out.note = "A user agent can say anything. Browsers on a Mac always report version 10.15.7, so the macOS version is not shown."
+    out
+}

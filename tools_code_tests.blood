@@ -361,3 +361,21 @@ test "cron lines are said in words and run on the right days" {
         }
     }
 }
+
+test "the reference lists can be searched" {
+    provide { std.sys.Host } {
+        assert said("http-status", [("search", "404")]) == "404 Not Found: There is nothing at this address."
+        assert said("http-headers", [("search", "etag")]).contains("ETag: ")
+        assert said("mime-types", [("search", ".jpeg")]) == ".jpg .jpeg: image/jpeg" && said("mime-types", [("search", "video/quick")]) == ".mov: video/quicktime"
+        assert said("git-commands", [("search", "undo last commit")]).contains("git reset --soft HEAD~1: ")
+        assert said("ascii-table", [("search", "A")]) == "A: decimal 65 · hex 41 · octal 101 · binary 01000001"
+        assert said("ascii-table", [("search", "10")]).starts_with("LF: ") && said("ascii-table", [("search", "esc")]).starts_with("ESC: decimal 27")
+        assert std.text.split(said("ascii-table", []), "\n").len() == 128
+        assert said("http-status", [("search", "zzz")]) == "Nothing found"
+        assert said("user-agent", []).starts_with("Safari 18.1\n") && said("user-agent", []).contains("System: macOS\nDevice: Computer")
+        let edge = said("user-agent", [("agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.86")])
+        assert edge.starts_with("Microsoft Edge 131.0.2903.86\n") && edge.contains("Engine: Blink")
+        let phone = said("user-agent", [("agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1")])
+        assert phone.contains("System: iOS 18.1\nDevice: Phone")
+    }
+}
