@@ -76,8 +76,9 @@ pub struct Pdfs {
     pub opening: u64 = 0
     /// Files that were opened with a password.
     pub secured: Set<u64> = Set.new()
-    /// What is being typed in the two password boxes. Overwritten once used.
+    /// What is being typed to open a file, and twice for a new password. Overwritten once used.
     pub secret: Vec<u8> = []
+    pub first: Vec<u8> = []
     pub again: Vec<u8> = []
     pub thumbs: Map<u64, Thumb> = Map.new()
     /// Drawings that were asked for and are not back yet.
@@ -358,7 +359,12 @@ priv fn opened(mut s: State, files: Vec<Opened>, mut cmds: ui.Cmds<Msg>) {
         s.pdfs.top = before / grid_of(s).cols
         s.pdfs.doc.click(before, false, false)
     }
-    if !s.pdfs.locks.is_empty() { cmds.focus(secret_id(0)) }
+    if !s.pdfs.locks.is_empty() {
+        // The password box is not on the page view or the signature pad.
+        close_pad(mut s)
+        close_view(mut s)
+        cmds.focus(secret_id(0))
+    }
 }
 
 priv fn saved_text(s: State, r: Report) -> str {
@@ -396,7 +402,7 @@ priv fn report(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
 
 pub fn secret_id(box: u64) -> ui.Id {
     let studio = ui.key("root").child("content").child("studio")
-    if box == 0 { studio.child("lock").child("box0") } else { studio.child("panel").child("box$box") }
+    if box == 0 { studio.child("lock").child("box0") } else { studio.child("panel").child("boxes").child("box$box") }
 }
 
 priv fn base_name(s: State, pages: [complete_blood_work.pdfs.Spec]) -> str {
@@ -444,7 +450,7 @@ pub fn pdfs_not_saved(mut s: State, why: str) {
 }
 
 priv fn close_panel(mut s: State) {
-    wipe(mut s.pdfs.secret)
+    wipe(mut s.pdfs.first)
     wipe(mut s.pdfs.again)
     s.pdfs.panel = .Closed
 }
@@ -497,7 +503,9 @@ priv fn start_over(mut s: State) {
     close_pad(mut s)
     close_panel(mut s)
     let kept = std.mem.replace(mut s.pdfs.signature, .None)
-    s.pdfs = Pdfs { signature: move kept }
+    // Ids go on counting, so a drawing still on its way cannot be taken for a new one.
+    let doc = s.pdfs.doc.fresh()
+    s.pdfs = Pdfs { doc, signature: move kept }
     s.todo.pdfs.push(.Reset)
 }
 
@@ -641,7 +649,11 @@ priv fn update_grid(mut s: State, move msg: PdfMsg, mut cmds: ui.Cmds<Msg>) {
 /// Which bytes a password box edits: 0 unlocks a file, 1 and 2 set a new password.
 priv fn typed(mut s: State, box: u64, text: str) {
     for i in 0..text.len() {
-        if box == 2 { s.pdfs.again.push(text.byte(i)) } else { s.pdfs.secret.push(text.byte(i)) }
+        match box {
+            0 => s.pdfs.secret.push(text.byte(i))
+            1 => s.pdfs.first.push(text.byte(i))
+            _ => s.pdfs.again.push(text.byte(i))
+        }
     }
 }
 
@@ -654,18 +666,22 @@ priv fn erase_last(mut bytes: Vec<u8>) {
 }
 
 priv fn erase(mut s: State, box: u64) {
-    if box == 2 { erase_last(mut s.pdfs.again) } else { erase_last(mut s.pdfs.secret) }
+    match box {
+        0 => erase_last(mut s.pdfs.secret)
+        1 => erase_last(mut s.pdfs.first)
+        _ => erase_last(mut s.pdfs.again)
+    }
 }
 
 /// PDF passwords hold at most 32 plain characters; macOS refuses others, or silently cuts them short.
 priv fn password_problem(s: State) -> str {
-    for b in s.pdfs.secret { if b < 32 || b > 126 { return "Use plain letters, numbers and symbols only, without accents or emoji." } }
-    if s.pdfs.secret.len() > 32 { return "Use 32 characters or fewer." }
+    for b in s.pdfs.first { if b < 32 || b > 126 { return "Use plain letters, numbers and symbols only, without accents or emoji." } }
+    if s.pdfs.first.len() > 32 { return "Use 32 characters or fewer." }
     ""
 }
 
 pub fn passwords_match(s: State) -> bool {
-    !s.pdfs.secret.is_empty() && s.pdfs.secret == s.pdfs.again && password_problem(s).is_empty()
+    !s.pdfs.first.is_empty() && s.pdfs.first == s.pdfs.again && password_problem(s).is_empty()
 }
 
 priv fn go_panel(mut s: State) {
@@ -957,11 +973,12 @@ priv fn empty_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         border_w: 1.0, radius: 13.0, pad: ui.Insets.all(28.0)
     })
     let mark = v.style(ui.Style { color: .Some(t.accent) })
-    v.col("drop", ui.Box { gap: 14.0, align: .Center, style: box }) { mut v =>
+    // A password question takes the drop area's place, so everything fits the window.
+    if s.pdfs.locks.is_empty() { v.col("drop", ui.Box { gap: 14.0, align: .Center, style: box }) { mut v =>
         v.system_symbol_styled("icon", "doc.on.doc", 48.0, 34.0, 1, .StyleInk, mark)
         v.text("title", if s.pdfs.opening > 0 { "Opening…" } else { "Drop PDFs or pictures here" }, title)
         ui.kit.button(mut v, "add", "Add files…", ui.kit.ButtonStyle { kind: .Primary }, theme(s), .Pdfs(.Choose))
-    }
+    } }
     v.text("about", "Put pages in order, join or split files, sign, and make files smaller. Your own files are never changed: you always save a new one.", sub)
     if !s.pdfs.status.is_empty() {
         v.text("status", s.pdfs.status, ink(mut v, t.text, 13.0, ui.FACE_REGULAR))
@@ -971,21 +988,26 @@ priv fn empty_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         v.row("back", ui.Box { gap: 10.0 }) { mut v => small_button(s, "undo", "Bring the pages back", mut v, .Pdfs(.Undo)) }
         v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Pdfs(.Undo))
     }
+    v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Pdfs(.Redo))
     v.spacer("rest", .Fill, .Fill)
     v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pdfs(.Choose))
 }
 
 /// A password box that shows dots. It is not a text field, so nothing keeps what was typed but the state.
-priv fn secret_box(s: State, key: str, box: u64, hint: str, w: f32, t: ui.Theme, mut v: ui.View<Msg>, move enter: Msg) {
-    let id = v.scope_id().child(key)
+priv fn secret_box(s: State, name: str, box: u64, hint: str, w: f32, t: ui.Theme, mut v: ui.View<Msg>, move enter: Msg) {
+    let id = v.scope_id().child(name)
     let st = v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(12.0, 0.0), focus_for: id })
     let count: u64 = 0
-    let bytes = if box == 2 { s.pdfs.again.view_of() } else { s.pdfs.secret.view_of() }
+    let bytes = match box {
+        0 => s.pdfs.secret.view_of()
+        1 => s.pdfs.first.view_of()
+        _ => s.pdfs.again.view_of()
+    }
     for b in bytes { if b & 192 != 128 { count += 1 } }
     let shown = ""
     for _ in 0..std.num.min<u64>(count, 30) { shown.push("•") }
     let words = ink(mut v, if count == 0 { t.subtle } else { t.text }, 14.0, ui.FACE_REGULAR)
-    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(34.0), align: .Center, style: st }) { mut v =>
+    v.row(name, ui.Box { w: .Fixed(w), h: .Fixed(34.0), align: .Center, style: st }) { mut v =>
         v.text("dots", if count == 0 { hint.clone() } else { shown }, words)
     }
     v.on_input { move ev =>
@@ -1364,7 +1386,8 @@ priv fn stage_of(s: State, view: PageView, i: u64, t: ui.Theme, mut v: ui.View<M
                 let (l, t0) = (l.to_f32() * k, t0.to_f32() * k)
                 let (r, b) = (l + mw.to_f32() * k, t0 + mh.to_f32() * k)
                 outline(mut c, l - 3.0, t0 - 3.0, r + 3.0, b + 3.0, t.accent)
-                fill(mut c, r - 4.0, b - 4.0, r + 8.0, b + 8.0, t.accent)
+                // Just outside the corner, so it does not hide the last letter.
+                fill(mut c, r + 1.0, b + 1.0, r + 11.0, b + 11.0, t.accent)
             }
         }
     }
@@ -1413,7 +1436,7 @@ priv fn pad_page(s: State, pad: Pad, t: ui.Theme, mut v: ui.View<Msg>) {
         entry("typed", "Type your name", pad.typed, .Fixed(PAD_W), t, mut v) { move text => .Pdfs(.PadText(move text)) }
         let h = PAD_W * 110.0 / 600.0
         v.col("sheet", ui.Box { w: .Fixed(PAD_W), h: .Fixed(h), align: .Center, justify: .Center, style: paper }) { mut v =>
-            if pad.shown is .Some(shown) && !pad.typed.is_empty() { v.image("image", ui.Size { w: PAD_W - 4.0, h: h - 4.0 }, shown.image) }
+            if pad.shown is .Some(shown) && !pad.typed.is_empty() { v.image("image", ui.Size { w: PAD_W - 28.0, h: h - 14.0 }, shown.image) }
         }
     }
     v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>

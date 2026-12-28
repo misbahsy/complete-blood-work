@@ -166,7 +166,8 @@ static NSDictionary *unlock(uint64_t source, NSString *password) {
     if (!doc) return nil;
     BOOL ok = password && [doc unlockWithPassword:password];
     NSMutableDictionary *entry = [describe(source) mutableCopy];
-    entry[@"wrong"] = @(!ok || [entry[@"locked"] boolValue]);
+    // A JSON true or false, not 1 or 0, which the app would refuse.
+    entry[@"wrong"] = !ok || [entry[@"locked"] boolValue] ? @YES : @NO;
     return entry;
 }
 

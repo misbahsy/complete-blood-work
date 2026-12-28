@@ -71,6 +71,9 @@ pub struct Doc {
 
 pub fn Doc.new() -> Doc { Doc {} }
 
+/// An empty document that keeps counting ids where this one stopped.
+pub fn Doc.fresh(d: Doc) -> Doc { Doc { last_id: d.last_id } }
+
 pub fn Doc.new_id(mut d: Doc) -> u64 {
     d.last_id += 1
     d.last_id

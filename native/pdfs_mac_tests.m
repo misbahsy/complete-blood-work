@@ -345,6 +345,9 @@ int main(int argc, char **argv) {
         CHECK([fk[@"locked"] boolValue] && ![fk[@"restricted"] boolValue] && [fk[@"sizes"] count] == 0);
         CHECK(preview(spec(fk[@"id"], 0, 0, @[]), &(size_t){0}, &(size_t){0}, 100) == nil || [unlock_now(fk[@"id"], @"nope")[@"wrong"] boolValue]);
         CHECK([unlock_now(fk[@"id"], @"nope")[@"wrong"] boolValue]);
+        // The app only takes true and false for these.
+        NSDictionary *again = unlock_now(fk[@"id"], @"nope");
+        for (NSString *key in @[@"wrong", @"locked", @"restricted"]) CHECK(CFGetTypeID((__bridge CFTypeRef)again[key]) == CFBooleanGetTypeID());
         NSDictionary *open = unlock_now(fk[@"id"], @"tr0ub4dor 3&");
         CHECK(![open[@"locked"] boolValue] && ![open[@"wrong"] boolValue] && [open[@"sizes"] count] == 2);
         // Saved without a password once it was opened with it.

@@ -6,14 +6,8 @@ priv fn tap(mut s: State, move msg: PdfMsg) {
 }
 
 /// The result text the native code would send.
-priv fn result(kind: str, more: str) -> str {
-    let base = "{\"kind\":\"$kind\",\"token\":0,\"w\":0,\"h\":0,\"files\":[],\"name\":\"\",\"count\":0,\"before\":0,\"after\":0,\"problem\":\"\"}"
-    if more.is_empty() { return base }
-    let at = more.find(":") catch { _ => 0 }
-    let key = more[0..at]
-    let start = base.find(key) catch { _ => 0 }
-    let end = base.find_from(",\"", start) catch { _ => base.len() - 1 }
-    "${base[0..start]}$more${base[end..base.len()]}"
+priv fn result(kind: str, files: str, name: str) -> str {
+    "{\"kind\":\"$kind\",\"token\":0,\"w\":0,\"h\":0,\"files\":[$files],\"name\":\"$name\",\"count\":0,\"before\":0,\"after\":0,\"problem\":\"\"}"
 }
 
 priv fn file(id: u64, name: str, pages: u64, locked: bool) -> str {
@@ -25,7 +19,7 @@ priv fn file(id: u64, name: str, pages: u64, locked: bool) -> str {
     "{\"id\":$id,\"name\":\"$name\",\"locked\":$locked,\"restricted\":false,\"wrong\":false,\"error\":\"\",\"sizes\":[${std.text.join(sizes, ",")}]}"
 }
 
-priv fn open(mut s: State, files: str) { tap(mut s, .Result(result("opened", "\"files\":[$files]"))) }
+priv fn open(mut s: State, files: str) { tap(mut s, .Result(result("opened", files, ""))) }
 
 priv fn with_pages(pages: u64) -> State {
     let s = State.new(complete_blood_work.settings.Settings {})
@@ -125,7 +119,7 @@ test "saving asks for what was chosen" {
     // A second save waits until the first one is done.
     tap(mut s, .Save(false))
     assert work(mut s).is_none()
-    tap(mut s, .Result(result("saved", "\"name\":\"report pages.pdf\"")))
+    tap(mut s, .Result(result("saved", "", "report pages.pdf")))
     assert s.pdfs.status == "Saved “report pages.pdf”." && s.pdfs.saving.is_empty()
     tap(mut s, .Open(.Split))
     tap(mut s, .SplitSome(true))
@@ -164,13 +158,13 @@ test "a password copy needs the same password twice" {
     assert !passwords_match(s)
     // Closing the panel forgets what was typed.
     tap(mut s, .Open(.Closed))
-    assert s.pdfs.secret.is_empty() && s.pdfs.again.is_empty()
+    assert s.pdfs.first.is_empty() && s.pdfs.again.is_empty()
 }
 
 test "a smaller copy that is not smaller is not claimed as success" {
     let s = with_pages(2)
     s.pdfs.saving = "smaller"
-    tap(mut s, .Result(result("not_smaller", "")))
+    tap(mut s, .Result(result("not_smaller", "", "")))
     assert s.pdfs.status.contains("did not get smaller")
     s.pdfs.saving = "smaller"
     tap(mut s, .Result("{\"kind\":\"saved\",\"token\":0,\"w\":0,\"h\":0,\"files\":[],\"name\":\"a.pdf\",\"count\":1,\"before\":4200000,\"after\":310000,\"problem\":\"\"}"))

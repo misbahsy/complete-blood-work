@@ -1,7 +1,7 @@
 namespace complete_blood_work
 
 /// Sends one message of our own making through the app, so the page reacts like to any other.
-priv fn send_pdfs(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, move msg: complete_blood_work.app.Msg) needs { ui.desktop.Host, ui.WindowHost } {
+priv fn send_pdfs(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, move msg: complete_blood_work.app.Msg) needs { ui.WindowHost } {
     let _ = r.send(mut s, complete_blood_work.app.Win.Main, move msg) { mut s, move m, mut cmds =>
         complete_blood_work.app.update(mut s, move m, mut cmds)
     }
@@ -56,15 +56,15 @@ priv fn save_pdfs(mut s: complete_blood_work.app.State, job: complete_blood_work
         out.path = folder
     }
     let secret: Vec<u8> = []
-    if locked { secret = s.pdfs.secret.clone() }
+    if locked { secret = s.pdfs.first.clone() }
     complete_blood_work.native.Pdfs.save(std.json.encode(out), secret.view_of())
     for i in 0..secret.len() { secret[i] = 0 }
     if locked {
-        for i in 0..s.pdfs.secret.len() {
-            s.pdfs.secret[i] = 0
+        for i in 0..s.pdfs.first.len() {
+            s.pdfs.first[i] = 0
             s.pdfs.again[i] = 0
         }
-        s.pdfs.secret.clear()
+        s.pdfs.first.clear()
         s.pdfs.again.clear()
         s.pdfs.panel = .Closed
     }
