@@ -398,6 +398,69 @@ static void test_ends_by_itself(void) {
     NEAR([saved[@"seconds"] doubleValue], 2, 0.001);
 }
 
+static NSString *g_opened;
+static int g_opens;
+static id g_fed;
+static BOOL g_allow_mic;
+static BOOL fake_mic_allowed(void) { return g_allow_mic; }
+// A session with no device in it: nothing is opened and macOS is never asked.
+static AVCaptureSession *fake_mic_session(NSString *mic, id<AVCaptureAudioDataOutputSampleBufferDelegate> to) {
+    g_opened = mic;
+    g_opens++;
+    g_fed = to;
+    return [AVCaptureSession new];
+}
+
+static void settle_listening(void) {
+    dispatch_sync(device_queue(), ^{});
+    dispatch_sync(queue(), ^{});
+}
+
+static void hear(id listener) {
+    static const double click = 7000.005;
+    CMSampleBufferRef loud = sound_sample(7000, 480, YES, &click, 1);
+    AVCaptureOutput *none = nil;
+    AVCaptureConnection *no_connection = nil;
+    dispatch_sync(queue(), ^{
+        [(CbwListener *)listener captureOutput:(AVCaptureOutput * _Nonnull)none didOutputSampleBuffer:loud
+                                fromConnection:(AVCaptureConnection * _Nonnull)no_connection];
+    });
+    CFRelease(loud);
+}
+
+static void test_listen(void) {
+    g_mic_allowed = fake_mic_allowed;
+    g_mic_session = fake_mic_session;
+    const uint8_t *mic = (const uint8_t *)"built-in";
+
+    g_allow_mic = NO;
+    cbw_record_listen(mic, 8);
+    settle_listening();
+    CHECK(g_opens == 0 && !g_listening);
+
+    g_allow_mic = YES;
+    cbw_record_listen(mic, 8);
+    settle_listening();
+    CHECK(g_opens == 1 && [g_opened isEqualToString:@"built-in"] && g_listening);
+    hear(g_fed);
+    CHECK(cbw_record_level() > 0);
+
+    id old = g_fed;
+    cbw_record_listen(mic, 0);
+    settle_listening();
+    CHECK(!g_listening && cbw_record_level() == 0);
+    hear(old); // Sound that was still on its way
+    CHECK(cbw_record_level() == 0);
+
+    // A recording takes the microphone over, even one that is then refused.
+    cbw_record_listen(mic, 8);
+    settle_listening();
+    cbw_record_start((const uint8_t *)"{}", 2);
+    settle_listening();
+    CHECK(!g_listening && cbw_record_level() == 0);
+    CHECK(next_result(0.5) != nil);
+}
+
 static void test_stop_discard_twice(void) {
     NSString *kept = [g_dir stringByAppendingPathComponent:@"same.cbwrec"];
     CHECK([NSFileManager.defaultManager createDirectoryAtPath:kept withIntermediateDirectories:NO attributes:nil error:nil]);
@@ -615,7 +678,7 @@ int main(int argc, char **argv) {
         cbw_record_stop();
         cbw_record_pause(1);
         cbw_record_discard();
-        struct { const char *name; void (*run)(void); } tests[] = {{"sizes", test_sizes}, {"shapes", test_shapes}, {"sync", test_sync}, {"drift", test_drift}, {"resume", test_resume}, {"no picture", test_no_picture},
+        struct { const char *name; void (*run)(void); } tests[] = {{"listen", test_listen}, {"sizes", test_sizes}, {"shapes", test_shapes}, {"sync", test_sync}, {"drift", test_drift}, {"resume", test_resume}, {"no picture", test_no_picture},
             {"still screen", test_still_screen}, {"lost devices", test_paused_start_and_lost_devices},
             {"ends by itself", test_ends_by_itself}, {"stop, discard, twice", test_stop_discard_twice}};
         for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {

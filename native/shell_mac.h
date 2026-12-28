@@ -11,10 +11,14 @@
 #define CBW_EV_DROP     'd'
 #define CBW_EV_DRAG_IN  'i'
 #define CBW_EV_DRAG_OUT 'x'
+#define CBW_EV_STOP_RECORDING 'p'
 
 // Adds the menu bar icon. Call on the main thread, after the first window
 // exists. Returns a non-blocking descriptor that yields event bytes, or -1.
 int32_t cbw_shell_start(void);
+
+// While on, the menu bar icon is a red record sign and its menu starts with "Stop recording".
+void cbw_shell_recording(uint32_t on);
 
 // Accepts dropped files on every titled window of this app and returns how many accept them.
 // Calling it again only adds windows that are new.

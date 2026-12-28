@@ -271,6 +271,19 @@ priv struct StudioEvent {
     pointer: Option<complete_blood_work.recording.RawPointer> = .None
 }
 
+// ---- What the Mac should be doing ----
+
+/// The microphone to show a level for, or "" for none. Only while its switch is on and the setup card is
+/// on screen, so that macOS shows its orange dot no longer than needed.
+pub fn mic_to_meter(s: State) -> str {
+    if s.recorder.editor.is_some() || s.recorder.opening || !s.visible || s.page != .Tool(.ScreenRecorder) || s.recorder.phase != .Ready { return "" }
+    if !s.recorder.mic_on || s.recorder.allowed & 2 == 0 || s.recorder.mic >= s.recorder.mics.len() { return "" }
+    s.recorder.mics[s.recorder.mic].id.clone()
+}
+
+/// True while the menu bar icon should show a recording and offer to stop it.
+pub fn recording_now(s: State) -> bool { s.recorder.phase == .Starting || s.recorder.phase == .Recording }
+
 // ---- Changes ----
 
 priv fn job(mut s: State, move j: RecorderJob) { s.todo.recorder.push(j) }
@@ -850,6 +863,7 @@ pub fn update_recorder(mut s: State, move msg: RecorderMsg, mut cmds: ui.Cmds<Ms
         }
         .Wait(n) => s.recorder.wait = n
         .Microphone => {
+            s.recorder.level = 0
             s.recorder.menu = 0
             if s.recorder.mic_on {
                 s.recorder.mic_on = false
@@ -880,6 +894,7 @@ pub fn update_recorder(mut s: State, move msg: RecorderMsg, mut cmds: ui.Cmds<Ms
         .MacSound => s.recorder.sound_on = !s.recorder.sound_on
         .Menu(which) => s.recorder.menu = if s.recorder.menu == which { 0 } else { which }
         .UseMic(i) => {
+            s.recorder.level = 0
             s.recorder.mic = i
             s.recorder.menu = 0
         }
@@ -1008,13 +1023,17 @@ priv fn setup_switch(label: str, on: bool, t: ui.Theme, mut v: ui.View<Msg>, mov
 }
 
 priv fn source(s: State, key: str, label: str, on: bool, devices: [Device], chosen: u64, which: u32, t: ui.Theme, mut v: ui.View<Msg>, move flip: Msg, pick: fn(u64) -> RecorderMsg) {
-    v.row(key, ui.Box { gap: 20.0 }) { mut v =>
+    v.row(key, ui.Box { gap: 14.0 }) { mut v =>
         setup_switch(label, on, t, mut v, move flip)
         if on && !devices.is_empty() {
             let names: Vec<str> = []
             for d in devices { names.push(d.name.clone()) }
-            v.col("device", ui.Box { w: .Fixed(300.0), pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 1.0, specified: true } }) { mut v =>
+            v.col("device", ui.Box { w: .Fixed(250.0), pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 1.0, specified: true } }) { mut v =>
                 ui.kit.select(mut v, "which", "Default", names, .Some(chosen), s.recorder.menu == which, theme(s), .Recorder(.Menu(which))) { i => Msg.Recorder(pick(i)) }
+            }
+            // Beside the first row, also while the device list below it is open.
+            if which == 1 {
+                v.col("level", ui.Box { w: .Fixed(58.0), h: .Fixed(36.0), justify: .Center }) { mut v => meter(s.recorder.level, false, t.text.with_alpha(0.2), mut v) }
             }
         }
     }
@@ -1128,7 +1147,7 @@ pub fn draw_bar(s: State, mut v: ui.View<Msg>) {
                 v.system_symbol_styled("dot", if s.recorder.paused { "pause.circle.fill" } else { "record.circle.fill" }, 20.0, 16.0, 1, .StyleInk, dot)
                 v.text_box("time", clock(s.recorder.elapsed.to_f64() / 1000.0), .Fixed(56.0), .Hug, time)
                 if s.recorder.target is .Some(target) && !target.setup.mic.is_empty() {
-                    meter(s.recorder.level, s.recorder.paused, mut v)
+                    meter(s.recorder.level, s.recorder.paused, ui.Color.from_rgb(0xffffff, 0.2), mut v)
                 }
                 v.spacer("gap", .Fill, .Fixed(1.0))
                 ui.kit.button(mut v, "pause", if s.recorder.paused { "Resume" } else { "Pause" }, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Recorder(.Pause))
@@ -1141,14 +1160,14 @@ pub fn draw_bar(s: State, mut v: ui.View<Msg>) {
 }
 
 /// Ten bars that light up with the microphone.
-priv fn meter(level: u32, paused: bool, mut v: ui.View<Msg>) {
+priv fn meter(level: u32, paused: bool, unlit: ui.Color, mut v: ui.View<Msg>) {
     v.canvas("meter", ui.Size { w: 58.0, h: 20.0 }) { mut c, _time =>
         // Speech sits low on a straight scale.
         let lit = if paused { 0.0 } else { std.f32.sqrt(level.to_f32() / 1000.0) * 10.0 }
         for i in 0..10u64 {
             let x = i.to_f32() * 6.0
             let h = 6.0 + i.to_f32() * 1.4
-            let ink = if i.to_f32() < lit { ui.Color.from_rgb(0x32d74b, 1.0) } else { ui.Color.from_rgb(0xffffff, 0.2) }
+            let ink = if i.to_f32() < lit { ui.Color.from_rgb(0x32d74b, 1.0) } else { unlit }
             fill(mut c, x, 10.0 - h / 2.0, x + 3.5, 10.0 + h / 2.0, ink)
         }
     }

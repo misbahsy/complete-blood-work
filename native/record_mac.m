@@ -340,6 +340,9 @@ static dispatch_queue_t device_queue(void) {
     return q;
 }
 
+static AVCaptureAudioDataOutput *sound_output(id<AVCaptureAudioDataOutputSampleBufferDelegate> to);
+static AVCaptureSession *session_for(AVCaptureDevice *device, AVCaptureOutput *output);
+
 @implementation CbwRecording
 
 - (instancetype)init {
@@ -921,24 +924,10 @@ static dispatch_source_t every(double seconds, dispatch_queue_t on, dispatch_blo
     });
 }
 
-- (AVCaptureSession *)sessionFor:(AVCaptureDevice *)device output:(AVCaptureOutput *)output {
-    AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:nil] : nil;
-    AVCaptureSession *session = [AVCaptureSession new];
-    if (!input || ![session canAddInput:input]) return nil;
-    [session addInput:input];
-    if (![session canAddOutput:output]) return nil;
-    [session addOutput:output];
-    return session;
-}
-
 // Camera and microphone first: they only start to matter once the first screen picture arrives.
 - (NSString *)startDevices:(NSString *)micID camera:(NSString *)cameraID {
     if (wantMic) {
-        AVCaptureAudioDataOutput *output = [AVCaptureAudioDataOutput new];
-        output.audioSettings = @{AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(RATE), AVNumberOfChannelsKey: @2,
-            AVLinearPCMBitDepthKey: @32, AVLinearPCMIsFloatKey: @YES, AVLinearPCMIsNonInterleaved: @NO};
-        [output setSampleBufferDelegate:self queue:queue()];
-        micSession = [self sessionFor:[AVCaptureDevice deviceWithUniqueID:micID] output:output];
+        micSession = session_for([AVCaptureDevice deviceWithUniqueID:micID], sound_output(self));
         if (!micSession) return @"The microphone you picked could not be opened.";
     }
     if (wantCamera) {
@@ -946,7 +935,7 @@ static dispatch_source_t every(double seconds, dispatch_queue_t on, dispatch_blo
         output.alwaysDiscardsLateVideoFrames = YES;
         output.videoSettings = @{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)};
         [output setSampleBufferDelegate:self queue:queue()];
-        cameraSession = [self sessionFor:[AVCaptureDevice deviceWithUniqueID:cameraID] output:output];
+        cameraSession = session_for([AVCaptureDevice deviceWithUniqueID:cameraID], output);
         if (!cameraSession) return @"The camera you picked could not be opened.";
     }
     AVCaptureSession *a = micSession, *b = cameraSession;
@@ -959,7 +948,76 @@ static dispatch_source_t every(double seconds, dispatch_queue_t on, dispatch_blo
 
 @end
 
+#pragma mark - Listening before recording
+
+static atomic_uint g_listen_turn;      // Each listen call takes the next; an older one no longer counts
+static AVCaptureSession *g_listening;  // On device_queue
+static id g_listener;                  // On device_queue
+
+@interface CbwListener : NSObject <AVCaptureAudioDataOutputSampleBufferDelegate> {
+@public
+    unsigned turn;
+}
+@end
+
+@implementation CbwListener
+- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sample fromConnection:(AVCaptureConnection *)connection {
+    (void)output; (void)connection;
+    if (turn != atomic_load(&g_listen_turn) || g_current) return;
+    NSData *samples = stereo_floats(sample);
+    if (samples) meter(samples);
+}
+@end
+
+static AVCaptureAudioDataOutput *sound_output(id<AVCaptureAudioDataOutputSampleBufferDelegate> to) {
+    AVCaptureAudioDataOutput *output = [AVCaptureAudioDataOutput new];
+    output.audioSettings = @{AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(RATE), AVNumberOfChannelsKey: @2,
+        AVLinearPCMBitDepthKey: @32, AVLinearPCMIsFloatKey: @YES, AVLinearPCMIsNonInterleaved: @NO};
+    [output setSampleBufferDelegate:to queue:queue()];
+    return output;
+}
+
+static AVCaptureSession *session_for(AVCaptureDevice *device, AVCaptureOutput *output) {
+    AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:nil] : nil;
+    AVCaptureSession *session = [AVCaptureSession new];
+    if (!input || ![session canAddInput:input]) return nil;
+    [session addInput:input];
+    if (![session canAddOutput:output]) return nil;
+    [session addOutput:output];
+    return session;
+}
+
+static BOOL real_mic_allowed(void) { return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized; }
+static BOOL (*g_mic_allowed)(void) = real_mic_allowed;
+static AVCaptureSession *real_mic_session(NSString *mic, id<AVCaptureAudioDataOutputSampleBufferDelegate> to) {
+    return session_for([AVCaptureDevice deviceWithUniqueID:mic], sound_output(to));
+}
+static AVCaptureSession *(*g_mic_session)(NSString *, id<AVCaptureAudioDataOutputSampleBufferDelegate>) = real_mic_session;
+
+static void listen_to(NSString *mic) {
+    unsigned turn = atomic_fetch_add(&g_listen_turn, 1) + 1;
+    // After any sound still on its way, so that the meter ends at rest.
+    dispatch_async(queue(), ^{ if (!g_current) atomic_store(&g_level, 0); });
+    dispatch_async(device_queue(), ^{
+        [g_listening stopRunning];
+        g_listening = nil;
+        g_listener = nil;
+        // Opening a microphone that was never allowed would show the macOS prompt.
+        if (!mic.length || turn != atomic_load(&g_listen_turn) || !g_mic_allowed()) return;
+        CbwListener *listener = [CbwListener new];
+        listener->turn = turn;
+        g_listening = g_mic_session(mic, listener);
+        g_listener = listener;
+        [g_listening startRunning];
+    });
+}
+
 #pragma mark - Public
+
+void cbw_record_listen(const uint8_t *mic, uint64_t len) {
+    NSString *name = len ? [[NSString alloc] initWithBytes:mic length:len encoding:NSUTF8StringEncoding] : nil;
+    listen_to(name ?: @"");
+}
 
 // Replaces the current recording. Returns why it could not, or nil.
 static NSString *make_current(CbwRecording *r, NSString *folder) {
@@ -1099,6 +1157,7 @@ void cbw_record_list_devices(void) {
 }
 
 void cbw_record_start(const uint8_t *setup, uint64_t len) {
+    listen_to(@""); // Before the recording opens the microphone, on the same queue
     NSDictionary *s = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:setup length:len] options:0 error:nil];
     if (![s isKindOfClass:NSDictionary.class] || ![s[@"folder"] isKindOfClass:NSString.class] || ![s[@"folder"] length]) {
         failed(@"The recording settings could not be read.");

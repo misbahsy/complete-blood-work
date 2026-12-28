@@ -299,3 +299,33 @@ test "the menu bar icon stops a recording, and otherwise shows the window" {
     let _ = quits(mut s, .MenuBar)
     assert s.todo.recorder == [RecorderJob.Stop] && !s.visible
 }
+
+test "the microphone is metered only while its switch is on and the setup card is showing" {
+    let s = fresh()
+    tell(mut s, .Allowed(3))
+    tell(mut s, .Record("{\"kind\":\"devices\",\"mics\":[{\"id\":\"built-in\",\"name\":\"Mic\"}]}"))
+    assert mic_to_meter(s) == ""
+    tell(mut s, .Microphone)
+    assert mic_to_meter(s) == "built-in"
+    s.visible = false
+    assert mic_to_meter(s) == ""
+    s.visible = true
+    s.page = .Home
+    assert mic_to_meter(s) == ""
+    s.page = .Tool(.ScreenRecorder)
+    tell(mut s, .Allowed(1))
+    assert mic_to_meter(s) == ""
+    tell(mut s, .Allowed(3))
+    pick_area(mut s)
+    assert mic_to_meter(s) == "" && !recording_now(s)
+    s.recorder.phase = .Recording
+    s.visible = true
+    assert mic_to_meter(s) == "" && recording_now(s)
+    s.recorder.phase = .Saving
+    assert !recording_now(s)
+    let e = editing()
+    e.recorder.allowed = 3
+    e.recorder.mic_on = true
+    e.recorder.mics = [Device { id: "built-in", name: "Mic" }]
+    assert mic_to_meter(e) == ""
+}

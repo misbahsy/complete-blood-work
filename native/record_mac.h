@@ -35,6 +35,9 @@ void cbw_record_discard(void);
 uint64_t cbw_record_elapsed(void);
 // Loudness of the microphone now, 0 to 1000, for a level meter.
 uint32_t cbw_record_level(void);
+// Meters this microphone (a device id) without recording anything; "" stops. Never asks for permission: without it
+// nothing is opened. cbw_record_start stops it, and it does nothing while a recording runs.
+void cbw_record_listen(const uint8_t *mic, uint64_t len);
 
 uint64_t cbw_record_result_len(void);
 uint64_t cbw_record_take_result(uint8_t *out, uint64_t cap);

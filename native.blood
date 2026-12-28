@@ -8,6 +8,7 @@ pub extern service Shell {
     fn take_drop(mut out: [u8]) -> u64 = "cbw_shell_take_drop"
     fn stay_awake(seconds: u64) -> u32 = "cbw_shell_stay_awake"
     fn allow_sleep() = "cbw_shell_allow_sleep"
+    fn recording(on: u32) = "cbw_shell_recording"
     fn copy_secret(text: [u8]) -> u32 = "cbw_shell_copy_secret"
 }
 
@@ -67,6 +68,7 @@ pub extern service Record {
     fn discard() = "cbw_record_discard"
     fn elapsed() -> u64 = "cbw_record_elapsed"
     fn level() -> u32 = "cbw_record_level"
+    fn listen(mic: [u8]) = "cbw_record_listen"
     fn result_len() -> u64 = "cbw_record_result_len"
     fn take_result(mut out: [u8]) -> u64 = "cbw_record_take_result"
 }
@@ -97,6 +99,7 @@ pub const QUIT: u32 = 'q'
 pub const DROP: u32 = 'd'
 pub const DRAG_IN: u32 = 'i'
 pub const DRAG_OUT: u32 = 'x'
+pub const STOP_RECORDING: u32 = 'p'
 pub const SCREENS: u32 = 'S'
 pub const PICTURE: u32 = 'P'
 pub const TEXT: u32 = 'T'

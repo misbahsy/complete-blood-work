@@ -20,6 +20,7 @@ priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_b
         complete_blood_work.native.OPEN => .Open
         complete_blood_work.native.SETTINGS => .Show(.Settings)
         complete_blood_work.native.QUIT => .Quit
+        complete_blood_work.native.STOP_RECORDING => .Recorder(.Stop)
         complete_blood_work.native.DROP => .Files(complete_blood_work.native.take_dropped())
         complete_blood_work.native.SCREENS => match try std.json.decode<complete_blood_work.shots.Found>(complete_blood_work.native.take_result()) {
             .Ok(found) => .Shots(.Found(found))
@@ -132,6 +133,8 @@ pub fn main() -> u8 {
         let in_dock = true
         let picking = false
         let bound_stills: u64 = 0
+        let listening = ""
+        let recording_shown = false
         let qr: Option<complete_blood_work.qr.Code> = .None
 
         let r = ui.app.Runner.open<complete_blood_work.app.Win, complete_blood_work.app.Msg>()
@@ -158,7 +161,7 @@ pub fn main() -> u8 {
                 }
                 if s.recorder.quitting { sh.every("quit", std.time.millis(5000), .GiveUp) }
                 if s.recorder.phase is .Counting(left) { sh.every("count", std.time.millis(if left == 0 { 300 } else { 1000 }), .Recorder(.Count)) }
-                if s.recorder.phase == .Recording { sh.every("recording", std.time.millis(100), .Recorder(.Tick)) }
+                if s.recorder.phase == .Recording || !complete_blood_work.app.mic_to_meter(s).is_empty() { sh.every("level", std.time.millis(100), .Recorder(.Tick)) }
                 if s.recorder.phase != .Ready && s.recorder.target is .Some(target) && s.shots.found.is_none() {
                     sh.window_with(complete_blood_work.app.Win.Bar, "Recording", ui.app.WindowSpec {
                         kind: .OverlayHud {
@@ -240,6 +243,17 @@ pub fn main() -> u8 {
                     r.invalidate(complete_blood_work.app.Win.Picker(bound_stills))
                     bound_stills += 1
                 }
+            }
+
+            // Before the jobs, so that the meter lets go of the microphone before a recording asks for it.
+            let mic = complete_blood_work.app.mic_to_meter(s)
+            if mic != listening {
+                complete_blood_work.native.Record.listen(mic)
+                listening = mic.clone()
+            }
+            if recording_shown != complete_blood_work.app.recording_now(s) {
+                recording_shown = !recording_shown
+                complete_blood_work.native.Shell.recording(if recording_shown { 1 } else { 0 })
             }
 
             let todo = std.mem.replace(mut s.todo, complete_blood_work.app.Todo {})
