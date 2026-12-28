@@ -412,6 +412,17 @@ static uint64_t footprint(void) {
     return info.phys_footprint;
 }
 
+static uint64_t g_peak;
+
+static dispatch_source_t watch_memory(void) {
+    g_peak = footprint();
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(0, 0));
+    dispatch_source_set_timer(t, DISPATCH_TIME_NOW, NSEC_PER_SEC / 20, 0);
+    dispatch_source_set_event_handler(t, ^{ g_peak = MAX(g_peak, footprint()); });
+    dispatch_resume(t);
+    return t;
+}
+
 #pragma mark - Tests
 
 static NSString *g_dir, *g_fixture;
@@ -435,7 +446,8 @@ static void test_open(void) {
     CHECK(gap > 0.7); // Nothing was drawn during the still second
     float peaks[600];
     CHECK(cbw_studio_peaks(peaks, 600) == 600);
-    CHECK(peaks[105] > 0.4f && peaks[505] > 0.4f && peaks[150] < 0.1f); // Beeps at whole seconds
+    // Beeps of 0.6 at whole seconds.
+    CHECK(fabsf(peaks[105] - 0.6f) < 0.1f && fabsf(peaks[505] - 0.6f) < 0.1f && fabsf(peaks[150] - 0.05f) < 0.02f);
 
     cbw_studio_make_strip(8, 40);
     NSDictionary *strip = wait_for(@"strip", 20);
@@ -524,7 +536,6 @@ static void test_drawing(void) {
     CHECK(off(at(p, 640, CY - 2), 0xe4e4e9) > 60);
     NEAR(at(p, 640, CY + 2), 0xe4e4e9, 5);
     CHECK(off(at(p, CX + 2, CY + 2), 0xff00ff) > 60);            // Rounded away
-    NEAR(at(p, CX + 9, CY + 1), at(p, CX + 9, CY + 1), 0);
     CHECK(off(at(p, CX + CW - 3, CY + CH - 3), 0x00c000) > 60);
     for (int i = 0; i < 6; i++) { // Colors come through as recorded
         CGRect r = patch_rect(i);
@@ -842,7 +853,7 @@ static void test_export(void) {
     read_samples([NSURL fileURLWithPath:sync], 48000, ^(const float *s, size_t count, size_t start) {
         for (size_t i = 0; i < count; i++) {
             double t = (start + i) / 48000.0;
-            if (fabsf(s[i]) > 0.2f && t > quiet_until) {
+            if (fabsf(s[i * 2]) > 0.2f && t > quiet_until) {
                 [beeps addObject:@(t)];
                 quiet_until = t + 0.3;
             }
@@ -918,9 +929,9 @@ static void loudness(NSString *path, double *step, double *peak) {
     __block float last = 0, s_max = 0, p_max = 0;
     read_samples([NSURL fileURLWithPath:path], 48000, ^(const float *s, size_t n, __unused size_t start) {
         for (size_t i = 0; i < n; i++) {
-            s_max = MAX(s_max, fabsf(s[i] - last));
-            p_max = MAX(p_max, fabsf(s[i]));
-            last = s[i];
+            s_max = MAX(s_max, fabsf(s[i * 2] - last));
+            p_max = MAX(p_max, MAX(fabsf(s[i * 2]), fabsf(s[i * 2 + 1])));
+            last = s[i * 2];
         }
     });
     *step = s_max;
@@ -945,8 +956,98 @@ static void test_sound(void) {
         loudness(out, &step, &peak);
         printf("volume %d: peak %.3f, largest step %.4f\n", volume, peak, step);
         // A 220 Hz hum at 0.05 moves 0.0014 a sample at most; a hard cut would jump by up to 0.1.
-        CHECK(fabs(peak - 0.0707 * volume) < 0.008 * volume && step < 0.006 * volume); // Mixing to mono adds 3 dB
+        CHECK(fabs(peak - 0.05 * volume) < 0.006 * volume && step < 0.004 * volume);
     }
+}
+
+// Sound handed over in two separate pieces of memory, with one sample pair across the join.
+static void test_fade_pieces(void) {
+    enum { N = 1000, SPLIT = 8 * 500 + 3 };
+    static float all[N * 2];
+    for (int i = 0; i < N * 2; i++) all[i] = 0.5f;
+    CMBlockBufferRef block = NULL;
+    CHECK(CMBlockBufferCreateEmpty(NULL, 2, 0, &block) == noErr);
+    size_t sizes[2] = {SPLIT, sizeof all - SPLIT};
+    char *memory[2];
+    for (int i = 0; i < 2; i++) {
+        memory[i] = malloc(sizes[i]);
+        memcpy(memory[i], (char *)all + (i ? SPLIT : 0), sizes[i]);
+        CHECK(CMBlockBufferAppendMemoryBlock(block, memory[i], sizes[i], kCFAllocatorNull, NULL, 0, sizes[i], 0) == noErr);
+    }
+    CHECK(!CMBlockBufferIsRangeContiguous(block, 0, sizeof all));
+    AudioStreamBasicDescription f = {48000, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, 8, 1, 8, 2, 32, 0};
+    CMAudioFormatDescriptionRef format = NULL;
+    CHECK(CMAudioFormatDescriptionCreate(NULL, &f, 0, NULL, 0, NULL, NULL, &format) == noErr);
+    CMSampleBufferRef s = NULL;
+    CHECK(CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, format, N, CMTimeMake(0, 48000), NULL, &s) == noErr);
+    int64_t ends[2] = {500, 1000};
+    size_t cut = 0;
+    CMSampleBufferRef faded_copy = new_faded(s, ends, 2, &cut);
+    CHECK(faded_copy && CMSampleBufferGetNumSamples(faded_copy) == N);
+    static float got[N * 2];
+    CHECK(CMBlockBufferCopyDataBytes(CMSampleBufferGetDataBuffer(faded_copy), 0, sizeof got, got) == noErr);
+    CHECK(got[0] < 0.01f && got[499 * 2] < 0.01f && got[500 * 2] < 0.01f && got[999 * 2 + 1] < 0.01f);
+    CHECK(got[250 * 2] > 0.1f && got[250 * 2 + 1] == got[250 * 2]);
+    for (int i = 0; i < 2; i++) CHECK(!memcmp(memory[i], (char *)all + (i ? SPLIT : 0), sizes[i])); // The source is left alone
+    CFRelease(faded_copy);
+    CFRelease(s);
+    CFRelease(format);
+    // Anything but stereo floats is refused.
+    f = (AudioStreamBasicDescription){48000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 4, 1, 4, 2, 16, 0};
+    CHECK(CMAudioFormatDescriptionCreate(NULL, &f, 0, NULL, 0, NULL, NULL, &format) == noErr);
+    CHECK(CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, format, N, CMTimeMake(0, 48000), NULL, &s) == noErr);
+    CHECK(!new_faded(s, ends, 2, &cut));
+    CFRelease(s);
+    CFRelease(format);
+    CFRelease(block);
+    free(memory[0]);
+    free(memory[1]);
+}
+
+// Wrong types, impossible numbers and junk in the files of a recording.
+static void test_damaged(void) {
+    NSString *folder = in_dir(@"damaged.cbwrec");
+    [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:NO attributes:nil error:nil];
+    NSString *(^in)(NSString *) = ^(NSString *name) { return [folder stringByAppendingPathComponent:name]; };
+    CHECK([NSFileManager.defaultManager copyItemAtPath:[g_fixture stringByAppendingPathComponent:@"screen.mov"] toPath:in(@"screen.mov") error:nil]);
+    void (^put)(NSString *, NSString *) = ^(NSString *name, NSString *content) {
+        [content writeToFile:in(name) atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    };
+    for (NSString *info in @[@"[1,2]", @"{\"w\":\"wide\",\"h\":800}", @"{\"w\":1e300,\"h\":800}", @"{\"w\":NaN}"]) {
+        put(@"info.json", info);
+        open_folder(folder);
+        CHECK([next_result(10)[@"kind"] isEqual:@"failed"]);
+    }
+    put(@"info.json", @"{\"version\":\"x\",\"w\":1280,\"h\":800,\"scale\":\"two\",\"seconds\":1e300}");
+    put(@"mic.mov", @"junk");
+    put(@"camera.mov", @"junk");
+    put(@"pointer.json", @"{\"moves\":[[0,0.5,0.5],[1,\"a\",2],7,[1,2]],\"clicks\":\"no\",\"shapes\":[[0,\"hand\"],[1,5]]}");
+    open_folder(folder);
+    NSDictionary *opened = wait_for(@"opened", 20);
+    CHECK([opened[@"pointer"][@"moves"] count] == 1 && [opened[@"pointer"][@"clicks"] count] == 0 && [opened[@"pointer"][@"shapes"] count] == 1);
+    CHECK([opened[@"info"][@"seconds"] doubleValue] < 10);
+    CHECK([NSFileManager.defaultManager removeItemAtPath:in(@"pointer.json") error:nil]);
+    NSMutableData *log = [[@"m nan 1 1\nm 1 0.5 0.5\nc 1 inf 0 0\nc 1 0.5 0.5 1\ns 1 " dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+    static const char junk[] = "\xff\xfe\n\0\0\ns 2 grab\nm 3 0.1";
+    [log appendBytes:junk length:sizeof junk - 1];
+    [log writeToFile:in(@"pointer.log") atomically:YES];
+    open_folder(folder);
+    opened = wait_for(@"opened", 20);
+    NSDictionary *pointer = opened[@"pointer"];
+    CHECK([pointer[@"moves"] count] == 1 && [pointer[@"clicks"] count] == 1);
+    CHECK([pointer[@"shapes"] isEqual:(@[@[@1, @"other"], @[@2, @"grab"]])]);
+    float row[CBW_STUDIO_ROW];
+    plain_row(row, 1);
+    NSMutableDictionary *look = plain_look(640, 360, 30, @[@[@0, @1]]);
+    look[@"back"] = @[@-5, @1e12];
+    look[@"wallpaper"] = in(@"mic.mov");
+    row[6] = 1;
+    row[7] = 1e30f;
+    Shot p = draw_row(look, row);
+    CHECK(p.w == 640);
+    free(p.p);
+    look[@"cuts"] = @[@[@0, @1e300]];
+    CHECK(set(look, row, CBW_STUDIO_ROW) == 0);
 }
 
 static void run(NSString *tool, NSArray *args) {
@@ -975,6 +1076,9 @@ static void test_disk_full(void) {
 }
 
 static void test_play_and_scrub(void) {
+    open_folder(g_fixture);
+    wait_for(@"opened", 20);
+    dispatch_source_t memory = watch_memory();
     NSArray *cuts = @[@[@0.5, @1.5], @[@3.2, @4.2]];
     NSMutableData *rows = rich_rows(cuts, 30);
     NSDictionary *look = rich_look(1280, 720, 30, cuts);
@@ -1046,6 +1150,9 @@ static void test_play_and_scrub(void) {
     cbw_studio_close();
     pump(0.3);
     CHECK(!cbw_studio_frame() && !next_result(0.1));
+    dispatch_source_cancel(memory);
+    printf("peak memory while playing and scrubbing %.0f MB\n", g_peak / 1e6);
+    CHECK(g_peak < 700e6);
 }
 
 static void test_crash_repair(void) {
@@ -1079,15 +1186,33 @@ static void test_crash_repair(void) {
 
 #pragma mark - Measuring
 
-static uint64_t g_peak;
-
-static dispatch_source_t watch_memory(void) {
-    g_peak = footprint();
-    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(0, 0));
-    dispatch_source_set_timer(t, DISPATCH_TIME_NOW, NSEC_PER_SEC / 20, 0);
-    dispatch_source_set_event_handler(t, ^{ g_peak = MAX(g_peak, footprint()); });
-    dispatch_resume(t);
-    return t;
+// Ten minutes of 4K film from the big sample, over and over, to see whether memory grows.
+static void endurance(NSString *dir) {
+    open_folder([dir stringByAppendingPathComponent:@"big60.cbwrec"]);
+    wait_for(@"opened", 60);
+    NSArray *cuts = @[@[@0, @600]];
+    NSMutableData *rows = rich_rows(cuts, 60);
+    float *r = rows.mutableBytes;
+    for (size_t i = 0; i < rows.length / (CBW_STUDIO_ROW * sizeof(float)); i++) r[i * CBW_STUDIO_ROW] = (float)fmod(i / 60.0, 20);
+    CHECK(set(rich_look(3840, 2160, 60, cuts), r, rows.length / sizeof(float)) == 1);
+    NSString *out = [dir stringByAppendingPathComponent:@"endurance.mp4"];
+    unlink(out.fileSystemRepresentation);
+    printf("pid %d\n", getpid());
+    export_to(out, 1);
+    CFTimeInterval start = CACurrentMediaTime(), told = start;
+    double high = 0;
+    for (;;) {
+        NSDictionary *result = next_result(1);
+        high = MAX(high, footprint() / 1e6);
+        if ([result[@"kind"] isEqual:@"exported"]) break;
+        CHECK(![result[@"kind"] isEqual:@"failed"]);
+        if (CACurrentMediaTime() - told > 20) {
+            told = CACurrentMediaTime();
+            printf("%3.0f s: %.0f MB, highest %.0f MB\n", told - start, footprint() / 1e6, high);
+        }
+    }
+    printf("done in %.0f s, highest %.0f MB\n", CACurrentMediaTime() - start, high);
+    unlink(out.fileSystemRepresentation);
 }
 
 // A sample export and some of its frames, to look at.
@@ -1142,13 +1267,14 @@ static void samples(NSString *dir) {
 // "speed": 1080p, 1440p and 4K from a 2880x1800 screen. "long": an hour, for memory and opening time. "look": samples.
 static void bench(NSString *dir, NSString *what) {
     if ([what isEqual:@"look"]) return samples(dir);
+    if ([what isEqual:@"endurance"]) return endurance(dir);
     BOOL hour = [what isEqual:@"long"];
-    NSString *folder = [dir stringByAppendingPathComponent:hour ? @"hour.cbwrec" : @"big.cbwrec"];
+    NSString *folder = [dir stringByAppendingPathComponent:hour ? @"hour.cbwrec" : @"big60.cbwrec"];
     double seconds = hour ? 3600 : 20;
     if (![NSFileManager.defaultManager fileExistsAtPath:folder]) {
         [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
         CFTimeInterval a = CACurrentMediaTime();
-        write_fixture(folder, seconds, hour ? 640 : 2880, hour ? 400 : 1800, hour ? 5 : 30, NO);
+        write_fixture(folder, seconds, hour ? 640 : 2880, hour ? 400 : 1800, hour ? 5 : 60, NO);
         printf("made the sample in %.0f s\n", CACurrentMediaTime() - a);
     }
     dispatch_source_t timer = watch_memory();
@@ -1193,14 +1319,26 @@ static void bench(NSString *dir, NSString *what) {
             NSString *out = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%zu %@.mp4", sizes[k].h, kind ? @"hevc" : @"h264"]];
             g_peak = footprint();
             a = CACurrentMediaTime();
+            unlink(out.fileSystemRepresentation);
             export_to(out, kind);
             NSDictionary *done = wait_for(@"exported", 600);
             double took = CACurrentMediaTime() - a;
             printf("%zup60 %s: %.1f s of film in %.1f s = %.2f x real time, %.1f MB, peak %.0f MB\n", sizes[k].h, kind ? "HEVC" : "H.264",
                    seconds, took, seconds / took, [done[@"bytes"] doubleValue] / 1e6, g_peak / 1e6);
         }
+        // Motion blur all through, which costs the most while the camera zooms.
+        float *r = rows.mutableBytes;
+        for (size_t i = 0; i < rows.length / (CBW_STUDIO_ROW * sizeof(float)); i++) r[i * CBW_STUDIO_ROW + 18] = 1;
+        CHECK(set(look, r, rows.length / sizeof(float)) == 1);
+        NSString *blurry = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%zu blur.mp4", sizes[k].h]];
+        unlink(blurry.fileSystemRepresentation);
+        a = CACurrentMediaTime();
+        export_to(blurry, 1);
+        wait_for(@"exported", 600);
+        printf("%zup60 HEVC with motion blur: %.2f x real time\n", sizes[k].h, seconds / (CACurrentMediaTime() - a));
         // Playing at the size of the preview and at full size.
         for (int full = 0; full < 2; full++) {
+            pump(3); // Lets the export's memory go first
             g_peak = footprint();
             cbw_studio_play(0, full ? 0 : 720);
             wait_for(@"frame", 10);
@@ -1218,8 +1356,10 @@ static void bench(NSString *dir, NSString *what) {
             while (next_result(0.05)) {}
         }
     }
+    pump(3);
     g_peak = footprint();
     a = CACurrentMediaTime();
+    unlink([dir stringByAppendingPathComponent:@"film.gif"].fileSystemRepresentation);
     export_to([dir stringByAppendingPathComponent:@"film.gif"], 2);
     NSDictionary *done = wait_for(@"exported", 600);
     printf("GIF of %.0f s: %.1f s, %.1f MB, peak %.0f MB\n", seconds, CACurrentMediaTime() - a, [done[@"bytes"] doubleValue] / 1e6, g_peak / 1e6);
@@ -1255,7 +1395,7 @@ int main(int argc, char **argv) {
         write_fixture(g_fixture, 6, 1280, 800, 30, NO);
         printf("fixture %.1f s\n", CACurrentMediaTime() - start);
         struct { const char *name; void (*test)(void); } tests[] = {
-            {"open", test_open}, {"frame at or before", test_frame_at_or_before}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"export", test_export}, {"sound", test_sound},
+            {"open", test_open}, {"frame at or before", test_frame_at_or_before}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"export", test_export}, {"sound", test_sound}, {"sound in pieces", test_fade_pieces}, {"damaged files", test_damaged},
             {"disk full", test_disk_full}, {"play and scrub", test_play_and_scrub}, {"crash repair", test_crash_repair}};
         // Drawing and the rest need the good recording open again after the failures.
         for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {

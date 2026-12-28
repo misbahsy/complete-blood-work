@@ -151,6 +151,7 @@ static NSData *frame_times(NSURL *url, double *end) {
     void (^note)(CMTime, CMTime) = ^(CMTime at, CMTime length) {
         if (!CMTIME_IS_NUMERIC(at)) return;
         double t = CMTimeGetSeconds(at);
+        if (!(t > -1 && t < 1e6)) return;
         [times appendBytes:&t length:sizeof t];
         last = MAX(last, t + (CMTIME_IS_NUMERIC(length) ? CMTimeGetSeconds(length) : 0));
     };
@@ -181,7 +182,8 @@ static NSData *frame_times(NSURL *url, double *end) {
     return times;
 }
 
-// PCM of a sound file as mono floats, handed over in pieces.
+// PCM of a sound file as floats, two channels side by side, handed over in pieces. Counts and places are in pairs.
+// Not mixed down to one channel, which would make everything 3 dB louder.
 static void read_samples(NSURL *url, double rate, void (^piece)(const float *samples, size_t count, size_t start)) {
     AVURLAsset *asset = asset_at(url);
     AVAssetTrack *track = first_track(asset, AVMediaTypeAudio);
@@ -189,7 +191,7 @@ static void read_samples(NSURL *url, double rate, void (^piece)(const float *sam
     if (!reader) return;
     AVAssetReaderTrackOutput *out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:@{
         AVFormatIDKey: @(kAudioFormatLinearPCM), AVLinearPCMBitDepthKey: @32, AVLinearPCMIsFloatKey: @YES,
-        AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO, AVNumberOfChannelsKey: @1, AVSampleRateKey: @(rate)}];
+        AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO, AVNumberOfChannelsKey: @2, AVSampleRateKey: @(rate)}];
     out.alwaysCopiesSampleData = NO;
     if (![reader canAddOutput:out]) return;
     [reader addOutput:out];
@@ -199,11 +201,11 @@ static void read_samples(NSURL *url, double rate, void (^piece)(const float *sam
         if (!s) break;
         CMBlockBufferRef block = CMSampleBufferGetDataBuffer(s);
         size_t bytes = block ? CMBlockBufferGetDataLength(block) : 0;
-        if (bytes) {
+        double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
+        if (bytes && t >= -1 && t < 1e6) {
             NSMutableData *data = [NSMutableData dataWithLength:bytes];
-            CMBlockBufferCopyDataBytes(block, 0, bytes, data.mutableBytes);
-            double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
-            piece(data.bytes, bytes / sizeof(float), (size_t)llround(MAX(0, t) * rate));
+            if (data && CMBlockBufferCopyDataBytes(block, 0, bytes, data.mutableBytes) == noErr)
+                piece(data.bytes, bytes / (2 * sizeof(float)), (size_t)llround(MAX(0, t) * rate));
         }
         CFRelease(s);
     }
@@ -219,7 +221,7 @@ static NSData *sound_peaks(NSArray<NSURL *> *sounds, double seconds) {
         read_samples(url, 8000, ^(const float *s, size_t n, size_t start) {
             for (size_t i = 0; i < n; i++) {
                 size_t b = (start + i) / 80;
-                float v = fabsf(s[i]);
+                float v = MAX(fabsf(s[i * 2]), fabsf(s[i * 2 + 1]));
                 if (b < buckets && v > p[b]) p[b] = MIN(v, 1.0f);
             }
         });
@@ -322,9 +324,9 @@ static CBWDoc *parse_doc(NSData *json, const float *frames, uint64_t floats) {
     doc.h = (size_t)h;
     NSArray *back = d[@"back"], *crop = d[@"crop"], *cuts = d[@"cuts"];
     if (![back isKindOfClass:NSArray.class] || back.count != 2 || ![cuts isKindOfClass:NSArray.class]) return nil;
-    doc.back0 = (uint32_t)num(back[0], 0);
-    doc.back1 = (uint32_t)num(back[1], 0);
-    doc.click = (uint32_t)num(d[@"click_color"], 0xffffff);
+    doc.back0 = (uint32_t)clampd(num(back[0], 0), 0, 0xffffff);
+    doc.back1 = (uint32_t)clampd(num(back[1], 0), 0, 0xffffff);
+    doc.click = (uint32_t)clampd(num(d[@"click_color"], 0xffffff), 0, 0xffffff);
     doc.wallpaper = [d[@"wallpaper"] isKindOfClass:NSString.class] ? d[@"wallpaper"] : @"";
     doc.pad = clampd(num(d[@"pad"], 0), 0, 0.3);
     doc.corner = clampd(num(d[@"corner"], 0), 0, 0.1);
@@ -341,7 +343,7 @@ static CBWDoc *parse_doc(NSData *json, const float *frames, uint64_t floats) {
     for (NSArray *cut in cuts) {
         if (![cut isKindOfClass:NSArray.class] || cut.count != 2) return nil;
         double from = num(cut[0], -1), to = num(cut[1], -1);
-        if (from < previous - 1e-6 || to <= from) return nil;
+        if (from < previous - 1e-6 || to <= from || to > 1e6) return nil;
         previous = to;
     }
     doc.cuts = cuts;
@@ -705,7 +707,7 @@ static CIImage *ring_image(uint32_t color) {
     CIImage *scene = masked(inner, _mask, _shadowed);
 
     double size = row[6];
-    long shape = lroundf(row[7]);
+    long shape = row[7] > 0 && row[7] < 7 ? lroundf(row[7]) : 0;
     CBWCursor *cursor = rec.cursors[shape >= 0 && shape < 7 ? shape : 0];
     double px = m.ox + row[4] * sw * m.sx, py = m.oy + row[5] * sh * m.sy;
     // A pointer whose tip is out of the card is not shown; its body may hang over the edge.
@@ -1071,10 +1073,28 @@ uint64_t cbw_studio_frame(void) {
 
 #pragma mark - Opening
 
+// Only records of the right shape get through, so that a damaged file costs those records and nothing else.
+static NSArray *records(id list, NSUInteger numbers, BOOL named) {
+    NSMutableArray *good = [NSMutableArray array];
+    if (![list isKindOfClass:NSArray.class]) return good;
+    for (NSArray *one in list) {
+        if (![one isKindOfClass:NSArray.class] || one.count != numbers + named) continue;
+        BOOL ok = !named || [one[numbers] isKindOfClass:NSString.class];
+        for (NSUInteger i = 0; i < numbers; i++) ok = ok && isfinite(num(one[i], NAN));
+        if (ok) [good addObject:one];
+    }
+    return good;
+}
+
+static NSDictionary *checked_pointer(NSDictionary *d) {
+    return @{@"moves": records(d[@"moves"], 3, NO), @"clicks": records(d[@"clicks"], 4, NO), @"shapes": records(d[@"shapes"], 1, YES)};
+}
+
 // The recorder appends the pointer to a log as it goes, and only writes pointer.json at a normal end.
 static NSDictionary *pointer_from_log(NSString *folder) {
     NSData *data = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"pointer.log"]];
     if (!data) return nil;
+    NSSet *known = [NSSet setWithObjects:@"arrow", @"text", @"hand", @"cross", @"resize_h", @"resize_v", @"grab", @"other", nil];
     NSMutableArray *moves = [NSMutableArray array], *clicks = [NSMutableArray array], *shapes = [NSMutableArray array];
     const char *bytes = data.bytes;
     size_t start = 0;
@@ -1088,9 +1108,14 @@ static NSDictionary *pointer_from_log(NSString *folder) {
             double t, x, y;
             int button;
             char name[16];
-            if (sscanf(line, "m %lf %lf %lf", &t, &x, &y) == 3 && isfinite(t + x + y)) [moves addObject:@[@(t), @(x), @(y)]];
-            else if (sscanf(line, "c %lf %lf %lf %d", &t, &x, &y, &button) == 4 && isfinite(t + x + y)) [clicks addObject:@[@(t), @(x), @(y), @(button)]];
-            else if (sscanf(line, "s %lf %15s", &t, name) == 2 && isfinite(t)) [shapes addObject:@[@(t), @(name)]];
+            if (sscanf(line, "m %lf %lf %lf", &t, &x, &y) == 3 && isfinite(t) && isfinite(x) && isfinite(y))
+                [moves addObject:@[@(t), @(x), @(y)]];
+            else if (sscanf(line, "c %lf %lf %lf %d", &t, &x, &y, &button) == 4 && isfinite(t) && isfinite(x) && isfinite(y))
+                [clicks addObject:@[@(t), @(x), @(y), @(button)]];
+            else if (sscanf(line, "s %lf %15s", &t, name) == 2 && isfinite(t)) {
+                NSString *shape = [NSString stringWithUTF8String:name]; // Nil when the bytes are not text
+                [shapes addObject:@[@(t), shape && [known containsObject:shape] ? shape : @"other"]];
+            }
         }
         start = i + 1;
     }
@@ -1100,8 +1125,8 @@ static NSDictionary *pointer_from_log(NSString *folder) {
 static NSDictionary *pointer_of(NSString *folder) {
     NSString *path = [folder stringByAppendingPathComponent:@"pointer.json"];
     NSDictionary *d = read_json(path);
-    if ([d isKindOfClass:NSDictionary.class]) return d;
-    d = pointer_from_log(folder) ?: @{@"moves": @[], @"clicks": @[], @"shapes": @[]};
+    if ([d isKindOfClass:NSDictionary.class]) return checked_pointer(d);
+    d = pointer_from_log(folder) ?: checked_pointer(@{});
     [[NSJSONSerialization dataWithJSONObject:d options:0 error:nil] writeToFile:path options:NSDataWritingWithoutOverwriting error:nil];
     return d;
 }
@@ -1124,10 +1149,11 @@ static CBWRec *load(NSString *folder, NSDictionary **info_out, NSString **why) {
     rec.h = num(info[@"h"], 0);
     rec.scale = clampd(num(info[@"scale"], 1), 0.5, 4);
     rec.seconds = num(info[@"seconds"], 0);
+    if (rec.seconds > 1e6) rec.seconds = 0;
     rec.screen = [NSURL fileURLWithPath:in(@"screen.mov")];
     double end = 0;
     rec.screenTimes = [files fileExistsAtPath:rec.screen.path] ? frame_times(rec.screen, &end) : nil;
-    if (!rec.screenTimes || rec.w < 1 || rec.h < 1) {
+    if (!rec.screenTimes || rec.w < 1 || rec.h < 1 || rec.w > 16384 || rec.h > 16384) {
         *why = @"The screen video of this recording is missing or damaged.";
         return nil;
     }
@@ -1148,7 +1174,9 @@ static CBWRec *load(NSString *folder, NSDictionary **info_out, NSString **why) {
     rec.soundTracks = tracks;
     if (rec.seconds <= 0) { // A crash: the files themselves say how long it is.
         for (AVAssetTrack *track in tracks) {
-            if ((id)track != NSNull.null) end = MAX(end, CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)));
+            if ((id)track == NSNull.null) continue;
+            double last = CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange));
+            if (last > end && last < 1e6) end = last;
         }
         rec.seconds = end;
         NSMutableDictionary *fixed = [info mutableCopy];
@@ -1248,6 +1276,7 @@ void cbw_studio_make_strip(uint64_t pictures, uint64_t height) {
             if (w > 32768) return;
             NSMutableData *data = [NSMutableData dataWithLength:w * h * 4];
             CGContextRef c = CGBitmapContextCreate(data.mutableBytes, w, h, 8, w * 4, srgb(), (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+            if (!data || !c) return CGContextRelease(c);
             CGContextSetRGBFillColor(c, 0, 0, 0, 1);
             CGContextFillRect(c, CGRectMake(0, 0, w, h));
             CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
@@ -1291,22 +1320,45 @@ static CBWExport *g_export; // Main thread; nil when none is running
 
 static void progress(double done) { finish(@{@"kind": @"progress", @"done": @(clampd(done, 0, 1))}); }
 
-// Fades stereo float samples in and out at the edges of the cuts. `ends` holds where each cut ends, in samples.
-static void fade_cuts(CMSampleBufferRef s, const int64_t *ends, size_t count, size_t *cut) {
-    CMBlockBufferRef block = CMSampleBufferGetDataBuffer(s);
+// A copy of some stereo float sound, faded in and out at the edges of the cuts. `ends` holds where each cut ends, in
+// samples. A copy, because the reader may hand out memory in several pieces or that it still uses. NULL when the
+// sound is not what was asked for, or there is no memory.
+static CMSampleBufferRef new_faded(CMSampleBufferRef s, const int64_t *ends, size_t count, size_t *cut) {
+    CMAudioFormatDescriptionRef format = CMSampleBufferGetFormatDescription(s);
+    const AudioStreamBasicDescription *f = format ? CMAudioFormatDescriptionGetStreamBasicDescription(format) : NULL;
+    CMBlockBufferRef from = CMSampleBufferGetDataBuffer(s);
+    CMItemCount n = CMSampleBufferGetNumSamples(s);
+    CMTime time = CMSampleBufferGetPresentationTimeStamp(s);
+    if (!f || f->mFormatID != kAudioFormatLinearPCM || !(f->mFormatFlags & kAudioFormatFlagIsFloat) ||
+        (f->mFormatFlags & (kAudioFormatFlagIsNonInterleaved | kAudioFormatFlagIsBigEndian)) ||
+        f->mChannelsPerFrame != 2 || f->mBitsPerChannel != 32 || f->mBytesPerFrame != 8 || !from || n <= 0 ||
+        !CMTIME_IS_NUMERIC(time) || !count) return NULL;
+    size_t length = (size_t)n * 8;
+    if (CMBlockBufferGetDataLength(from) != length) return NULL;
+    CMBlockBufferRef own = NULL;
     char *bytes = NULL;
-    size_t length = 0;
-    if (!block || CMBlockBufferGetDataPointer(block, 0, NULL, &length, &bytes) != noErr) return;
+    size_t together = 0;
+    if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, length, kCFAllocatorDefault, NULL, 0, length,
+                                           kCMBlockBufferAssureMemoryNowFlag, &own) != noErr) return NULL;
+    if (CMBlockBufferGetDataPointer(own, 0, &together, NULL, &bytes) != noErr || together != length ||
+        CMBlockBufferCopyDataBytes(from, 0, length, bytes) != noErr) {
+        CFRelease(own);
+        return NULL;
+    }
     float *samples = (float *)bytes;
-    int64_t at = CMTimeConvertScale(CMSampleBufferGetPresentationTimeStamp(s), 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+    int64_t at = CMTimeConvertScale(time, 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
     double fade = FADE * 48000;
-    for (size_t i = 0; i < length / 8; i++, at++) {
+    for (CMItemCount i = 0; i < n; i++, at++) {
         while (*cut + 1 < count && at >= ends[*cut]) ++*cut;
         int64_t start = *cut ? ends[*cut - 1] : 0;
         double gain = clampd(MIN(at - start + 0.5, ends[*cut] - at - 0.5) / fade, 0, 1);
         samples[i * 2] *= (float)gain;
         samples[i * 2 + 1] *= (float)gain;
     }
+    CMSampleBufferRef result = NULL;
+    if (CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, own, format, n, time, NULL, &result) != noErr) result = NULL;
+    CFRelease(own);
+    return result;
 }
 
 static NSString *why_it_failed(NSError *error, NSString *folder) {
@@ -1393,6 +1445,7 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
         [ends appendBytes:&end length:sizeof end];
     }
     __block size_t at_cut = 0;
+    __block BOOL sound_broke = NO;
     dispatch_group_t group = dispatch_group_create();
     dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
     dispatch_queue_t video_queue = dispatch_queue_create("cbw.studio.export.video", attr);
@@ -1445,8 +1498,13 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
             if (audio_done) return;
             while (audio.readyForMoreMediaData) @autoreleasepool {
                 CMSampleBufferRef s = atomic_load(&job->stop) || atomic_load(&job->cancel) ? NULL : [samples copyNextSampleBuffer];
-                if (s && ends.length) fade_cuts(s, ends.bytes, ends.length / sizeof(int64_t), &at_cut);
-                BOOL ok = s && [audio appendSampleBuffer:s];
+                CMSampleBufferRef faded_copy = NULL;
+                if (s && CMSampleBufferGetNumSamples(s)) {
+                    faded_copy = new_faded(s, ends.bytes, ends.length / sizeof(int64_t), &at_cut);
+                    if (!faded_copy) sound_broke = YES;
+                }
+                BOOL ok = s && !sound_broke && (!faded_copy || [audio appendSampleBuffer:faded_copy]);
+                if (faded_copy) CFRelease(faded_copy);
                 if (s) CFRelease(s);
                 if (!ok) {
                     audio_done = YES;
@@ -1469,11 +1527,17 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
     });
     dispatch_sync(audio_queue, ^{ audio_done = YES; });
     CVPixelBufferPoolRelease(pool);
+    // Sound that stops half way must not pass for a finished film.
+    if (listener.status == AVAssetReaderStatusFailed) sound_broke = YES;
     [listener cancelReading];
 
     if (atomic_load(&job->cancel)) {
         [writer cancelWriting];
         return @"";
+    }
+    if (sound_broke) {
+        [writer cancelWriting];
+        return @"The sound of this recording cannot be read.";
     }
     if (writer.status != AVAssetWriterStatusWriting || written < doc.count) {
         NSString *why = why_it_failed(writer.error, folder);
@@ -1576,8 +1640,12 @@ static NSString *write_gif(CBWRec *rec, CBWDoc *doc, NSString *temp, CBWExport *
         if (i < n) {
             CVPixelBufferRef b = new_buffer(pool);
             if (!b) { ok = NO; break; }
-            [[source draw:doc index:(NSUInteger)llround(i * doc.fps / rate) into:b] waitUntilCompletedAndReturnError:nil];
-            CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+            BOOL drew = [[source draw:doc index:(NSUInteger)llround(i * doc.fps / rate) into:b] waitUntilCompletedAndReturnError:nil] != nil;
+            if (!drew || CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+                CVPixelBufferRelease(b);
+                ok = NO;
+                break;
+            }
             const uint8_t *from = CVPixelBufferGetBaseAddress(b);
             for (size_t y = 0; y < h; y++) memcpy((uint8_t *)now.mutableBytes + y * w * 4, from + y * CVPixelBufferGetBytesPerRow(b), w * 4);
             CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
