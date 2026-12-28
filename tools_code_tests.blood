@@ -159,3 +159,66 @@ test "every ready-made pattern compiles" {
         assert said("regex-patterns", [("search", "ipv4")]).starts_with("IPv4 address: ")
     }
 }
+
+priv fn sql_of(id: str, text: str, dialect: str) -> str needs { std.sys.Host } { said(id, [("text", text.clone()), ("dialect", dialect.clone())]) }
+priv fn last_line(s: str) -> str {
+    let parts = std.text.split(s, " bytes)\n")
+    parts[parts.len() - 1].clone()
+}
+priv fn small(id: str, text: str) -> str needs { std.sys.Host } { last_line(enc(id, text)) }
+
+test "SQL is shrunk and laid out without changing strings or comments that act" {
+    provide { std.sys.Host } {
+        assert last_line(sql_of("sql-minify", "SELECT  a , 'x  --  y' FROM t -- note\n WHERE ( b = 1 ) ;", "Standard")) == "SELECT a,'x  --  y' FROM t WHERE (b = 1);"
+        // Two strings on two lines join; on one line they would be an error.
+        assert sql_of("sql-minify", "select 'a'\n'b'", "Standard") == "select 'a'\n'b'"
+        assert last_line(sql_of("sql-minify", "select - -1, a- -b", "Standard")) == "select - -1,a- -b"
+        assert last_line(sql_of("sql-minify", "select /*+ idx */ /* gone */ /*!40001 x */ 1", "MySQL")) == "select /*+ idx */ /*!40001 x */ 1"
+        assert last_line(sql_of("sql-minify", "select 'it\\'s  -- ok' # gone\nfrom t", "MySQL")) == "select 'it\\'s  -- ok' from t"
+        assert last_line(sql_of("sql-minify", "select $$q$$  keep  -- $$q$$,  /* a /* b */ c */ 2", "PostgreSQL")) == "select $$q$$  keep  -- $$q$$,2"
+        assert last_line(sql_of("sql-minify", "select a # b\nfrom  t", "Standard")) == "select a # b\nfrom t"
+        assert last_line(sql_of("sql-minify", "select  [my  col] from t", "SQL Server")) == "select [my  col] from t"
+        assert sql_of("sql-minify", "select 'oops", "Standard") == "error: text"
+        assert sql_of("sql-format", "select u.id, count(*), 'from' from users u left join orders o on o.uid=u.id where u.a between 1 and 2 and u.b in (select b from c where d) group by u.id order by 2 desc;", "Standard") == "SELECT u.id,\n  count(*),\n  'from'\nFROM users u\nLEFT JOIN orders o ON o.uid=u.id\nWHERE u.a BETWEEN 1 AND 2\n  AND u.b IN (\n  SELECT b\n  FROM c\n  WHERE d\n)\nGROUP BY u.id\nORDER BY 2 DESC;"
+        assert sql_of("sql-format", "select 1 -- one\nfrom t", "Standard") == "SELECT 1 -- one\nFROM t"
+    }
+}
+
+test "CSS keeps strings, url(), calc, escapes and custom properties" {
+    provide { std.sys.Host } {
+        assert small("css-minify", "/* c */\n.a > b ,c :hover {\n  margin : 0  auto ;\n  width: calc(100% - 2px);\n}\n") == ".a>b,c :hover{margin :0 auto;width:calc(100% - 2px)}"
+        assert small("css-minify", "a::after { content: \"  /* not ; } a comment  \" ; background: url(data:x;a{b}/*) }") == "a::after{content:\"  /* not ; } a comment  \";background:url(data:x;a{b}/*)}"
+        assert small("css-minify", "@media screen and (min-width: 10px) { .x/**/.y a/**/b { a: b } }") == "@media screen and (min-width:10px){.x.y a/**/b{a:b}}"
+        assert small("css-minify", ".\\31  x { --gap :  1px  2px ; c: d; }") == ".\\31  x{--gap :  1px  2px ;c:d}"
+        assert small("css-minify", "/*! keep */ a{}") == "/*! keep */ a{}"
+        assert enc("css-format", "a:hover{color:red;--x:  1 ;}@media print{b{c:d}}") == "a:hover {\n  color: red;\n  --x: 1;\n}\n\n@media print {\n  b {\n    c: d;\n  }\n}"
+        assert enc("css-minify", "a { b: \"c }") == "error: text" && enc("css-minify", "/* x") == "error: text"
+    }
+}
+
+test "HTML keeps what a reader sees" {
+    provide { std.sys.Host } {
+        assert small("html-minify", "<div   class=\"a   b\" >\n   <!-- x -->  <b>one</b>  <i>two</i>\n</div>") == "<div class=\"a   b\">\n<b>one</b> <i>two</i>\n</div>"
+        assert small("html-minify", "a <!--c--> b<pre>  x\n\n  y </pre><script>if (a <  b) { s = '<!-- no -->' }</script><textarea>  <b>  </textarea>") == "a b<pre>  x\n\n  y </pre><script>if (a <  b) { s = '<!-- no -->' }</script><textarea>  <b>  </textarea>"
+        assert small("html-minify", "<p title='>  <'  data-x=a>q</p>") == "<p title='>  <' data-x=a>q</p>"
+        assert small("html-minify", "<!--[if IE]>x<![endif]--><br />") == "<!--[if IE]>x<![endif]--><br />"
+        assert enc("html-minify", "<style>.a{white-space:pre}</style><p>a    b</p>").contains("a    b")
+        assert enc("html-format", "<ul><li><a href=x>Home</a></li><li>About <em>us</em>!\n  </li></ul>") == "<ul>\n  <li>\n    <a href=x>Home</a>\n  </li>\n  <li>\n    About <em>us</em>!\n  </li>\n</ul>"
+        assert enc("html-format", "<div><p>one<p>two</div><pre>\n a</pre>") == "<div>\n  <p>\n    one\n  <p>\n    two\n</div>\n<pre>\n a</pre>"
+        assert enc("html-format", "<div><h1>Hi <b>x</b></h1><p> ok </p><i></i></div>") == "<div>\n  <h1>\n    Hi <b>x</b>\n  </h1>\n  <p>ok</p>\n  <i></i>\n</div>"
+        assert enc("html-minify", "<div a=\"1") == "error: text"
+    }
+}
+
+test "XML is checked, and only space between elements is changed" {
+    provide { std.sys.Host } {
+        assert said("xml-format", []) == "<?xml version=\"1.0\"?>\n<list>\n  <item id=\"1\">\n    <name>Tea &amp; cake</name>\n  </item>\n  <item id=\"2\"/>\n</list>"
+        let mixed = "<a>\n  <p>one <b> two </b></p>\n  <s xml:space=\"preserve\"> <t/> </s>\n  <e> </e><f></f>\n</a>"
+        assert small("xml-minify", mixed) == "<a><p>one <b> two </b></p><s xml:space=\"preserve\"> <t/> </s><e> </e><f></f></a>"
+        assert enc("xml-format", mixed) == "<a>\n  <p>one <b> two </b></p>\n  <s xml:space=\"preserve\"> <t/> </s>\n  <e> </e>\n  <f></f>\n</a>"
+        assert enc("xml-validate", "<a x=\"1\"><![CDATA[<&]]><!-- c --></a>").starts_with("Well formed")
+        for wrong_one in ["<a><b></a></b>", "<a>", "</a>", "<a/><b/>", "x<a/>", "<a>&nbsp;</a>", "<a>fish & chips</a>", "<a x=1/>", "<a x=\"<\"/>", "<a x=\"1\" x=\"2\"/>", ""] {
+            assert enc("xml-validate", wrong_one) == "error: text"
+        }
+    }
+}
