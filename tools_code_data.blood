@@ -1,0 +1,596 @@
+/// YAML, SQL statements from data, and made-up data for testing.
+namespace complete_blood_work.tools.code
+
+priv fn data_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let yaml_tool = tool("yaml-format", "YAML formatter", "list.bullet.indent", "Check a YAML file and lay it out neatly", "validate pretty print yml lint", [
+        complete_blood_work.kit.area("text", "YAML", "name:   demo\nsteps: [build, test]\nenv:\n    DEBUG: true")
+    ])
+    let convert = tool("yaml-json", "YAML and JSON converter", "arrow.left.arrow.right", "Turn YAML into JSON, or JSON into YAML", "convert yml", [
+        complete_blood_work.kit.choice("direction", "Direction", ["YAML to JSON", "JSON to YAML"])
+        complete_blood_work.kit.area("text", "Text", "name: demo\nports:\n  - 80\n  - 443\n")
+    ])
+    let insert = tool("sql-insert", "SQL INSERT generator", "cylinder.split.1x2", "Turn a CSV or JSON table into SQL that fills a database", "insert statements import create table", [
+        complete_blood_work.kit.area("text", "CSV or JSON", "id,name,joined\n1,Ada,2024-01-05\n2,O'Brien,")
+        complete_blood_work.kit.choice("from", "The data is", ["Either", "CSV", "JSON"])
+        complete_blood_work.kit.choice("dialect", "Database", ["PostgreSQL", "MySQL", "SQLite", "SQL Server"])
+        complete_blood_work.kit.line("table", "Table name", "people")
+        complete_blood_work.kit.switch("create", "Also write CREATE TABLE")
+        complete_blood_work.kit.number("batch", "Rows in each INSERT", "100")
+    ])
+    let mock = button(tool("mock-data", "Made-up test data", "person.3.sequence", "Make pretend people, orders or products to test with", "fake sample dummy synthetic random seed", [
+        complete_blood_work.kit.choice("kind", "What", ["People", "Orders", "Products", "My own columns"])
+        complete_blood_work.kit.line("columns", "My columns (name:type)", "id:id, name:name, email:email, score:int(1-100)").hinted("Types: id uuid name first last email username phone city country company date datetime bool int(a-b) price word sentence")
+        complete_blood_work.kit.number("rows", "How many rows", "20")
+        complete_blood_work.kit.choice("format", "Format", ["JSON", "CSV", "SQL", "TypeScript"])
+        complete_blood_work.kit.number("seed", "Seed (same seed, same data)").maybe()
+    ]), "Make the data")
+    [
+        yaml_tool
+        convert.clone()
+        convert.variant("yaml-to-json", "YAML to JSON", "Turn YAML into JSON", [("direction", "YAML to JSON")])
+        convert.variant("json-to-yaml", "JSON to YAML", "Turn JSON into YAML", [("direction", "JSON to YAML")])
+        insert.clone()
+        insert.variant("csv-to-sql", "CSV to SQL", "Turn a CSV table into SQL INSERT statements", [("from", "CSV")])
+        insert.variant("json-to-sql", "JSON to SQL", "Turn a list of JSON objects into SQL INSERT statements", [("from", "JSON")])
+        tool("sql-in", "SQL IN list maker", "parentheses", "Turn a list of values into IN (...) for a query", "where clause quote comma list", [
+            complete_blood_work.kit.area("text", "Values, one per line", "apple\npear\nO'Brien")
+            complete_blood_work.kit.choice("quote", "Quote them", ["When not numbers", "Always", "Never"])
+            complete_blood_work.kit.switch("unique", "Leave out repeats", true)
+        ])
+        mock.clone()
+        mock.variant("mock-json", "Made-up JSON data", "Make pretend records as JSON to test with", [("format", "JSON")])
+        mock.variant("mock-csv", "Made-up CSV data", "Make a pretend table as CSV to test with", [("format", "CSV")])
+    ]
+}
+
+// ---- YAML
+
+priv fn yaml_doc(text: str) -> yaml.Doc fails { complete_blood_work.kit.Problem } {
+    let options = yaml.Options.default()
+    options.allow_duplicate_keys = false
+    options.validate_aliases = true
+    match try yaml.parse_with(text, options) {
+        .Ok(doc) => doc
+        .Err(e) => fail bad("text", "Line ${e.line}, column ${e.col}: ${e.msg}.")
+    }
+}
+
+/// A # that could start a comment. Errs on the side of saying yes.
+priv fn may_have_comments(t: str) -> bool {
+    for i in 0..t.len() {
+        if t.byte(i) == '#' && (i == 0 || t.byte(i - 1) == ' ' || t.byte(i - 1) == '\t' || t.byte(i - 1) == '\n') { return true }
+    }
+    false
+}
+
+priv fn yaml_format(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = a.get("text")
+    let doc = yaml_doc(t)?
+    let documents = doc.doc_count()
+    let valid = "Valid YAML${if documents > 1 { ", $documents documents" } else { "" }}"
+    let out = complete_blood_work.kit.answer(valid)
+    if may_have_comments(t) {
+        out.text = t
+        out.note = "Left as written: laying it out again would lose the comments."
+        return out
+    }
+    let tidy = yaml.emit(doc)
+    // Only offer the new layout if it reads back as exactly the same thing.
+    let same = match try yaml.parse(tidy) {
+        .Ok(again) => again.to_events() == doc.to_events()
+        .Err(_) => false
+    }
+    if same { out.text = tidy }
+    else {
+        out.text = t
+        out.note = "Left as written: it could not be laid out again without changing it."
+    }
+    out
+}
+
+priv fn json_number_text(s: str) -> bool {
+    match try std.json.Value.parse(s) {
+        .Ok(v) => v.is_number()
+        .Err(_) => false
+    }
+}
+
+priv fn yaml_scalar(doc: yaml.Doc, id: yaml.NodeId) -> std.json.Value fails { complete_blood_work.kit.Problem } {
+    let raw = doc.as_str(id) ?? ""
+    let tag = match doc.tag(id) {
+        .Some(t) => std.text.from_utf8_lossy(t)
+        .None => ""
+    }
+    if !(doc.scalar_style(id) is .Plain) || tag.ends_with(":str") || tag == "!" { return .Str { value: raw } }
+    if raw == "" || raw == "~" || raw == "null" || raw == "Null" || raw == "NULL" { return .Null }
+    if raw == "true" || raw == "True" || raw == "TRUE" { return .Bool { value: true } }
+    if raw == "false" || raw == "False" || raw == "FALSE" { return .Bool { value: false } }
+    let low = std.text.lower(raw)
+    if low == ".nan" || low == ".inf" || low == "+.inf" || low == "-.inf" { fail bad("text", "JSON has no way to write $raw.") }
+    // Numbers JSON can hold are copied digit for digit, so none loses precision.
+    if json_number_text(raw) { return .Number { value: std.json.Number { text: raw } } }
+    if raw.starts_with("0x") || raw.starts_with("0o") {
+        let base: u32 = if raw.starts_with("0x") { 16 } else { 8 }
+        if number_in(raw[2..raw.len()].clone(), base) is .Some(n) { return std.json.Value.from_u64(n.to_u64()) }
+    }
+    let number = if raw.starts_with("+") { raw[1..raw.len()].clone() } else { raw.clone() }
+    if number.starts_with(".") { number = "0$number" }
+    if number.ends_with(".") { number = number[0..number.len() - 1].clone() }
+    if number != raw && !number.is_empty() && json_number_text(number) { return .Number { value: std.json.Number { text: number } } }
+    .Str { value: raw }
+}
+
+priv fn yaml_value(doc: yaml.Doc, id: yaml.NodeId, depth: u64, mut left: u64) -> std.json.Value fails { complete_blood_work.kit.Problem } {
+    if depth > 100 || left == 0 { fail bad("text", "This document nests or repeats too much to convert.") }
+    left -= 1
+    match doc.kind(id) {
+        .Alias => {
+            let .Some(target) = doc.resolve(id) else { fail bad("text", "An alias points at nothing.") }
+            yaml_value(doc, target, depth + 1, mut left)?
+        }
+        .Scalar => yaml_scalar(doc, id)?
+        .Seq => {
+            let items: Vec<std.json.Value> = []
+            let child = doc.first_child(id)
+            for _i in 0..doc.child_count(id) {
+                let .Some(c) = child else { break }
+                items.push(yaml_value(doc, c, depth + 1, mut left)?)
+                child = doc.next_sibling(c)
+            }
+            list_value(move items)
+        }
+        _ => {
+            let object = std.json.object()
+            let child = doc.first_child(id)
+            for _i in 0..doc.pair_count(id) {
+                let .Some(k) = child else { break }
+                let .Some(v) = doc.next_sibling(k) else { break }
+                let key = yaml_value(doc, k, depth + 1, mut left)?
+                let name = key.as_str() ?? key.encode()
+                object.push(name, yaml_value(doc, v, depth + 1, mut left)?)
+                child = doc.next_sibling(v)
+            }
+            object.finish()
+        }
+    }
+}
+
+priv fn list_value(move items: Vec<std.json.Value>) -> std.json.Value {
+    let text = "[${std.text.join([v.encode() for v in items], ",")}]"
+    (try std.json.Value.parse(text)).ok() ?? .Null
+}
+
+/// Whether YAML reads `s` back as this same text without quotes.
+priv fn plain_safe(s: str) -> bool {
+    if s.is_empty() || !(std.text.is_ascii_alpha(s.byte(0)) || s.byte(0) == '_' || s.byte(0) >= 128) || s.ends_with(" ") { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b >= 128 || b == ' ' || b == '_' || b == '-' || b == '.' || b == '/') { return false }
+    }
+    // Other YAML readers treat these words as true, false or nothing.
+    !" true false null yes no on off y n ".contains(" ${std.text.lower(s)} ") && !s.contains("\u{2028}") && !s.contains("\u{2029}") && !s.contains("\u{85}") && !s.contains("\u{feff}")
+}
+
+priv fn yaml_word(s: str) -> str {
+    if plain_safe(s) { return s.clone() }
+    let quoted: std.json.Value = .Str { value: s.clone() }
+    quoted.encode().replace("\u{7f}", "\\x7F").replace("\u{85}", "\\N").replace("\u{2028}", "\\L").replace("\u{2029}", "\\P").replace("\u{feff}", "\\uFEFF")
+}
+
+priv fn yaml_flat(v: std.json.Value) -> Option<str> {
+    match v {
+        .Str { value } => .Some(yaml_word(value))
+        .List { .. } => if v.len() == 0 { .Some("[]") } else { .None }
+        .Object { .. } => if v.len() == 0 { .Some("{}") } else { .None }
+        _ => .Some(v.encode())
+    }
+}
+
+priv fn yaml_lines(v: std.json.Value, depth: u64, mut lines: Vec<str>) {
+    if yaml_flat(v) is .Some(word) {
+        lines.push("${indent(depth)}$word")
+        return
+    }
+    match v {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let name = yaml_word(keys[i])
+                if yaml_flat(values[i]) is .Some(word) { lines.push("${indent(depth)}$name: $word") }
+                else {
+                    lines.push("${indent(depth)}$name:")
+                    yaml_lines(values[i], depth + 1, mut lines)
+                }
+            }
+        }
+        .List { items } => {
+            for k in 0..items.len() {
+                let item: view std.json.Value = items[k]
+                if yaml_flat(item) is .Some(word) {
+                    lines.push("${indent(depth)}- $word")
+                    continue
+                }
+                let from = lines.len()
+                yaml_lines(item, depth + 1, mut lines)
+                if from < lines.len() {
+                    // Put the dash where the first line's last two spaces of indent were.
+                    let first = lines[from].clone()
+                    let lead = (depth + 1) * 2
+                    lines[from] = "${indent(depth)}- ${first[lead..first.len()]}"
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn yaml_json(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = a.get("text")
+    if a.get("direction") == "JSON to YAML" {
+        let .Ok(value) = try std.json.Value.parse(t) else { fail bad("text", "That is not valid JSON.") }
+        let lines: Vec<str> = []
+        yaml_lines(value, 0, mut lines)
+        return complete_blood_work.kit.text(std.text.join(lines, "\n"))
+    }
+    let doc = yaml_doc(t)?
+    let values: Vec<std.json.Value> = []
+    let left: u64 = 200000
+    for i in 0..doc.doc_count() {
+        if doc.doc_root(i) is .Some(root) { values.push(yaml_value(doc, root, 0, mut left)?) }
+    }
+    if values.is_empty() { return complete_blood_work.kit.text("null") }
+    let several = values.len() > 1
+    let whole = if several { list_value(move values) } else { values[0].clone() }
+    let out = complete_blood_work.kit.text(pretty_json(whole))
+    if several { out.note = "The file holds several documents, so they are listed together." }
+    out
+}
+
+// ---- SQL from tables
+
+priv struct Cell {
+    text: str
+    null: bool
+    /// What JSON said it was: "number", "bool" or "" for text.
+    was: str
+}
+
+priv struct Table {
+    names: Vec<str>
+    rows: Vec<Vec<Cell>>
+}
+
+priv fn csv_table(t: str) -> Table fails { complete_blood_work.kit.Problem } {
+    let data = std.bytes.of_str(t)
+    let first_line = t.lines()
+    let head = if first_line.is_empty() { "" } else { first_line[0].clone() }
+    let options = if head.contains("\t") { csv.Options.tsv() } else if head.contains(";") && !head.contains(",") { csv.Options { delimiter: ';' } } else { csv.Options.rfc4180() }
+    let cursor = csv.Cursor.new(csv.bom_len(data.view_of()), 1)
+    let record = csv.OwnedRecord.new()
+    let names: Vec<str> = []
+    let rows: Vec<Vec<Cell>> = []
+    loop {
+        let .Ok(next) = try cursor.next_record(data.view_of(), options, mut record) else { fail bad("text", "The CSV could not be read. Look for a quote that is never closed.") }
+        let .Some(_) = next else { break }
+        // A blank line reads as one empty field.
+        if record.len() == 0 || (record.len() == 1 && record.field(0).len == 0 && names.len() != 1) { continue }
+        let fields = [std.text.from_utf8_lossy(record.field(i)) for i in 0..record.len()]
+        if names.is_empty() { names = fields; continue }
+        if fields.len() > names.len() { fail bad("text", "Row ${rows.len() + 2} has more columns than the first line.") }
+        let cells: Vec<Cell> = []
+        for i in 0..names.len() {
+            let value = if i < fields.len() { fields[i].clone() } else { "" }
+            cells.push(Cell { null: value.is_empty(), text: value, was: "" })
+        }
+        rows.push(cells)
+        if rows.len() > 20000 { fail bad("text", "Please use 20,000 rows or fewer.") }
+    }
+    if names.is_empty() { fail bad("text", "Start with a line of column names.") }
+    Table { names, rows }
+}
+
+priv fn json_cell(v: std.json.Value) -> Cell {
+    match v {
+        .Null => Cell { text: "", null: true, was: "" }
+        .Bool { value } => Cell { text: "$value", null: false, was: "bool" }
+        .Number { value } => Cell { text: value.text.clone(), null: false, was: "number" }
+        .Str { value } => Cell { text: value.clone(), null: false, was: "string" }
+        _ => Cell { text: v.encode(), null: false, was: "string" }
+    }
+}
+
+priv fn json_table(t: str) -> Table fails { complete_blood_work.kit.Problem } {
+    let .Ok(value) = try std.json.Value.parse(t) else { fail bad("text", "That is not valid JSON.") }
+    let items: Vec<std.json.Value> = []
+    match value {
+        .List { items: found } => { for i in 0..found.len() { items.push(found[i].clone()) } }
+        .Object { .. } => items.push(value.clone())
+        _ => fail bad("text", "Give a list of objects, such as [{\"id\": 1}].")
+    }
+    if items.len() > 20000 { fail bad("text", "Please use 20,000 rows or fewer.") }
+    let names: Vec<str> = []
+    let known: Set<str> = Set.new()
+    for item in items {
+        let .Object { keys, .. } = item else { fail bad("text", "Every item in the list has to be an object.") }
+        for i in 0..keys.len() { if known.insert(keys[i].clone()) { names.push(keys[i].clone()) } }
+        if names.len() > 500 { fail bad("text", "There are more than 500 columns.") }
+    }
+    if names.is_empty() { fail bad("text", "There are no columns in this data.") }
+    let rows: Vec<Vec<Cell>> = []
+    for item in items {
+        rows.push([match item.get_view(n) {
+            .Some(v) => json_cell(v)
+            .None => Cell { text: "", null: true, was: "" }
+        } for n in names])
+    }
+    Table { names, rows }
+}
+
+priv fn digits_only(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    true
+}
+
+/// A number a database reads as written: no leading zeros (they would be lost), no spaces.
+priv fn sql_number(s: str) -> bool { s.len() <= 40 && json_number_text(s) && s.trim() == s }
+
+priv fn whole_number(s: str) -> bool {
+    let n: Option<i64> = try std.num.parse_i64(s)
+    sql_number(s) && n.is_some()
+}
+
+/// The SQL type that holds every value of a column.
+priv fn column_type(t: Table, column: u64) -> str {
+    let seen = false
+    let integers = true
+    let numbers = true
+    let booleans = true
+    for row in t.rows {
+        let c: view Cell = row[column]
+        if c.null { continue }
+        seen = true
+        let text_said = c.was == "string"
+        if c.was != "bool" { booleans = false }
+        if text_said || c.was == "bool" || !whole_number(c.text) { integers = false }
+        // Whole numbers too long for the database stay text.
+        if text_said || c.was == "bool" || !sql_number(c.text) || (!c.text.contains(".") && !c.text.contains("e") && !c.text.contains("E") && !whole_number(c.text)) { numbers = false }
+    }
+    if !seen { "TEXT" } else if booleans { "BOOLEAN" } else if integers { "BIGINT" } else if numbers { "NUMERIC" } else { "TEXT" }
+}
+
+priv fn sql_name(name: str, dialect: str) -> str {
+    if dialect == "MySQL" { "`${name.replace("`", "``")}`" }
+    else if dialect == "SQL Server" { "[${name.replace("]", "]]")}]" }
+    else { "\"${name.replace("\"", "\"\"")}\"" }
+}
+
+priv fn sql_string(s: str, dialect: str) -> str {
+    let body = if dialect == "MySQL" { s.replace("\\", "\\\\").replace("'", "''") } else { s.replace("'", "''") }
+    let ascii = true
+    for i in 0..s.len() { if s.byte(i) >= 128 { ascii = false } }
+    if dialect == "SQL Server" && !ascii { "N'$body'" } else { "'$body'" }
+}
+
+priv fn sql_value(c: Cell, kind: str, dialect: str) -> str {
+    if c.null { "NULL" }
+    else if kind == "BOOLEAN" { if dialect == "SQL Server" || dialect == "SQLite" { if c.text == "true" { "1" } else { "0" } } else { std.text.upper(c.text) } }
+    else if kind == "BIGINT" || kind == "NUMERIC" || c.was == "number" && sql_number(c.text) && kind == "" { c.text.clone() }
+    else { sql_string(c.text, dialect) }
+}
+
+priv fn sql_statements(t: Table, table: str, dialect: str, create: bool, batch: u64) -> str {
+    let kinds = [column_type(t, i) for i in 0..t.names.len()]
+    let name = std.text.join([sql_name(p, dialect) for p in std.text.split(table, ".")], ".")
+    let columns = std.text.join([sql_name(n, dialect) for n in t.names], ", ")
+    let out: Vec<str> = []
+    if create {
+        let lines: Vec<str> = []
+        for i in 0..t.names.len() {
+            let kind = kinds[i].clone()
+            if dialect == "SQL Server" {
+                kind = if kind == "TEXT" { "NVARCHAR(MAX)" } else if kind == "BOOLEAN" { "BIT" } else if kind == "NUMERIC" { "DECIMAL(38, 12)" } else { kind }
+            } else if dialect == "MySQL" && kind == "NUMERIC" { kind = "DECIMAL(65, 20)" }
+            else if dialect == "SQLite" { kind = if kind == "BOOLEAN" || kind == "BIGINT" { "INTEGER" } else { kind } }
+            lines.push("  ${sql_name(t.names[i], dialect)} $kind")
+        }
+        out.push("CREATE TABLE $name (\n${std.text.join(lines, ",\n")}\n);")
+    }
+    loop (at: u64 = 0) {
+        if at >= t.rows.len() { break }
+        let end = std.num.min(at + batch, t.rows.len())
+        let tuples: Vec<str> = []
+        for r in at..end {
+            let values = [sql_value(t.rows[r][i], kinds[i], dialect) for i in 0..t.names.len()]
+            tuples.push("  (${std.text.join(values, ", ")})")
+        }
+        out.push("INSERT INTO $name ($columns) VALUES\n${std.text.join(tuples, ",\n")};")
+        continue(end)
+    }
+    std.text.join(out, "\n\n")
+}
+
+priv fn sql_insert(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let t = a.get("text")
+    let from = a.get("from")
+    let start = t.trim()
+    let json = from == "JSON" || (from == "Either" && (start.starts_with("[") || start.starts_with("{")))
+    let data = if json { json_table(t)? } else { csv_table(t)? }
+    let dialect = a.get("dialect")
+    let most: i64 = if dialect == "SQL Server" { 1000 } else { 10000 }
+    let batch = a.whole("batch", 1, most)?
+    let table = a.get("table").trim().clone()
+    let out = complete_blood_work.kit.text(sql_statements(data, table, dialect, a.on("create"), batch.to_u64()))
+    out.answer = counted(data.rows.len(), "row", "rows")
+    out
+}
+
+priv fn sql_in(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let values: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for line in a.lines("text") {
+        let v = line.trim().clone()
+        if v.is_empty() || (a.on("unique") && !seen.insert(v.clone())) { continue }
+        values.push(v)
+    }
+    if values.is_empty() { fail bad("text", "Put at least one value in the list.") }
+    let numbers = true
+    for v in values { if !sql_number(v) { numbers = false } }
+    let how = a.get("quote")
+    let quote = how == "Always" || (how == "When not numbers" && !numbers)
+    let shown = [if quote { sql_string(v, "Standard") } else { v.clone() } for v in values]
+    let out = complete_blood_work.kit.text("IN (${std.text.join(shown, ", ")})")
+    out.answer = counted(values.len(), "value", "values")
+    if how == "Never" && !numbers { out.note = "Without quotes, words are read as column names." }
+    out
+}
+
+// ---- Made-up data
+
+priv const FIRST: str = "Ada Ben Carla Dev Elena Farid Grace Hiro Ines Jonas Kemi Liam Mara Nadia Omar Priya Quinn Rosa Sam Tariq Uma Victor Wren Ximena Yusuf Zoe"
+priv const LAST: str = "Abbott Baker Castillo Dubois Eriksen Fischer Garcia Hughes Ivanova Jensen Khan Larsen Moreno Nakamura Okafor Patel Quintero Rossi Silva Tanaka Usman Vargas Weber Xu Young Zhang"
+priv const CITY: str = "Lisbon Austin Nairobi Osaka Tallinn Quito Leeds Montreal Pune Bergen Cusco Adelaide Gdansk Tucson Ghent"
+priv const COUNTRY: str = "Portugal Kenya Japan Estonia Ecuador Canada India Norway Peru Australia Poland Belgium Mexico Ghana Chile"
+priv const COMPANY: str = "Birchwood Cobalt Lantern Meridian Harbor Juniper Quartz Redwood Sable Tidal Vantage Willow"
+priv const WORDS: str = "amber river quiet orbit maple signal copper meadow lunar harbor pixel cedar velvet summit breeze canvas"
+priv const PRODUCTS: str = "Lamp Chair Notebook Mug Backpack Keyboard Bottle Blanket Speaker Planter Clock Desk"
+
+priv fn pick(list: str, mut rng: std.rand.Rng) -> str {
+    let words = std.text.split_whitespace(list)
+    words[rng.below(words.len())].clone()
+}
+
+priv fn random_uuid(mut rng: std.rand.Rng) -> str {
+    let hex = ""
+    for i in 0..32 {
+        let d = if i == 12 { 4 } else if i == 16 { 8 + rng.below(4) } else { rng.below(16) }
+        if i == 8 || i == 12 || i == 16 || i == 20 { hex.push("-") }
+        hex.push("0123456789abcdef"[d..d + 1])
+    }
+    hex
+}
+
+/// One made-up value and what kind of JSON it is.
+priv fn made(kind: str, row: u64, mut rng: std.rand.Rng, first: str, last: str) -> Cell fails { complete_blood_work.kit.Problem } {
+    let text = ""
+    let was = "string"
+    let day = std.time.add_days(std.time.civil_from_days(19723), rng.below(1096).to_i64())
+    match kind {
+        "id" => { text = "${row + 1}"; was = "number" }
+        "uuid" => text = random_uuid(mut rng)
+        "name" => text = "$first $last"
+        "first" => text = first.clone()
+        "last" => text = last.clone()
+        "email" => text = "${std.text.lower(first)}.${std.text.lower(last)}${rng.below(100)}@example.com"
+        "username" => text = "${std.text.lower(first)}_${pick(WORDS, mut rng)}"
+        "phone" => text = "+1-202-555-01${two(rng.below(100))}"
+        "city" => text = pick(CITY, mut rng)
+        "country" => text = pick(COUNTRY, mut rng)
+        "company" => text = "${pick(COMPANY, mut rng)} ${pick("Labs Studio Works Group Foods", mut rng)}"
+        "date" => text = std.time.format_date(day)
+        "datetime" => text = "${std.time.format_date(day)}T${two(rng.below(24))}:${two(rng.below(60))}:${two(rng.below(60))}Z"
+        "bool" => { text = if rng.below(2) == 0 { "false" } else { "true" }; was = "bool" }
+        "price" => { text = "${1 + rng.below(500)}.${two(rng.below(100))}"; was = "number" }
+        "word" => text = pick(WORDS, mut rng)
+        "product" => text = "${pick(WORDS, mut rng)} ${std.text.lower(pick(PRODUCTS, mut rng))}"
+        "status" => text = pick("new paid shipped delivered returned", mut rng)
+        "sentence" => text = "The ${pick(WORDS, mut rng)} ${pick(WORDS, mut rng)} is near the ${pick(WORDS, mut rng)}."
+        _ => {
+            if !kind.starts_with("int") { fail bad("columns", "\"$kind\" is not a type this tool knows.") }
+            let tail = kind[3..kind.len()].clone()
+            let range = tail.replace("(", "").replace(")", "")
+            let low: u64 = 0
+            let high: u64 = 1000
+            if !range.is_empty() {
+                let ends = std.text.split(range, "-")
+                let a: Option<u64> = if ends.len() == 2 { try std.num.parse_u64(ends[0].trim()) } else { .None }
+                let b: Option<u64> = if ends.len() == 2 { try std.num.parse_u64(ends[1].trim()) } else { .None }
+                let .Some(from) = a else { fail bad("columns", "Write a number range like int(1-100).") }
+                let .Some(to) = b else { fail bad("columns", "Write a number range like int(1-100).") }
+                if to < from || to > 1000000000000 { fail bad("columns", "Write a number range like int(1-100).") }
+                low = from
+                high = to
+            }
+            text = "${low + rng.below(high - low + 1)}"
+            was = "number"
+        }
+    }
+    Cell { text, null: false, was }
+}
+
+priv fn mock_data(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let count = a.whole("rows", 1, 10000)?.to_u64()
+    let kind = a.get("kind")
+    let columns = if kind == "People" { "id:id, name:name, email:email, city:city, country:country, joined:date, active:bool" }
+        else if kind == "Orders" { "id:id, order_id:uuid, customer:name, item:product, quantity:int(1-9), price:price, status:status, ordered_at:datetime" }
+        else if kind == "Products" { "id:id, name:product, price:price, stock:int(0-500), supplier:company, available:bool" }
+        else { a.get("columns") }
+    let names: Vec<str> = []
+    let types: Vec<str> = []
+    for part in std.text.split(columns.replace("\n", ","), ",") {
+        if part.trim().is_empty() { continue }
+        let pair = std.text.split(part, ":")
+        if pair.len() != 2 || pair[0].trim().is_empty() || pair[1].trim().is_empty() { fail bad("columns", "Write each column as name:type, with commas between.") }
+        let name = pair[0].trim().clone()
+        if names.contains(name) { fail bad("columns", "Two columns are called $name.") }
+        names.push(name)
+        types.push(std.text.lower(pair[1].trim()))
+    }
+    if names.is_empty() || names.len() > 50 { fail bad("columns", "Give from 1 to 50 columns.") }
+    let seed: u64 = 0
+    if a.get("seed").trim().is_empty() {
+        let .Ok(n) = try std.rand.below(std.rand.Bound(std.u64.MAX)) else { fail no_random() }
+        seed = n
+    } else {
+        seed = a.whole("seed", 0, 1000000000000)?.to_u64()
+    }
+    let rng = std.rand.seeded(seed)
+    let rows: Vec<Vec<Cell>> = []
+    for r in 0..count {
+        let first = pick(FIRST, mut rng)
+        let last = pick(LAST, mut rng)
+        let cells: Vec<Cell> = []
+        for t in types { cells.push(made(t, r, mut rng, first, last)?) }
+        rows.push(cells)
+    }
+    let table = Table { names, rows }
+    let out = complete_blood_work.kit.text(written(table, a.get("format")))
+    out.answer = counted(count, "row", "rows")
+    out
+}
+
+priv fn json_string(s: str) -> str {
+    let v: std.json.Value = .Str { value: s.clone() }
+    v.encode()
+}
+
+priv fn csv_field(s: str) -> str {
+    if s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r") { "\"${s.replace("\"", "\"\"")}\"" } else { s.clone() }
+}
+
+priv fn written(t: Table, format: str) -> str {
+    if format == "CSV" {
+        let lines: Vec<str> = []
+        lines.push(std.text.join([csv_field(n) for n in t.names], ","))
+        for row in t.rows { lines.push(std.text.join([csv_field(c.text) for c in row], ",")) }
+        return std.text.join(lines, "\n")
+    }
+    if format == "SQL" { return sql_statements(t, "test_data", "PostgreSQL", true, 100) }
+    let records: Vec<str> = []
+    for row in t.rows {
+        let fields: Vec<str> = []
+        for i in 0..t.names.len() {
+            let c: view Cell = row[i]
+            fields.push("    ${json_string(t.names[i])}: ${if c.was == "string" { json_string(c.text) } else { c.text.clone() }}")
+        }
+        records.push("  {\n${std.text.join(fields, ",\n")}\n  }")
+    }
+    let list = "[\n${std.text.join(records, ",\n")}\n]"
+    if format == "JSON" { return list }
+    let types: Vec<str> = []
+    for i in 0..t.names.len() {
+        let was = if t.rows.is_empty() { "string" } else { t.rows[0][i].was.clone() }
+        let kind = if was == "number" { "number" } else if was == "bool" { "boolean" } else { "string" }
+        types.push("  ${json_string(t.names[i])}: $kind;")
+    }
+    "export interface Row {\n${std.text.join(types, "\n")}\n}\n\nexport const rows: Row[] = $list;"
+}

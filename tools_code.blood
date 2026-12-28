@@ -6,6 +6,7 @@ pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
     for s in token_specs() { out.push(s.clone()) }
     for s in regex_specs() { out.push(s.clone()) }
     for s in format_specs() { out.push(s.clone()) }
+    for s in data_specs() { out.push(s.clone()) }
     out
 }
 
@@ -44,6 +45,11 @@ priv fn work(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.ki
         "html-minify" => html(a, true)?
         "css-format" => css(a, false)?
         "css-minify" => css(a, true)?
+        "yaml-format" => yaml_format(a)?
+        "yaml-json" => yaml_json(a)?
+        "sql-insert" => sql_insert(a)?
+        "sql-in" => sql_in(a)?
+        "mock-data" => mock_data(a)?
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }
