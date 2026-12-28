@@ -147,19 +147,24 @@ static CVPixelBufferRef new_buffer(CVPixelBufferPoolRef *pool, int w, int h, OST
     return b;
 }
 
-// Feeds one writer input until `next` says there is no more.
-static void pump(dispatch_group_t group, AVAssetWriterInput *input, BOOL (^next)(void)) {
+// Feeds one writer input until `next` says there is no more. The block returned waits for whatever the
+// feed is doing and ends it, so that what `next` uses can be released. `over` is only touched on its queue.
+static dispatch_block_t pump(dispatch_group_t group, AVAssetWriter *writer, AVAssetWriterInput *input, BOOL (^next)(void)) {
     dispatch_group_enter(group);
+    dispatch_queue_t queue = dispatch_queue_create("cbw.kit.video", DISPATCH_QUEUE_SERIAL);
     __block BOOL over = NO;
-    [input requestMediaDataWhenReadyOnQueue:dispatch_queue_create("cbw.kit.video", DISPATCH_QUEUE_SERIAL) usingBlock:^{
+    dispatch_block_t end = ^{
+        if (over) return;
+        over = YES;
+        if (writer.status == AVAssetWriterStatusWriting) [input markAsFinished];
+        dispatch_group_leave(group);
+    };
+    [input requestMediaDataWhenReadyOnQueue:queue usingBlock:^{
         while (!over && input.readyForMoreMediaData) @autoreleasepool {
-            if (!next()) {
-                over = YES;
-                [input markAsFinished];
-                dispatch_group_leave(group);
-            }
+            if (writer.status != AVAssetWriterStatusWriting || !next()) end();
         }
     }];
+    return ^{ dispatch_sync(queue, end); };
 }
 
 static NSDictionary *pcm_settings(double rate, int channels) {
@@ -355,7 +360,8 @@ static BOOL encode(CbwPlan *plan, NSString *temp, NSString **why) {
     if (!open_clip()) { *why = @"The pictures of this video cannot be read."; return NO; }
 
     dispatch_group_t group = dispatch_group_create();
-    pump(group, video, ^BOOL {
+    NSMutableArray<dispatch_block_t> *stops = [NSMutableArray array];
+    [stops addObject:pump(group, writer, video, ^BOOL {
         CMSampleBufferRef s = NULL;
         while (!(s = [frames copyNextSampleBuffer]) || !CMSampleBufferGetImageBuffer(s)) {
             if (s) { CFRelease(s); continue; }
@@ -414,22 +420,24 @@ static BOOL encode(CbwPlan *plan, NSString *temp, NSString **why) {
         last = pts;
         cbw_kit_progress(0.98 * secs(CMTimeSubtract(pts, start)) / MAX(0.001, secs(length)));
         return ok;
-    });
+    })];
     for (NSUInteger i = 0; i < ears.count; i++) {
         AVAssetWriterInput *ear = ears[i];
         AVAssetReaderOutput *out = sounds[i];
-        pump(group, ear, ^BOOL {
+        [stops addObject:pump(group, writer, ear, ^BOOL {
             CMSampleBufferRef s = [out copyNextSampleBuffer];
             if (!s) return NO;
             BOOL ok = !CMSampleBufferGetNumSamples(s) || [ear appendSampleBuffer:s];
             CFRelease(s);
             return ok;
-        });
+        })];
     }
     // A writer that fails may never ask for more, so this also watches it.
     while (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10))) {
         if (writer.status == AVAssetWriterStatusFailed) break;
     }
+    // A feed may still be running on its queue: nothing below may be released until all of them have ended.
+    for (dispatch_block_t stop in stops) stop();
     for (AVAssetReader *reader in readers) if (reader.status == AVAssetReaderStatusFailed) broke = YES;
     if (sized) CVPixelBufferPoolRelease(sized);
     if (turned) CVPixelBufferPoolRelease(turned);
@@ -439,7 +447,7 @@ static BOOL encode(CbwPlan *plan, NSString *temp, NSString **why) {
     if (broke || writer.status != AVAssetWriterStatusWriting) {
         *why = broke ? @"Part of this video could not be read. It may be damaged."
                      : [NSString stringWithFormat:@"The video could not be saved. %@", writer.error.localizedDescription ?: @"Check that the disk is not full."];
-        [writer cancelWriting];
+        if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
         return NO;
     }
     [writer endSessionAtSourceTime:end];
