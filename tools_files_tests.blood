@@ -1,0 +1,35 @@
+namespace complete_blood_work.tools.files
+
+priv fn renamed(paths: [str], r: Renaming) -> str {
+    let dates: Vec<str> = ["2026-01-02", "2025-12-31"]
+    match try new_names(paths, dates, r) { .Ok(n) => std.text.join(n, "|"), .Err(e) => "error" }
+}
+
+test "new names keep the ending and follow the pattern" {
+    let two: Vec<str> = ["/a/trip/My_Photo one.JPG", "/a/trip/.env"]
+    assert renamed(two, Renaming { how: "Pattern", pattern: "{folder} {n} {date}", start: 9 }) == "trip 09 2026-01-02.JPG|trip 10 2025-12-31"
+    assert renamed(two, Renaming { how: "Replace", find: " ", with: "_" }) == "My_Photo_one.JPG|.env"
+    assert renamed(two, Renaming { how: "Add", before: "x ", after: " y" }) == "x My_Photo one y.JPG|x .env y"
+    assert renamed(two, Renaming { how: "Tidy" }) == "my-photo-one.jpg|.env"
+    assert renamed(two, Renaming { how: "Date" }) == "2026-01-02 My_Photo one.JPG|2025-12-31 .env"
+}
+
+test "a file's own name is never read as part of the pattern, and cannot leave the folder" {
+    let odd: Vec<str> = ["/a/{n}.txt"]
+    assert renamed(odd, Renaming { how: "Pattern", pattern: "{name} {n}" }) == "{n} 01.txt"
+    assert renamed(odd, Renaming { how: "Pattern", pattern: "../../{name}" }) == "..-..-{n}.txt"
+    assert renamed(odd, Renaming { how: "Pattern", pattern: " " }) == "error"
+}
+
+test "two files never get the same new name" {
+    let two: Vec<str> = ["/a/one.txt", "/b/TWO.txt"]
+    assert renamed(two, Renaming { how: "Pattern", pattern: "Same" }) == "Same.txt|Same 2.txt"
+}
+
+test "search bytes are read and packed the way the Mac side expects" {
+    let .Some(bytes) = needle("0x89 50,4E") else { assert false; return }
+    assert bytes.len() == 3 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e
+    assert needle("0x8") == .None && needle("0xzz") == .None
+    // RFC 4648, section 10.
+    assert base64(std.bytes.of_str("f").view_of()) == "Zg==" && base64(std.bytes.of_str("fo").view_of()) == "Zm8=" && base64(std.bytes.of_str("foobar").view_of()) == "Zm9vYmFy"
+}

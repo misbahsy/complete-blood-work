@@ -1,0 +1,151 @@
+namespace complete_blood_work.tools.data
+
+/// Runs a tool the way the command line does, as far as it needs no Mac job.
+priv fn use(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let all = specs()
+    for s in all {
+        if s.id != id { continue }
+        let a = complete_blood_work.kit.prepare(s, given)?
+        let run_as = if s.of.is_empty() { s.id.clone() } else { s.of.clone() }
+        return match run_as {
+            "csv-summary" | "csv-clean" | "csv-duplicates" | "csv-validate" | "csv-to-json" | "json-to-csv" => made(run_as, a, a.get("text"))?.out
+            _ => pure(run_as, a)?
+        }
+    }
+    fail complete_blood_work.kit.problem("no such tool")
+}
+
+priv fn said(id: str, given: [(str, str)]) -> str {
+    match try use(id, given) { .Ok(o) => o.text.clone(), .Err(e) => "error: ${e.message}" }
+}
+
+priv fn headline(id: str, given: [(str, str)]) -> str {
+    match try use(id, given) { .Ok(o) => o.answer.clone(), .Err(e) => "error: ${e.message}" }
+}
+
+priv fn row(id: str, given: [(str, str)], label: str) -> str {
+    match try use(id, given) {
+        .Ok(o) => {
+            for r in o.rows { if r.label == label { return r.value.clone() } }
+            "missing"
+        }
+        .Err(e) => "error: ${e.message}"
+    }
+}
+
+test "every data tool shows something when it is opened" {
+    let bad: Vec<str> = []
+    for s in specs() {
+        match try use(s.id, []) {
+            .Ok(o) => if o.answer.is_empty() && o.text.is_empty() && o.rows.is_empty() { bad.push("${s.id}: nothing") }
+            .Err(e) => bad.push("${s.id}: ${e.message}")
+        }
+    }
+    assert std.text.join(bad, "\n") == ""
+}
+
+test "quoted commas, line breaks, a BOM, other separators and ragged rows are read" {
+    let messy = "\u{feff}name;note\r\n\"Ana; A.\";\"two\nlines\"\r\n\"say \"\"hi\"\"\"\r\n"
+    assert said("csv-delimiter", [("text", messy), ("to", "Comma")]) == "name,note\nAna; A.,\"two\nlines\"\n\"say \"\"hi\"\"\"\n"
+    assert detect("a\tb\n1,5\t2") == '\t' && detect("a|b|c\n1|2|3") == '|' && detect("one column\nonly") == ','
+    assert said("csv-format", [("text", "a,b\n\"c")]).starts_with("error: Line 2 opens a quote")
+    assert headline("csv-validate", [("text", "a,a\n1\n")]) == "2 problems"
+    assert said("csv-clean", [("text", "  ")]).starts_with("error:")
+}
+
+test "numbers in cells are read as people write them" {
+    assert read_number("$1,234.50") == .Some(1234.5) && read_number("(12)") == .Some(-12.0) && read_number("1.234,5", true) == .Some(1234.5)
+    assert read_number("12,34") == .None && read_number("inf") == .None && read_number("nan") == .None && read_number("1.2.3") == .None && read_number("") == .None
+}
+
+test "totals add up, and semicolon files use a decimal comma" {
+    assert said("csv-totals", [("text", "n;v\na;1.200,50\nb;3\na;0,50\nb;n/a"), ("group", "n"), ("value", "v")]) == "n;total;count;average\na;1201;2;600.5\nb;3;1;3\n"
+    assert said("csv-sort", [("text", "v\n10\n9\n\n100"), ("column", "v")]) == "v\n9\n10\n100\n"
+}
+
+test "cleaning, duplicates and matching tables" {
+    assert said("csv-clean", [("text", "a,b\n x ,y\nx,y\n,\n")]) == "a,b\nx,y\n"
+    assert headline("csv-duplicates", [("text", "a,b\n1,\"2,3\"\n\"1,2\",3\n")]) == "No repeated rows"
+    assert said("csv-join", [("text", "id,a\n1,x\n2,y"), ("other", "b,id\nz,2"), ("column", "id"), ("keep", "Only matching rows")]) == "id,a,b\n2,y,z\n"
+    assert headline("csv-compare", [("text", "id,v\n1,a\n2,b"), ("other", "id,v\n2,b\n1,a")]) == "The tables hold the same rows"
+    assert said("csv-to-json", [("text", "id,code\n9007199254740993,007")]) == "[\n  {\n    \"id\": 9007199254740993,\n    \"code\": \"007\"\n  }\n]"
+    assert said("csv-split-column", [("text", "n\na b c\nd"), ("column", "1")]) == "n 1,n 2,n 3\na,b,c\nd,,\n"
+}
+
+test "JSON keeps the order of names and every digit" {
+    let long = "{\"z\":1.10,\"a\":123456789012345678901234567890123456789}"
+    assert said("json-minify", [("text", long.clone())]) == long
+    assert said("json-sort-keys", [("text", "{\"b\":{\"d\":1,\"c\":2},\"a\":[]}"), ("indent", "One line")]) == "{\"a\":[],\"b\":{\"c\":2,\"d\":1}}"
+}
+
+test "JSON mistakes say where they are" {
+    assert said("json-format", [("text", "{\n  \"a\": 1,\n}")]) == "error: Line 2, column 9: There is a comma after the last item. Remove it."
+    assert said("json-format", [("text", "{\"é\": 'x'}")]) == "error: Line 1, column 7: Use double quotes, not single quotes."
+    assert said("json-format", [("text", "[1")]).starts_with("error: Line 1, column 3: The JSON ends too early")
+}
+
+test "comparing JSON ignores the order of names and how a number is written" {
+    assert headline("json-diff", [("text", "{\"a\":1.0,\"b\":100}"), ("other", "{\"b\":1e2,\"a\":1}")]) == "They hold the same data"
+    assert said("json-diff", [("text", "9007199254740993"), ("other", "9007199254740992")]) == "Changed (top): 9007199254740993 became 9007199254740992"
+    assert exact_number("-0.0") == "0" && exact_number("0.0120") == exact_number("1.2E-2")
+}
+
+test "paths pick values out of JSON" {
+    let doc = "{\"a\":[{\"n\":1},{\"n\":2},{\"n\":3}],\"x y\":{\"n\":4}}"
+    assert said("json-query", [("text", doc.clone()), ("path", "$.a[-1].n")]) == "3"
+    assert said("json-query", [("text", doc.clone()), ("path", "a[0:2].n")]) == "[\n  1,\n  2\n]"
+    assert headline("json-query", [("text", doc.clone()), ("path", "$..n")]) == "4 matches"
+    assert said("json-query", [("text", doc.clone()), ("path", "$['x y'].n")]) == "4"
+    assert headline("json-query", [("text", doc.clone()), ("path", "$.nothing")]) == "0 matches"
+    assert said("json-query", [("text", doc.clone()), ("path", "$.a[")]).starts_with("error:")
+}
+
+test "flat names go back to the same JSON" {
+    let nested = "{\"a.b\":{\"c\":[1,[2,{}]],\"d\":[]},\"e\":null}"
+    let flat = said("json-flatten", [("text", nested.clone())])
+    assert said("json-format", [("text", said("json-unflatten", [("text", flat)])), ("indent", "One line")]) == nested
+    assert said("json-unflatten", [("text", "{\"a\":1,\"a.b\":2}")]).starts_with("error: Two names disagree")
+}
+
+test "types and schemas notice what is missing from some items" {
+    let list = "[{\"a\":1,\"b-c\":null},{\"a\":2.5}]"
+    assert said("json-to-typescript", [("text", list.clone()), ("name", "item")]) == "export type Item = ItemItem[];\n\nexport interface ItemItem {\n  a: number;\n  \"b-c\"?: null;\n}"
+    let schema = said("json-schema", [("text", list.clone())])
+    assert schema.contains("\"required\": [\n      \"a\"\n    ]") && schema.contains("\"type\": \"number\"")
+}
+
+test "JSON becomes a table" {
+    assert said("json-to-csv", [("text", "{\"results\":[{\"a\":{\"b\":1},\"t\":[1,2]},{\"c\":\"x,y\"}]}")]) == "a.b,t,c\n1,\"[1,2]\",\n,,\"x,y\"\n"
+}
+
+test "YAML and JSON go back and forth" {
+    let json = "{\"id\":9007199254740993,\"no\":\"no\",\"t\":\"a: b # c\",\"n\":\"12\",\"e\":{},\"l\":[[1],{\"a\":null}],\"m\":\"x\\ny\"}"
+    let yaml = said("json-to-yaml", [("text", json.clone())])
+    assert said("json-format", [("text", said("yaml-to-json", [("text", yaml)])), ("indent", "One line")]) == json
+    assert said("yaml-to-json", [("text", "a: &x [1, 0x1F]\nb: *x")]) == "{\n  \"a\": [\n    1,\n    31\n  ],\n  \"b\": [\n    1,\n    31\n  ]\n}"
+    assert said("yaml-to-json", [("text", "a: [1")]).starts_with("error: Line 1")
+}
+
+test "a YAML that multiplies itself is refused" {
+    let bomb = "a: &a [x,x,x,x,x,x,x,x,x,x]\nb: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\nc: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b,*b]\nd: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c,*c]\ne: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d,*d]\nf: [*e,*e,*e,*e,*e,*e,*e,*e,*e,*e]"
+    assert said("yaml-to-json", [("text", bomb)]).starts_with("error:")
+}
+
+test "statistics match Python's statistics module" {
+    let n: [(str, str); 1] = [("numbers", "12 15 11 19 15 22 14 48")]
+    assert headline("statistics", n) == "Mean 19.5"
+    assert row("statistics", n, "Median") == "15" && row("statistics", n, "Mode") == "15 (2 times)"
+    assert row("statistics", n, "Sample standard deviation") == "12.059377" && row("statistics", n, "Population standard deviation") == "11.280514"
+    assert row("statistics", n, "Quartiles (25%, 75%)") == "13.5 and 19.75" && row("statistics", n, "Unusual values") == "48"
+    assert row("percentiles", n, "P95") == "38.9" && row("percentiles", n, "P99") == "46.18"
+    assert row("standard-deviation", n, "Sample variance") == "145.428571"
+    assert row("standard-deviation", [("numbers", "5")], "Sample standard deviation (n - 1)") == "needs two numbers"
+}
+
+test "commas in a list of numbers are read sensibly" {
+    assert read_numbers("1,2,3").values.len() == 3 && read_numbers("100,200").values.len() == 2
+    assert read_numbers("1, 2, 3").values.len() == 3
+    let grouped = read_numbers("1,200 3,400.5 7")
+    assert grouped.thousands && grouped.values.len() == 3 && grouped.values[0] == 1200.0
+    assert read_numbers("4 x 5").skipped.len() == 1
+}
