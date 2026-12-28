@@ -104,6 +104,7 @@ test "a locked file asks for its password, which never travels in a job" {
     assert s.pdfs.locks[0].wrong && !s.pdfs.locks[0].trying
     open(mut s, file(7, "secret.pdf", 2, false))
     assert s.pdfs.locks.is_empty() && s.pdfs.doc.pages.len() == 2 && s.pdfs.secured.contains(7)
+    assert loses_password(s) && !loses_password(with_pages(2))
 }
 
 test "saving asks for what was chosen" {

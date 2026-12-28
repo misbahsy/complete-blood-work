@@ -1121,6 +1121,12 @@ priv fn status_line(s: State) -> str {
     if at.is_empty() { "$pages. Click to select, drag to reorder." } else { "${at.len()} of $pages selected." }
 }
 
+/// Whether a page here came out of a file that needed a password, which a plain save leaves off.
+pub fn loses_password(s: State) -> bool {
+    for p in s.pdfs.doc.pages { if s.pdfs.secured.contains(p.source) { return true } }
+    false
+}
+
 priv fn grid_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let small = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
     let none = s.pdfs.doc.picked.is_empty()
@@ -1147,6 +1153,9 @@ priv fn grid_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         if !s.pdfs.saving.is_empty() {
             v.spacer("gap", .Fill, .Fixed(1.0))
             small_button(s, "stop", "Cancel", mut v, .Pdfs(.Cancel))
+        } else if s.pdfs.panel == .Closed && loses_password(s) {
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            v.text("open", "Saved files will have no password.", ink(mut v, t.text, 12.0, ui.FACE_MEDIUM))
         }
     }
     if s.pdfs.panel == .Closed {
@@ -1327,7 +1336,7 @@ priv fn panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
             let off = !s.pdfs.saving.is_empty() || (s.pdfs.panel == .Password && !passwords_match(s))
             ui.kit.button(mut v, "go", go.clone(), ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: off }, theme(s), .Pdfs(.Go))
             small_button(s, "close", "Close", mut v, .Pdfs(.Open(.Closed)))
-            if s.pdfs.secured.len() > 0 && s.pdfs.panel != .Password {
+            if s.pdfs.panel != .Password && loses_password(s) {
                 v.text("open", "The new files will have no password.", small)
             }
         }
