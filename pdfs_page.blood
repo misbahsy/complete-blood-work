@@ -31,7 +31,8 @@ pub struct Thumb { pub image: ui.ImageId, pub w: f32, pub h: f32 }
 @derive(Copy, Eq, Show)
 pub enum Use { Grid(u64), View(u64), Pad }
 
-pub struct Lock { pub source: u64, pub name: str, pub restricted: bool = false, pub wrong: bool = false, pub trying: bool = false }
+/// A file waiting for a password. `half` is when the one given opens it but does not allow changes.
+pub struct Lock { pub source: u64, pub name: str, pub restricted: bool = false, pub wrong: bool = false, pub trying: bool = false, pub half: bool = false }
 
 @derive(Copy, Eq, Show)
 pub enum Panel { Closed, Split, Smaller, Password, Pictures }
@@ -316,26 +317,37 @@ pub fn size_text(bytes: u64) -> str {
     if bytes < 950_000 { "${std.num.max<u64>(1, (bytes + 500) / 1000)} KB" } else { "${tenths / 10}.${tenths % 10} MB" }
 }
 
-priv fn open_error(name: str, why: str) -> str {
+/// Short enough for the one line under the grid.
+priv fn open_error(name: str, why: str, others: u64) -> str {
+    if others > 0 { return "${others + 1} files could not be opened. They may be damaged, or not PDFs or pictures." }
+    let name = short(name, 28)
     match why {
         "missing" => "“$name” was not found."
-        "picture" => "“$name” could not be opened as a picture. It may be damaged."
-        _ => "“$name” could not be opened. It is damaged, or it is not a PDF or a picture."
+        "picture" => "“$name” could not be opened. The picture may be damaged."
+        _ => "“$name” could not be opened. It may be damaged, or not a PDF."
     }
 }
 
 priv fn opened(mut s: State, files: Vec<Opened>, mut cmds: ui.Cmds<Msg>) {
     let before = s.pdfs.doc.pages.len()
     let remembered = false
-    let problems: Vec<str> = []
+    let bad: u64 = 0
+    let first_bad = ""
+    let why = ""
     for f in files {
         let at: Option<u64> = .None
         for i in 0..s.pdfs.locks.len() { if s.pdfs.locks[i].source == f.id && f.id != 0 { at = .Some(i) } }
         if !f.error.is_empty() {
-            problems.push(open_error(f.name, f.error))
+            if bad == 0 {
+                first_bad = f.name.clone()
+                why = f.error.clone()
+            }
+            bad += 1
         } else if f.locked {
             if at is .Some(i) {
                 s.pdfs.locks[i].wrong = f.wrong
+                s.pdfs.locks[i].restricted = f.restricted
+                s.pdfs.locks[i].half = !f.wrong && f.restricted
                 s.pdfs.locks[i].trying = false
             } else {
                 s.pdfs.locks.push(Lock { source: f.id, name: f.name.clone(), restricted: f.restricted })
@@ -353,7 +365,7 @@ priv fn opened(mut s: State, files: Vec<Opened>, mut cmds: ui.Cmds<Msg>) {
             s.pdfs.doc.add(f.id, f.sizes)
         }
     }
-    s.pdfs.status = std.text.join(problems, " ")
+    s.pdfs.status = if bad == 0 { "" } else { open_error(first_bad, why, bad - 1) }
     if s.pdfs.doc.pages.len() > before {
         // Show where the new pages went.
         s.pdfs.top = before / grid_of(s).cols
@@ -370,16 +382,16 @@ priv fn opened(mut s: State, files: Vec<Opened>, mut cmds: ui.Cmds<Msg>) {
 priv fn saved_text(s: State, r: Report) -> str {
     match r.kind {
         "saved" => match s.pdfs.saving {
-            "split" => "Saved ${r.count} ${if r.count == 1 { "file" } else { "files" }} in the “${r.name}” folder."
-            "images" => "Saved ${r.count} ${if r.count == 1 { "picture" } else { "pictures" }} in the “${r.name}” folder."
-            "smaller" => "Saved “${r.name}”: ${size_text(r.before)} is now ${size_text(r.after)}."
-            "locked" => "Saved “${r.name}” with your password. Keep it safe: it cannot be recovered."
-            _ => "Saved “${r.name}”."
+            "split" => "Saved ${r.count} ${if r.count == 1 { "file" } else { "files" }} in the “${short(r.name, 36)}” folder."
+            "images" => "Saved ${r.count} ${if r.count == 1 { "picture" } else { "pictures" }} in the “${short(r.name, 32)}” folder."
+            "smaller" => "Saved “${short(r.name, 36)}”: ${size_text(r.before)} is now ${size_text(r.after)}."
+            "locked" => "Saved “${short(r.name, 24)}” with your password. It cannot be recovered."
+            _ => "Saved “${short(r.name, 56)}”."
         }
-        "not_smaller" => "This did not get smaller, so nothing was saved. It is already compact at this setting."
+        "not_smaller" => "This did not get smaller, so nothing was saved."
         "cancelled" => "Cancelled. Nothing was saved."
         _ => if r.problem == "write" {
-            "It could not be saved there. Check that the folder allows saving and the disk has room."
+            "Could not save there. Try another folder, or free some disk space."
         } else {
             "A page could not be read, so nothing was saved."
         }
@@ -387,7 +399,14 @@ priv fn saved_text(s: State, r: Report) -> str {
 }
 
 priv fn report(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
-    let .Ok(r) = try std.json.decode<Report>(text) else { return }
+    let .Ok(r) = try std.json.decode<Report>(text) else {
+        // Never stay stuck on "Opening…" or "Saving…".
+        s.pdfs.opening = 0
+        s.pdfs.saving = ""
+        for i in 0..s.pdfs.locks.len() { s.pdfs.locks[i].trying = false }
+        s.pdfs.status = "Something went wrong. Please try again."
+        return
+    }
     if r.kind == "opened" {
         if s.pdfs.opening > 0 { s.pdfs.opening -= 1 }
         opened(mut s, r.files.clone(), mut cmds)
@@ -502,6 +521,7 @@ priv fn start_over(mut s: State) {
     close_view(mut s)
     close_pad(mut s)
     close_panel(mut s)
+    wipe(mut s.pdfs.secret)
     let kept = std.mem.replace(mut s.pdfs.signature, .None)
     // Ids go on counting, so a drawing still on its way cannot be taken for a new one.
     let doc = s.pdfs.doc.fresh()
@@ -630,6 +650,7 @@ priv fn update_grid(mut s: State, move msg: PdfMsg, mut cmds: ui.Cmds<Msg>) {
         .Unlock => if !s.pdfs.locks.is_empty() && !s.pdfs.secret.is_empty() && !s.pdfs.locks[0].trying {
             s.pdfs.locks[0].trying = true
             s.pdfs.locks[0].wrong = false
+            s.pdfs.locks[0].half = false
             s.pdfs.opening += 1
             s.todo.pdfs.push(.Unlock(s.pdfs.locks[0].source))
         }
@@ -1044,7 +1065,7 @@ priv fn lock_card(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         v.row("actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
             ui.kit.button(mut v, "open", "Open", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: s.pdfs.secret.is_empty() || lock.trying }, theme(s), .Pdfs(.Unlock))
             small_button(s, "skip", "Leave this file out", mut v, .Pdfs(.Skip))
-            v.text("wrong", if lock.trying { "Checking…" } else if lock.wrong { "That password did not work. Try again." } else { "" }, bad)
+            v.text("wrong", if lock.trying { "Checking…" } else if lock.wrong { "That password did not work. Try again." } else if lock.half { "That one only opens it for reading." } else { "" }, bad)
             v.describe_live_polite()
         }
     }
@@ -1094,7 +1115,7 @@ priv fn status_line(s: State) -> str {
     let at = s.pdfs.doc.picked_at()
     if at.len() == 1 {
         let name = s.pdfs.names.lookup(s.pdfs.doc.pages[at[0]].source) ?? ""
-        return "Page ${at[0] + 1} of $count, from ${short(name, 40)}. Double-click to look closer."
+        return "Page ${at[0] + 1} of $count, from ${short(name, 24)}. Double-click to look closer."
     }
     let pages = if count == 1 { "1 page" } else { "$count pages" }
     if at.is_empty() { "$pages. Click to select, drag to reorder." } else { "${at.len()} of $pages selected." }

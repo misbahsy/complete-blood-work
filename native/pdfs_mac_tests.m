@@ -53,7 +53,17 @@ static NSString *make_scan(void) {
     for (int i = 0; i < 40000; i++) CGContextFillRect(b, CGRectMake(random() % w, random() % h, 2, 2));
     CGContextSetRGBFillColor(b, 0, 0, 0, 1);
     for (int i = 0; i < 50; i++) words(b, [NSString stringWithFormat:@"Scanned line %d of an invoice, total 1234.56", i], 150, h - 200 - i * 60, 36);
-    CGImageRef image = CGBitmapContextCreateImage(b);
+    // Scanners write JPEG, so the sheet goes into the PDF as one.
+    CGImageRef raw = CGBitmapContextCreateImage(b);
+    NSMutableData *jpeg = [NSMutableData data];
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)jpeg, (__bridge CFStringRef)UTTypeJPEG.identifier, 1, NULL);
+    CGImageDestinationAddImage(to, raw, (__bridge CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality: @0.85});
+    CHECK(CGImageDestinationFinalize(to));
+    CFRelease(to);
+    CGImageSourceRef reader = CGImageSourceCreateWithData((__bridge CFDataRef)jpeg, NULL);
+    CGImageRef image = CGImageSourceCreateImageAtIndex(reader, 0, NULL);
+    CFRelease(reader);
+    CGImageRelease(raw);
     NSString *path = at(@"scan.pdf");
     CGRect media = CGRectMake(0, 0, 612, 792);
     CGContextRef c = CGPDFContextCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], &media, NULL);
@@ -306,6 +316,28 @@ int main(int argc, char **argv) {
             CHECK(ink && rgb(p, w, 300, 250) == 0xffffff);
         }
 
+        // The changed pixels are inside the box the app outlines, on every turn, and keep their shape.
+        for (NSDictionary *file in @[fa, fodd]) for (int turn = 0; turn < 4; turn++) for (int made = 0; made < 4; made++) @autoreleasepool {
+            double pw = [file[@"sizes"][0] doubleValue], ph = [file[@"sizes"][1] doubleValue], cx = 150, cy = 100, mw = 120, mh = 40;
+            size_t w = 0, h = 0, w2 = 0, h2 = 0;
+            NSData *with = preview(spec(file[@"id"], 0, turn, @[mark(@"draw", cx, cy, mw, mh, made, @"")]), &w, &h, 800);
+            NSData *without = preview(spec(file[@"id"], 0, turn, @[]), &w2, &h2, 800);
+            // Page.to_view and Page.box_of in pdfs.blood.
+            double x = turn == 1 ? ph - cy : turn == 2 ? pw - cx : turn == 3 ? cy : cx;
+            double y = turn == 1 ? cx : turn == 2 ? ph - cy : turn == 3 ? pw - cx : cy;
+            double bw = (turn + 4 - made) % 2 ? mh : mw, bh = (turn + 4 - made) % 2 ? mw : mh;
+            double k = (double)w / (turn % 2 ? ph : pw);
+            double l = 1e9, t = 1e9, r2 = 0, b2 = 0;
+            const uint8_t *p = with.bytes, *q = without.bytes;
+            for (size_t j = 0; j < h; j++) for (size_t i = 0; i < w; i++) {
+                size_t at4 = (j * w + i) * 4;
+                if (abs(p[at4] - q[at4]) < 60 && abs(p[at4 + 1] - q[at4 + 1]) < 60) continue;
+                l = MIN(l, i); t = MIN(t, j); r2 = MAX(r2, i); b2 = MAX(b2, j);
+            }
+            CHECK(l >= (x - bw / 2) * k - 4 && r2 <= (x + bw / 2) * k + 4 && t >= (y - bh / 2) * k - 4 && b2 <= (y + bh / 2) * k + 4);
+            CHECK(r2 - l > bw * k * 0.9 && b2 - t > bh * k * 0.9);
+        }
+
         // Links survive on a page that was signed.
         r = save_now(@"one", [out stringByAppendingPathComponent:@"signed links.pdf"],
             @[spec(fl[@"id"], 0, 0, @[mark(@"text", 200, 250, 150, 30, 0, @"Seen")]), spec(fl[@"id"], 2, 0, @[])], @{}, @"");
@@ -343,7 +375,7 @@ int main(int argc, char **argv) {
             range:NSMakeRange(0, [NSData dataWithContentsOfFile:locked].length)].location != NSNotFound);
         NSDictionary *fk = open_now(locked);
         CHECK([fk[@"locked"] boolValue] && ![fk[@"restricted"] boolValue] && [fk[@"sizes"] count] == 0);
-        CHECK(preview(spec(fk[@"id"], 0, 0, @[]), &(size_t){0}, &(size_t){0}, 100) == nil || [unlock_now(fk[@"id"], @"nope")[@"wrong"] boolValue]);
+        CHECK(preview(spec(fk[@"id"], 0, 0, @[]), &(size_t){0}, &(size_t){0}, 100) == nil);
         CHECK([unlock_now(fk[@"id"], @"nope")[@"wrong"] boolValue]);
         // The app only takes true and false for these.
         NSDictionary *again = unlock_now(fk[@"id"], @"nope");
@@ -365,6 +397,17 @@ int main(int argc, char **argv) {
         r = save_now(@"one", [out stringByAppendingPathComponent:@"owned out.pdf"], @[spec(fo[@"id"], 0, 1, @[])], @{}, @"");
         d = read_pdf([out stringByAppendingPathComponent:@"owned out.pdf"]);
         CHECK([d pageAtIndex:0].rotation == 90 && !d.isEncrypted);
+
+        // With both an open password and restrictions, the open one is right but not enough.
+        NSString *both = at(@"both.pdf");
+        CHECK([read_pdf(a) writeToFile:both withOptions:@{PDFDocumentUserPasswordOption: @"open", PDFDocumentOwnerPasswordOption: @"boss", PDFDocumentAccessPermissionsOption: @0}]);
+        NSDictionary *f2 = open_now(both);
+        CHECK([f2[@"locked"] boolValue]);
+        NSDictionary *half = unlock_now(f2[@"id"], @"open");
+        CHECK([half[@"locked"] boolValue] && [half[@"restricted"] boolValue] && ![half[@"wrong"] boolValue]);
+        CHECK([unlock_now(f2[@"id"], @"guess")[@"wrong"] boolValue]);
+        NSDictionary *whole = unlock_now(f2[@"id"], @"boss");
+        CHECK(![whole[@"locked"] boolValue] && ![whole[@"wrong"] boolValue] && [whole[@"sizes"] count] == 6);
 
         // Damaged, empty, missing and not a PDF at all.
         NSString *broken = at(@"broken.pdf"), *empty = at(@"empty.pdf"), *fake = at(@"fake.png");
@@ -389,6 +432,31 @@ int main(int argc, char **argv) {
             (void)sideways;
             CHECK(is_red(rgb(p, pw, x, y)) && is_blue(rgb(p, pw, pw / 2, ph / 2)));
         }
+        {
+            CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGContextRef b3 = CGBitmapContextCreate(NULL, 4032, 3024, 8, 4032 * 4, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+            srandom(2);
+            for (int i = 0; i < 400000; i++) {
+                double shade = random() % 100 / 100.0;
+                CGContextSetRGBFillColor(b3, shade, 1 - shade, 0.5, 0.2);
+                CGContextFillRect(b3, CGRectMake(random() % 4032, random() % 3024, 3, 3));
+            }
+            CGImageRef photo = CGBitmapContextCreateImage(b3);
+            for (NSString *name in @[@"photo.jpg", @"photo.heic"]) {
+                NSString *path = at(name);
+                CGImageDestinationRef to = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path],
+                    (__bridge CFStringRef)([name hasSuffix:@"jpg"] ? UTTypeJPEG : UTTypeHEIC).identifier, 1, NULL);
+                CGImageDestinationAddImage(to, photo, (__bridge CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality: @0.85});
+                CHECK(CGImageDestinationFinalize(to));
+                CFRelease(to);
+                uint64_t in = [NSData dataWithContentsOfFile:path].length, made = picture_pdf(path).length;
+                fprintf(stderr, "%s %llu -> pdf %llu\n", name.UTF8String, in, made);
+                CHECK(made < ([name hasSuffix:@"jpg"] ? in * 11 / 10 : in * 3));
+            }
+            CGImageRelease(photo);
+            CGContextRelease(b3);
+            CGColorSpaceRelease(space);
+        }
         NSDictionary *png = open_now(make_picture(@"q.png", 1));
         CHECK([png[@"sizes"] count] == 2);
 
@@ -398,14 +466,11 @@ int main(int argc, char **argv) {
         for (int level = 1; level <= 3; level++) {
             r = save_now(@"one", [small stringByAppendingPathComponent:@"s.pdf"], @[spec(fs[@"id"], 0, 0, @[])], @{@"level": @(level)}, @"");
             fprintf(stderr, "level %d: %s %llu -> %llu\n", level, [r[@"kind"] UTF8String], [r[@"before"] unsignedLongLongValue], [r[@"after"] unsignedLongLongValue]);
-            if ([r[@"kind"] isEqual:@"saved"]) {
-                PDFDocument *sd = read_pdf([small stringByAppendingPathComponent:r[@"name"]]);
-                CHECK([text_of(sd, 0) isEqual:@"Selectable caption"] && [r[@"after"] unsignedLongLongValue] < [r[@"before"] unsignedLongLongValue]);
-                CHECK([r[@"after"] unsignedLongLongValue] < last);
-                last = [r[@"after"] unsignedLongLongValue];
-            } else {
-                CHECK(level == 1 && [r[@"kind"] isEqual:@"not_smaller"]);
-            }
+            CHECK([r[@"kind"] isEqual:@"saved"]);
+            PDFDocument *sd = read_pdf([small stringByAppendingPathComponent:r[@"name"]]);
+            CHECK([text_of(sd, 0) isEqual:@"Selectable caption"] && [r[@"after"] unsignedLongLongValue] < [r[@"before"] unsignedLongLongValue]);
+            CHECK([r[@"after"] unsignedLongLongValue] < last);
+            last = [r[@"after"] unsignedLongLongValue];
         }
         CHECK(last < scan_before.length / 3);
         NSSet *before = listing(small);

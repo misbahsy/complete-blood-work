@@ -68,6 +68,21 @@ static BOOL is_picture(NSString *path) {
     return [@[@"png", @"jpg", @"jpeg", @"heic", @"heif", @"tiff", @"tif", @"gif", @"bmp", @"webp"] containsObject:path.pathExtension.lowercaseString];
 }
 
+// A photo format PDF cannot hold would go in unpacked, several times larger, so it goes in as JPEG.
+static CGImageRef create_as_jpeg(CGImageRef image) {
+    CGImageAlphaInfo alpha = CGImageGetAlphaInfo(image);
+    if (alpha != kCGImageAlphaNone && alpha != kCGImageAlphaNoneSkipFirst && alpha != kCGImageAlphaNoneSkipLast) return CGImageRetain(image);
+    NSMutableData *data = [NSMutableData data];
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypeJPEG.identifier, 1, NULL);
+    CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality: @0.85});
+    BOOL ok = CGImageDestinationFinalize(to);
+    CFRelease(to);
+    CGImageSourceRef source = ok ? CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL) : NULL;
+    CGImageRef packed = source ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
+    if (source) CFRelease(source);
+    return packed ?: CGImageRetain(image);
+}
+
 // One page per picture (every page of a scanned TIFF), the right way up, as long as a sheet of paper.
 // JPEG data goes into the PDF as it is.
 static NSData *picture_pdf(NSString *path) {
@@ -83,6 +98,11 @@ static NSData *picture_pdf(NSString *path) {
     for (size_t i = 0; i < count; i++) @autoreleasepool {
         CGImageRef image = CGImageSourceCreateImageAtIndex(source, i, NULL);
         if (!image) continue;
+        if ([@[UTTypeHEIC.identifier, UTTypeHEIF.identifier, UTTypeWebP.identifier] containsObject:type]) {
+            CGImageRef packed = create_as_jpeg(image);
+            CGImageRelease(image);
+            image = packed;
+        }
         NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, i, NULL));
         int turn = [info[(id)kCGImagePropertyOrientation] intValue];
         double w = CGImageGetWidth(image), h = CGImageGetHeight(image);
@@ -164,10 +184,12 @@ static NSDictionary *open_file(NSString *path) {
 static NSDictionary *unlock(uint64_t source, NSString *password) {
     PDFDocument *doc = g_docs[@(source)];
     if (!doc) return nil;
+    BOOL was_shut = doc.isLocked;
     BOOL ok = password && [doc unlockWithPassword:password];
     NSMutableDictionary *entry = [describe(source) mutableCopy];
     // A JSON true or false, not 1 or 0, which the app would refuse.
-    entry[@"wrong"] = !ok || [entry[@"locked"] boolValue] ? @YES : @NO;
+    // A password that opens a shut file is right even when the file then stays locked against changes.
+    entry[@"wrong"] = !ok || (!was_shut && [entry[@"locked"] boolValue]) ? @YES : @NO;
     return entry;
 }
 
@@ -306,7 +328,7 @@ static PDFPage *built_page(NSDictionary *spec, NSMutableArray *keep) {
     }
     PDFDocument *doc = g_docs[@(source)];
     NSUInteger index = [spec[@"index"] unsignedIntegerValue];
-    if (!doc || index >= doc.pageCount) return nil;
+    if (!doc || doc.isLocked || index >= doc.pageCount) return nil;
     PDFPage *original = [doc pageAtIndex:index];
     NSInteger rotation = original.rotation;
     if (!marks.count) {
