@@ -1503,7 +1503,7 @@ static void bench(NSString *dir, NSString *what) {
         // The same export without and with a caption on screen all the time, in turns, since other work shares the Mac.
         NSMutableArray *lines = [NSMutableArray array];
         for (int i = 0; i * 2 < seconds; i++)
-            [lines addObject:@{@"from": @(i * 2), @"to": @(i * 2 + 2), @"text": LONG_CAPTION}];
+            [lines addObject:@{@"from": @(i * 2), @"to": @(i * 2 + 2), @"text": [NSString stringWithFormat:@"%d. %@", i, LONG_CAPTION]}];
         double took[3][2] = {{0}};
         for (int k = 0; k < 3; k++) for (int round = 0; round < 6; round++) {
             int on = (round + round / 2) % 2;

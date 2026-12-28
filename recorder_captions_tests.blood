@@ -134,6 +134,16 @@ test "picking a line jumps to it, correcting it keeps the time, and it can be de
     assert cap_lines(s) == ["Goodbye."]
 }
 
+test "opening a line lets go of a picked part, so Backspace cannot remove it" {
+    let s = cap_made()
+    cap_recorder(mut s, .Down { lane: .Pictures, at: 3.0, slop: 0.1, twice: false })
+    cap_recorder(mut s, .Up)
+    cap_recorder(mut s, .Split)
+    cap_tell(mut s, .Pick(0))
+    cap_recorder(mut s, .Remove)
+    if s.recorder.editor is .Some(e) { assert e.picked == .Nothing && e.project.edit.parts.len() == 2 } else { assert false }
+}
+
 test "the look is part of the edit" {
     let s = cap_made()
     cap_tell(mut s, .Size(2))

@@ -80,7 +80,8 @@ static NSString *const SENTENCES[] = {
 
 static SFSpeechRecognizerAuthorizationStatus g_allowed = SFSpeechRecognizerAuthorizationStatusAuthorized;
 static SFSpeechRecognizerAuthorizationStatus g_answer;
-static int g_asked, g_pieces, g_mode; // Mode: 0 names the notes, 1 hears nothing, 2 fails, 3 is slow
+static int g_asked, g_pieces, g_mode; // Mode: 0 names the notes, 1 hears nothing, 2 fails, 3 is slow, 4 notes the joins
+static NSMutableArray<NSNumber *> *g_joins; // Where each piece ends, in samples
 static size_t g_longest;
 
 static SFSpeechRecognizerAuthorizationStatus fake_status(void) { return g_allowed; }
@@ -93,6 +94,10 @@ static NSArray<NSString *> *fake_offered(void) { return @[@"de-DE", @"en-CA", @"
 // Names the notes that lie wholly in the piece it is handed, with times counted from the start of that piece.
 static NSArray<NSDictionary *> *fake_hear(const float *s, size_t count, __unused NSString *language, __unused CapJob *job, NSString **why) {
     g_pieces++;
+    if (g_mode == 4) {
+        [g_joins addObject:@(g_joins.lastObject.unsignedLongValue + count)];
+        return @[@{@"from": @0, @"to": @0.1, @"text": @"piece"}];
+    }
     g_longest = MAX(g_longest, count);
     if (g_mode == 1) return @[];
     if (g_mode == 2) {
@@ -192,6 +197,18 @@ static void test_cuts_in_speech(void) {
         for (NSValue *v in where) CHECK(!(cut.unsignedLongValue > v.rangeValue.location && cut.unsignedLongValue < NSMaxRange(v.rangeValue)));
     }
     printf("%.0f s of speech in %lu pieces, every cut between sentences\n", all.length / 4.0 / RATE, cuts.count + 1);
+
+    // The same speech as a recording's sound, cut by a job itself.
+    g_joins = [NSMutableArray array];
+    g_mode = 4;
+    start(folder_with(@"speech.cbwrec", all), @"en-US", NO);
+    CHECK([cap_outcome()[@"kind"] isEqual:@"done"]);
+    g_mode = 0;
+    CHECK(g_joins.count >= 5 && llabs((long long)g_joins.lastObject.unsignedLongValue - (long long)(all.length / sizeof(float))) < RATE / 5);
+    for (NSNumber *cut in [g_joins subarrayWithRange:NSMakeRange(0, g_joins.count - 1)]) {
+        for (NSValue *v in where) CHECK(!(cut.unsignedLongValue > v.rangeValue.location && cut.unsignedLongValue < NSMaxRange(v.rangeValue)));
+    }
+    printf("as a recording: %lu pieces, every join between sentences\n", g_joins.count);
 
     // Sentences with no pause added at all: cuts still fall where it is quiet.
     NSMutableData *run_on = [NSMutableData data];

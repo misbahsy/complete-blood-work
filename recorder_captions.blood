@@ -167,6 +167,8 @@ priv fn caption_change(mut s: State, mut e: Editing, move msg: CaptionMsg, mut c
         .Page(i) => e.captions.page = i
         .Pick(i) => if i < e.project.edit.captions.len() {
             e.captions.picked = .Some(i)
+            // Backspace meant for the words must not remove a part picked earlier.
+            e.picked = .Nothing
             e.project.settle()
             let line = e.project.edit.captions[i].clone()
             let from = if e.project.caption_shown(i) is .Some(shown) { shown.from } else { line.from }
@@ -240,6 +242,8 @@ priv fn captions_tab(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.Vi
         v.scroll("make", ui.Box { h: .Fill, gap: 8.0 }) { mut v => make_captions(s, e, width, t, mut v) }
         return
     }
+    // Making them again failed; said here, where it cannot be scrolled out of sight.
+    if !e.captions.error.is_empty() { complaint(s, e, t, mut v) }
     ui.kit.segments(mut v, "view", ["Lines", "Look & save"], e.captions.view, width, theme(s)) { i => Msg.Recorder(.Captions(.View(i))) }
     if e.captions.view == 0 {
         v.scroll("lines", ui.Box { h: .Fill, gap: 3.0 }) { mut v => caption_list(s, e, t, mut v) }
@@ -248,18 +252,20 @@ priv fn captions_tab(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.Vi
     }
 }
 
+priv fn complaint(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
+    let problem = ink(mut v, t.text, 12.0, ui.FACE_MEDIUM)
+    v.text("problem", e.captions.error, problem)
+    v.describe_live_polite()
+    if e.captions.denied {
+        ui.kit.button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, theme(s), .Recorder(.Captions(.Privacy)))
+    }
+}
+
 /// What it takes to make captions, or to make them again. The button comes first, since a small
 /// window shows little below it.
 priv fn make_captions(s: State, e: Editing, width: f32, t: ui.Theme, mut v: ui.View<Msg>) {
-    let problem = ink(mut v, t.text, 12.0, ui.FACE_MEDIUM)
     let first = e.project.edit.captions.is_empty()
-    if !e.captions.error.is_empty() {
-        v.text("problem", e.captions.error, problem)
-        v.describe_live_polite()
-        if e.captions.denied {
-            ui.kit.button(mut v, "settings", "Open System Settings", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, theme(s), .Recorder(.Captions(.Privacy)))
-        }
-    }
+    if first && !e.captions.error.is_empty() { complaint(s, e, t, mut v) }
     if !e.project.info.mic && !e.project.info.system {
         note("This recording has no sound, so there is nothing to make captions from.", t, mut v)
         return
