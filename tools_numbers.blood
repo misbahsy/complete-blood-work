@@ -1,53 +1,1998 @@
 namespace complete_blood_work.tools.numbers
 
+
 pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let out = math_specs()
+    for s in convert_specs() { out.push(s.clone()) }
+    for s in measure_specs() { out.push(s.clone()) }
+    for s in money_specs() { out.push(s.clone()) }
+    out
+}
+
+pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } { compute(id, a)? }
+
+/// Every answer here comes from the arguments alone.
+priv fn compute(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    if id.starts_with("convert-") { return convert(id, a)? }
+    match id {
+        "calculator" => calculator(a)?
+        "percent-of" | "what-percent" | "percent-change" | "percent-difference" => percent(id, a)?
+        "simplify-ratio" => simplify_ratio(a)?
+        "proportion" => proportion(a)?
+        "aspect-ratio" => aspect_ratio(a)?
+        "average" | "standard-deviation" => average(id, a)?
+        "weighted-average" => weighted_average(a)?
+        "prime-number" => prime(a)?
+        "gcd-lcm" => gcd_lcm(a)?
+        "factorial" => factorial_tool(a)?
+        "combinations" => combinations(a)?
+        "power" => power_tool(a)?
+        "root" => root_tool(a)?
+        "logarithm" => logarithm(a)?
+        "modulo" => modulo(a)?
+        "quadratic" => quadratic(a)?
+        "fraction" => fraction_tool(a)?
+        "decimal-to-fraction" => to_fraction(a)?
+        "base-converter" => base_converter(a)?
+        "roman-numerals" => roman(a)?
+        "number-to-words" => number_to_words(a)?
+        "amount-in-words" => amount_in_words(a)?
+        _ => match measure_or_money(id, a)? {
+            .Some(o) => o
+            .None => fail complete_blood_work.kit.problem("This tool is missing.")
+        }
+    }
+}
+
+// MARK: shared
+
+priv fn say(words: str) -> complete_blood_work.kit.Out { complete_blood_work.kit.answer(words) }
+priv fn no(field: str, message: str) -> complete_blood_work.kit.Problem { complete_blood_work.kit.wrong(field, message) }
+priv fn line(key: str, label: str, start: str) -> complete_blood_work.kit.Field { complete_blood_work.kit.line(key, label, start) }
+priv fn num(key: str, label: str, start: str) -> complete_blood_work.kit.Field { complete_blood_work.kit.number(key, label, start) }
+priv fn pick(key: str, label: str, choices: [str]) -> complete_blood_work.kit.Field { complete_blood_work.kit.choice(key, label, choices) }
+
+priv fn tool(id: str, name: str, icon: str, summary: str, keywords: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    complete_blood_work.kit.Spec { id: id.clone(), name: name.clone(), group: .Numbers, icon: icon.clone(), summary: summary.clone(), keywords: keywords.clone(), fields }
+}
+
+/// A number field that is finite and small enough to show.
+priv fn real(a: complete_blood_work.kit.Args, key: str) -> f64 fails { complete_blood_work.kit.Problem } {
+    let x = a.num(key)
+    if !std.f64.is_finite(x) || std.f64.abs(x) > 1.0e15 { fail no(key, "That number is too big. Use one under 1,000,000,000,000,000.") }
+    x
+}
+
+priv fn positive(a: complete_blood_work.kit.Args, key: str) -> f64 fails { complete_blood_work.kit.Problem } {
+    let x = real(a, key)?
+    if x <= 0.0 { fail no(key, "Please use a number bigger than zero.") }
+    x
+}
+
+priv fn not_negative(a: complete_blood_work.kit.Args, key: str) -> f64 fails { complete_blood_work.kit.Problem } {
+    let x = real(a, key)?
+    if x < 0.0 { fail no(key, "Please use zero or more.") }
+    x
+}
+
+/// Up to 12 significant figures, with thousands commas.
+pub fn sig(x: f64) -> str {
+    if !std.f64.is_finite(x) { return "too large to show" }
+    let size = std.f64.abs(x)
+    if size == 0.0 { return "0" }
+    if size >= 1.0e15 || size < 0.000000001 {
+        let parts = std.text.split(std.text.fmt_f64_sci(x, 11), "e")
+        return "${trim_zeros(parts[0])}e${parts[1]}"
+    }
+    let places = std.f64.clamp(11.0 - std.f64.floor(std.f64.log10(size)), 0.0, 18.0).to_u64()
+    let shown = trim_zeros(std.text.fmt_f64_fixed(x, places))
+    if shown == "-0" { "0" } else { grouped(shown) }
+}
+
+priv fn trim_zeros(s: str) -> str {
+    if !s.contains(".") { return s.clone() }
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '0' { end -= 1 }
+    if end > 0 && s.byte(end - 1) == '.' { end -= 1 }
+    s[0..end].clone()
+}
+
+/// Thousands commas in the whole part of a plain decimal.
+priv fn grouped(s: str) -> str {
+    let from: u64 = if s.starts_with("-") { 1 } else { 0 }
+    let to = from
+    while to < s.len() && s.byte(to) >= '0' && s.byte(to) <= '9' { to += 1 }
+    let out = s[0..from].clone()
+    for i in from..to {
+        if i > from && (to - i) % 3 == 0 { out.push(",") }
+        out.push(s[i..i + 1])
+    }
+    out.push(s[to..s.len()])
+    out
+}
+
+/// A whole number of any size, as typed, with commas and spaces allowed.
+priv fn integer(text: str, radix: u32, field: str) -> std.bigint.BigInt fails { complete_blood_work.kit.Problem } {
+    let clean = text.replace(",", "").replace(" ", "").replace("_", "").trim().clone()
+    if clean.len() > 3000 { fail no(field, "That number is too long. Use up to 3,000 digits.") }
+    let read = try std.bigint.BigInt.parse_radix(clean, radix)
+    let .Ok(n) = read else {
+        if radix == 10 { fail no(field, "\"$clean\" is not a whole number.") }
+        fail no(field, "\"$clean\" is not a number in base $radix.")
+    }
+    n
+}
+
+/// Every number in a list typed with spaces, new lines, semicolons or commas.
+priv fn number_list(text: str, field: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(text.replace(";", " ")) { words.push(w.clone()) }
+    let alone = words.len() == 1
+    let out: Vec<str> = []
+    for w in words {
+        let word = w.replace("$", "")
+        while word.ends_with(",") { word = word[0..word.len() - 1].clone() }
+        if word.is_empty() { continue }
+        let parts = std.text.split(word, ",")
+        let thousands = parts.len() > 1 && parts[0].len() >= 1 && parts[0].len() <= 3 && parts[0] != "0" && (!alone || parts.len() == 2)
+        for i in 1..parts.len() {
+            let whole = std.text.split(parts[i], ".")[0].clone()
+            if whole.len() != 3 || (i + 1 < parts.len() && parts[i].len() != 3) { thousands = false }
+        }
+        if thousands { out.push(word.replace(",", "")) } else { for p in parts { if !p.is_empty() { out.push(p.clone()) } } }
+    }
+    if out.len() > 100000 { fail no(field, "That is too many numbers. Use up to 100,000.") }
+    out
+}
+
+priv fn reals(text: str, field: str) -> Vec<f64> fails { complete_blood_work.kit.Problem } {
+    let out: Vec<f64> = []
+    for w in number_list(text, field)? {
+        let read = try std.num.parse_f64(w)
+        let .Ok(x) = read else { fail no(field, "\"$w\" is not a number.") }
+        if !std.f64.is_finite(x) || std.f64.abs(x) > 1.0e15 { fail no(field, "\"$w\" is too big.") }
+        out.push(x)
+    }
+    if out.is_empty() { fail no(field, "Type at least one number.") }
+    out
+}
+
+// MARK: maths
+
+priv fn math_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let bases = tool("base-converter", "Number base converter", "number.circle", "Change a whole number between binary, decimal, hex and other bases", "binary octal hexadecimal radix",
+        [line("number", "Number", "255"), num("from", "From base (2 to 36)", "10"), num("to", "To base (2 to 36)", "2")])
+    let fraction = tool("fraction", "Fraction calculator", "divide.circle", "Add, subtract, multiply or divide fractions exactly", "fractions mixed numbers",
+        [line("a", "First fraction", "1/2"), pick("op", "Do", ["Add", "Subtract", "Multiply", "Divide"]), line("b", "Second fraction", "1/3")])
+    let roman = tool("roman-numerals", "Roman numerals", "textformat.alt", "Turn numbers into Roman numerals and back", "XIV MMXXVI latin",
+        [line("number", "Number or Roman numeral", "2026"), pick("to", "Change to", ["Work it out", "Roman", "Number"])])
     [
-        complete_blood_work.kit.Spec {
-            id: "tip", name: "Tip calculator", group: .Numbers, icon: "fork.knife"
-            summary: "Work out the tip and what each person pays", keywords: "restaurant bill split share gratuity"
-            fields: [
-                complete_blood_work.kit.number("bill", "Bill", "50")
-                complete_blood_work.kit.number("percent", "Tip percent", "18")
-                complete_blood_work.kit.number("people", "People", "2")
-            ]
-        }
-        complete_blood_work.kit.Spec {
-            id: "dice", name: "Roll dice", group: .Numbers, icon: "dice.fill"
-            summary: "Roll one or more dice", keywords: "random game d6 d20", go: "Roll"
-            fields: [complete_blood_work.kit.number("count", "Dice", "2"), complete_blood_work.kit.number("sides", "Sides", "6")]
-        }
+        tool("calculator", "Scientific calculator", "function", "Type a sum such as 2^10 * sin(30 deg) + 5! and see the answer", "math maths scientific trig log power root nCr sum add",
+            [line("expression", "Sum", "2^10 * sin(30 deg) + 5!"), pick("angle", "Angles are in", ["Degrees", "Radians"])])
+        tool("percent-of", "Percent of a number", "percent", "Find what 15 percent of an amount is", "percentage",
+            [num("a", "Percent", "15"), num("b", "Of the number", "200")])
+        tool("what-percent", "What percent is it", "chart.pie", "Find what share one number is of another", "percentage proportion score",
+            [num("a", "This number", "30"), num("b", "Out of", "200")])
+        tool("percent-change", "Percent change", "arrow.up.arrow.down", "See how much something went up or down, in percent", "percentage increase decrease growth",
+            [num("a", "Old value", "80"), num("b", "New value", "100")])
+        tool("percent-difference", "Percent difference", "arrow.left.arrow.right", "Compare two numbers when neither is the starting one", "percentage compare",
+            [num("a", "First number", "80"), num("b", "Second number", "100")])
+        tool("simplify-ratio", "Simplify a ratio", "square.split.2x1", "Write a ratio such as 1920 to 1080 in its smallest form", "ratio reduce",
+            [num("a", "First number", "1920"), num("b", "Second number", "1080")])
+        tool("proportion", "Solve a proportion", "equal.circle", "If A goes with B, find what goes with C", "ratio cross multiply rule of three scale recipe",
+            [num("a", "A", "3"), num("b", "goes with B", "4"), num("c", "so C goes with", "9")])
+        tool("aspect-ratio", "Aspect ratio", "aspectratio", "Find a picture or screen shape, and resize it without stretching", "16:9 4:3 width height scale video",
+            [num("width", "Width", "1920"), num("height", "Height", "1080"), num("new-width", "New width", "1280").maybe(), num("new-height", "New height", "").maybe()])
+        tool("average", "Average", "sum", "Mean, middle value, total and more for a list of numbers", "mean median mode sum count min max",
+            [complete_blood_work.kit.area("numbers", "Numbers", "12 15 11 19 15")])
+        tool("standard-deviation", "Standard deviation", "waveform.path.ecg", "See how spread out a list of numbers is", "variance statistics spread",
+            [complete_blood_work.kit.area("numbers", "Numbers", "12 15 11 19 15")])
+        tool("weighted-average", "Weighted average", "scalemass", "Average where some values count more than others", "grade marks gpa weights",
+            [complete_blood_work.kit.area("lines", "Value and weight, one pair per line", "90 3\n80 2\n70 1")])
+        tool("prime-number", "Prime number checker", "checkmark.seal", "See if a number is prime, its prime factors and the next prime", "factorize factors divisible",
+            [line("number", "Whole number", "97")])
+        tool("gcd-lcm", "GCD and LCM", "arrow.triangle.merge", "Greatest common divisor and least common multiple of numbers", "hcf highest common factor lowest multiple",
+            [line("numbers", "Whole numbers", "12 18 30")])
+        tool("factorial", "Factorial", "exclamationmark.circle", "Work out n! exactly, even when it has thousands of digits", "permutations",
+            [line("number", "n", "20")])
+        tool("combinations", "Combinations and permutations", "square.grid.3x3", "Count the ways to choose r things out of n", "nCr nPr choose lottery odds",
+            [line("n", "Out of how many (n)", "49"), line("r", "How many you choose (r)", "6")])
+        tool("power", "Power calculator", "arrow.up.right", "Raise a number to a power", "exponent square cube",
+            [line("base", "Number", "2"), line("exponent", "To the power of", "10")])
+        tool("root", "Root calculator", "x.squareroot", "Square roots, cube roots and any other root", "sqrt cube nth",
+            [num("number", "Number", "144"), num("degree", "Which root (2 is square)", "2")])
+        tool("logarithm", "Logarithm", "chart.line.uptrend.xyaxis", "Logarithm of a number in any base, plus ln and log 2", "log ln natural",
+            [num("number", "Number", "1000"), num("base", "Base", "10")])
+        tool("modulo", "Remainder and modulo", "percent.ar", "Divide whole numbers and see what is left over", "mod quotient division",
+            [line("a", "Number", "-7"), line("b", "Divided by", "3")])
+        tool("quadratic", "Quadratic equation solver", "point.topleft.down.curvedto.point.bottomright.up", "Solve ax² + bx + c = 0, with real or complex answers", "roots parabola algebra",
+            [num("a", "a", "1"), num("b", "b", "-3"), num("c", "c", "2")])
+        fraction.clone()
+        fraction.variant("add-fractions", "Add fractions", "Add two fractions and get the exact answer", [("op", "Add")])
+        fraction.variant("multiply-fractions", "Multiply fractions", "Multiply two fractions and get the exact answer", [("op", "Multiply")])
+        tool("decimal-to-fraction", "Decimal to fraction", "arrow.right.circle", "Write a decimal such as 0.375 as a fraction", "convert fraction reduce",
+            [line("number", "Decimal", "0.375")])
+        bases.clone()
+        starting(bases.variant("binary-to-decimal", "Binary to decimal", "Read a number written in 0s and 1s", [("from", "2"), ("to", "10")]), "number", "11111111")
+        bases.variant("decimal-to-binary", "Decimal to binary", "Write a number in 0s and 1s", [("from", "10"), ("to", "2")])
+        bases.variant("decimal-to-hex", "Decimal to hex", "Write a number in base 16", [("from", "10"), ("to", "16")])
+        starting(bases.variant("hex-to-decimal", "Hex to decimal", "Read a base 16 number such as FF", [("from", "16"), ("to", "10")]), "number", "FF")
+        starting(bases.variant("hex-to-binary", "Hex to binary", "Turn a base 16 number into 0s and 1s", [("from", "16"), ("to", "2")]), "number", "FF")
+        starting(bases.variant("binary-to-hex", "Binary to hex", "Turn 0s and 1s into base 16", [("from", "2"), ("to", "16")]), "number", "11111111")
+        bases.variant("decimal-to-octal", "Decimal to octal", "Write a number in base 8", [("from", "10"), ("to", "8")])
+        starting(bases.variant("octal-to-decimal", "Octal to decimal", "Read a base 8 number", [("from", "8"), ("to", "10")]), "number", "377")
+        roman.clone()
+        roman.variant("to-roman", "Number to Roman numeral", "Write a number from 1 to 3999 in Roman numerals", [("to", "Roman")])
+        starting(roman.variant("from-roman", "Roman numeral to number", "Read a Roman numeral such as XIV", [("to", "Number")]), "number", "MMXXVI")
+        tool("number-to-words", "Number to words", "textformat.abc", "Write any number out in English words", "spell out",
+            [line("number", "Number", "1234567.89"), pick("style", "English", ["American", "British"]), pick("letters", "Letters", ["Sentence", "UPPERCASE", "Title Case"])])
+        tool("amount-in-words", "Amount in words for cheques", "signature", "Write a money amount out in words for a cheque or invoice", "cheque check writer dollars pounds rupees",
+            [line("amount", "Amount", "1234.56"), pick("currency", "Money", ["US dollars", "Pounds", "Euros", "Indian rupees", "Canadian dollars", "Australian dollars", "Japanese yen"]), pick("style", "English", ["American", "British"]), pick("letters", "Letters", ["Sentence", "UPPERCASE", "Title Case"]), complete_blood_work.kit.switch("only", "End with \"only\"", true)])
     ]
 }
 
-pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
-    match id {
-        "tip" => tip(a)?
-        "dice" => dice(a)?
-        _ => fail complete_blood_work.kit.problem("This tool is missing.")
+// The calculator. Whole numbers stay exact; everything else is a 64-bit decimal.
+
+priv const BIG_BITS: u64 = 40000
+
+priv struct Val {
+    exact: Option<std.bigint.BigInt> = .None
+    x: f64 = 0.0
+    /// Written with "deg" or "rad", so it is in radians whatever the angle setting says.
+    rad: bool = false
+}
+
+priv struct Parser {
+    words: Vec<str> = []
+    at: u64 = 0
+    degrees: bool = true
+    depth: u64 = 0
+    used_trig: bool = false
+}
+
+priv fn whole_val(move n: std.bigint.BigInt) -> Val fails { complete_blood_work.kit.Problem } {
+    if n.bit_len() > BIG_BITS { fail no("expression", "The answer is too big to show.") }
+    Val { x: n.to_f64(), exact: .Some(n) }
+}
+
+priv fn float_val(x: f64) -> Val fails { complete_blood_work.kit.Problem } {
+    if std.f64.is_nan(x) { fail no("expression", "That has no real answer, like the square root of a negative number.") }
+    if !std.f64.is_finite(x) { fail no("expression", "The answer is too big to show.") }
+    Val { x }
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn is_alpha(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+priv fn words_of(typed: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let s = typed.replace("×", "*").replace("·", "*").replace("÷", "/").replace("−", "-").replace("–", "-")
+    s = s.replace("π", " pi ").replace("τ", " tau ").replace("√", " sqrt ").replace("°", " deg ").replace("²", "^2").replace("³", "^3").replace("**", "^")
+    if s.len() > 2000 { fail no("expression", "That sum is too long.") }
+    let out: Vec<str> = []
+    // Whether each open bracket belongs to a function, where a comma parts its values.
+    let calls: Vec<bool> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        let start = i
+        if is_digit(b) || b == '.' {
+            let number = ""
+            let in_call = calls.len() > 0 && calls[calls.len() - 1]
+            while i < s.len() {
+                let c = s.byte(i)
+                if is_digit(c) || c == '.' { number.push(s[i..i + 1]) }
+                else if c == ',' && !in_call && i + 3 < s.len() && is_digit(s.byte(i + 1)) && is_digit(s.byte(i + 2)) && is_digit(s.byte(i + 3)) && (i + 4 >= s.len() || !is_digit(s.byte(i + 4))) {}
+                else { break }
+                i += 1
+            }
+            if i + 1 < s.len() && (s.byte(i) == 'e' || s.byte(i) == 'E') && (is_digit(s.byte(i + 1)) || ((s.byte(i + 1) == '-' || s.byte(i + 1) == '+') && i + 2 < s.len() && is_digit(s.byte(i + 2)))) {
+                number.push("e")
+                number.push(s[i + 1..i + 2])
+                i += 2
+                while i < s.len() && is_digit(s.byte(i)) { number.push(s[i..i + 1]); i += 1 }
+            }
+            out.push(number)
+        } else if is_alpha(b) {
+            while i < s.len() && is_alpha(s.byte(i)) { i += 1 }
+            // log2 and log10 are names; otherwise a digit starts a number.
+            let name = std.text.lower(s[start..i])
+            if name == "log" && i < s.len() && s.byte(i) == '2' { name = "log2"; i += 1 }
+            else if name == "log" && i + 1 < s.len() && s.byte(i) == '1' && s.byte(i + 1) == '0' { name = "logten"; i += 2 }
+            out.push(name)
+        } else if b == '+' || b == '-' || b == '*' || b == '/' || b == '^' || b == '!' || b == '%' || b == ',' || b == '(' || b == ')' {
+            if b == '(' { calls.push(out.len() > 0 && is_alpha(out[out.len() - 1].byte(0)) && out[out.len() - 1] != "mod") }
+            if b == ')' { let _ = try calls.pop() }
+            out.push(s[i..i + 1].clone())
+            i += 1
+        } else if b == ' ' || b == '\t' || b == '\n' || b == '=' {
+            i += 1
+        } else {
+            fail no("expression", "I do not understand one of the signs in that sum.")
+        }
     }
+    out
+}
+
+priv fn Parser.peek(p: Parser) -> str { if p.at < p.words.len() { p.words[p.at].clone() } else { "" } }
+priv fn Parser.next(mut p: Parser) -> str { let w = p.peek(); p.at += 1; w }
+priv fn Parser.take(mut p: Parser, word: str) -> bool {
+    if p.peek() != word { return false }
+    p.at += 1
+    true
+}
+
+priv fn starts_value(w: str) -> bool {
+    !w.is_empty() && (is_digit(w.byte(0)) || w.byte(0) == '.' || w == "(" || (is_alpha(w.byte(0)) && w != "mod" && w != "deg" && w != "rad"))
+}
+
+priv fn Parser.sum(mut p: Parser) -> Val fails { complete_blood_work.kit.Problem } {
+    p.depth += 1
+    if p.depth > 100 { fail no("expression", "There are too many brackets or signs.") }
+    let v = p.product()?
+    loop {
+        let w = p.peek()
+        if w != "+" && w != "-" { break }
+        let _ = p.next()
+        let r = p.product()?
+        v = plus(v, r, w == "-")?
+    }
+    p.depth -= 1
+    v
+}
+
+priv fn plus(a: Val, b: Val, minus: bool) -> Val fails { complete_blood_work.kit.Problem } {
+    let v = Val {}
+    if a.exact is .Some(x) && b.exact is .Some(y) { v = whole_val(if minus { x.sub(y) } else { x.add(y) })? }
+    else { v = float_val(if minus { a.x - b.x } else { a.x + b.x })? }
+    v.rad = a.rad || b.rad
+    v
+}
+
+priv fn times(a: Val, b: Val) -> Val fails { complete_blood_work.kit.Problem } {
+    let v = Val {}
+    if a.exact is .Some(x) && b.exact is .Some(y) {
+        if x.bit_len() + y.bit_len() > BIG_BITS { fail no("expression", "The answer is too big to show.") }
+        v = whole_val(x.mul(y))?
+    } else { v = float_val(a.x * b.x)? }
+    v.rad = a.rad || b.rad
+    v
+}
+
+priv fn over(a: Val, b: Val) -> Val fails { complete_blood_work.kit.Problem } {
+    if b.x == 0.0 { fail no("expression", "You cannot divide by zero.") }
+    let v = Val {}
+    let done = false
+    if a.exact is .Some(x) && b.exact is .Some(y) {
+        let parts = try x.div_rem(y)
+        if parts is .Ok(qr) && qr.1.is_zero() { v = whole_val(qr.0.clone())?; done = true }
+    }
+    if !done { v = float_val(a.x / b.x)? }
+    v.rad = a.rad != b.rad
+    v
+}
+
+priv fn remainder(a: Val, b: Val) -> Val fails { complete_blood_work.kit.Problem } {
+    if b.x == 0.0 { fail no("expression", "You cannot divide by zero.") }
+    if a.exact is .Some(x) && b.exact is .Some(y) {
+        let parts = try x.div_rem(y)
+        if parts is .Ok(qr) { return whole_val(qr.1.clone())? }
+    }
+    float_val(a.x - b.x * std.f64.trunc(a.x / b.x))?
+}
+
+priv fn Parser.product(mut p: Parser) -> Val fails { complete_blood_work.kit.Problem } {
+    let v = p.signed()?
+    loop {
+        let w = p.peek()
+        if p.take("*") { let r = p.signed()?; v = times(v, r)? }
+        else if p.take("/") { let r = p.signed()?; v = over(v, r)? }
+        else if p.take("mod") || p.take("%") { let r = p.signed()?; v = remainder(v, r)? }
+        // 2pi and 3(4+1) multiply; two numbers in a row do not.
+        else if !w.is_empty() && (w == "(" || (is_alpha(w.byte(0)) && starts_value(w))) { let r = p.signed()?; v = times(v, r)? }
+        else { break }
+    }
+    v
+}
+
+priv fn Parser.signed(mut p: Parser) -> Val fails { complete_blood_work.kit.Problem } {
+    p.depth += 1
+    if p.depth > 100 { fail no("expression", "There are too many brackets or signs.") }
+    let v = Val {}
+    if p.take("-") {
+        let r = p.signed()?
+        v = plus(whole_val(std.bigint.BigInt.zero())?, r, true)?
+    } else if p.take("+") {
+        v = p.signed()?
+    } else {
+        v = p.powered()?
+    }
+    p.depth -= 1
+    v
+}
+
+// -2^2 is -4 and 2^3^2 is 2^9, as in mathematics.
+priv fn Parser.powered(mut p: Parser) -> Val fails { complete_blood_work.kit.Problem } {
+    let v = p.after()?
+    if p.take("^") {
+        let e = p.signed()?
+        v = raise(v, e, "expression")?
+    }
+    v
+}
+
+priv fn raise(a: Val, b: Val, field: str) -> Val fails { complete_blood_work.kit.Problem } {
+    if a.exact is .Some(x) && b.exact is .Some(e) && !e.is_neg() {
+        let small = try e.to_u64_checked()
+        if x.bit_len() <= 1 {
+            // 0, 1 and -1 stay small whatever the power.
+            if e.is_zero() { return whole_val(std.bigint.BigInt.one())? }
+            if x.is_neg() {
+                let parts = try e.div_rem(std.bigint.BigInt.from_u64(2))
+                if parts is .Ok(qr) && qr.1.is_zero() { return whole_val(std.bigint.BigInt.one())? }
+            }
+            return whole_val(x.clone())?
+        }
+        let .Ok(n) = small else { fail no(field, "The answer is too big to show.") }
+        if n > BIG_BITS || (x.bit_len() - 1) * n > BIG_BITS { fail no(field, "The answer is too big to show.") }
+        return whole_val(x.pow(n.to_u32()))?
+    }
+    if a.x == 0.0 && b.x < 0.0 { fail no(field, "You cannot divide by zero.") }
+    float_val(std.f64.pow(a.x, b.x))?
+}
+
+priv fn Parser.after(mut p: Parser) -> Val fails { complete_blood_work.kit.Problem } {
+    let v = p.value()?
+    loop {
+        if p.take("!") { v = factorial_val(v, "expression")? }
+        else if p.take("deg") { v = float_val(v.x * std.f64.PI / 180.0)?; v.rad = true }
+        else if p.take("rad") { v.rad = true }
+        // "200 * 15%" is a percentage; "7 % 3" is a remainder.
+        else if p.peek() == "%" && !(p.at + 1 < p.words.len() && starts_value(p.words[p.at + 1])) { let _ = p.next(); v = float_val(v.x / 100.0)? }
+        else { break }
+    }
+    v
+}
+
+priv fn whole_of(v: Val, field: str, low: i64, high: i64) -> i64 fails { complete_blood_work.kit.Problem } {
+    if v.x != std.f64.floor(v.x) || v.x < low.to_f64() || v.x > high.to_f64() { fail no(field, "That needs a whole number from $low to $high.") }
+    v.x.to_i64()
+}
+
+priv fn factorial_big(n: i64) -> std.bigint.BigInt {
+    let out = std.bigint.BigInt.one()
+    for i in 2..=n { out = out.mul(std.bigint.BigInt.from_i64(i)) }
+    out
+}
+
+priv fn factorial_val(v: Val, field: str) -> Val fails { complete_blood_work.kit.Problem } {
+    let n = whole_of(v, field, 0, 3000)?
+    whole_val(factorial_big(n))?
+}
+
+/// n! / (n-r)!, divided by r! as well when the order does not matter.
+priv fn chosen(n: i64, r: i64, ordered: bool) -> std.bigint.BigInt {
+    let k = if !ordered && r > n - r { n - r } else { r }
+    let out = std.bigint.BigInt.one()
+    for i in 0..k {
+        out = out.mul(std.bigint.BigInt.from_i64(n - i))
+        if !ordered {
+            let parts = try out.div_rem(std.bigint.BigInt.from_i64(i + 1))
+            if parts is .Ok(qr) { out = qr.0.clone() }
+        }
+    }
+    out
+}
+
+priv fn big_gcd(a: std.bigint.BigInt, b: std.bigint.BigInt) -> std.bigint.BigInt {
+    let x = a.abs()
+    let y = b.abs()
+    while !y.is_zero() {
+        let parts = try x.div_rem(y)
+        let .Ok(qr) = parts else { break }
+        x = y
+        y = qr.1.clone()
+    }
+    x
+}
+
+priv fn quotient(a: std.bigint.BigInt, b: std.bigint.BigInt) -> std.bigint.BigInt {
+    let parts = try a.div_rem(b)
+    match parts { .Ok(qr) => qr.0.clone(), .Err(_) => std.bigint.BigInt.zero() }
+}
+
+priv fn Parser.value(mut p: Parser) -> Val fails { complete_blood_work.kit.Problem } {
+    let w = p.next()
+    if w.is_empty() { fail no("expression", "The sum is not finished yet.") }
+    if w == "(" {
+        let v = p.sum()?
+        // A bracket left open at the very end is closed for you.
+        if !p.take(")") && !p.peek().is_empty() { fail no("expression", "A closing bracket is missing.") }
+        return v
+    }
+    if is_digit(w.byte(0)) || w.byte(0) == '.' {
+        if !w.contains(".") && !w.contains("e") && w.len() <= 3000 {
+            let read = try std.bigint.BigInt.parse_radix(w, 10)
+            if read is .Ok(n) { return whole_val(n.clone())? }
+        }
+        let read = try std.num.parse_f64(w)
+        let .Ok(x) = read else { fail no("expression", "\"$w\" is not a number.") }
+        return float_val(x)?
+    }
+    if w == "pi" { return float_val(std.f64.PI)? }
+    if w == "e" { return float_val(std.f64.exp(1.0))? }
+    if w == "tau" { return float_val(std.f64.PI * 2.0)? }
+    if !is_alpha(w.byte(0)) { fail no("expression", "A number is missing before \"$w\".") }
+    p.call(w)?
+}
+
+priv fn Parser.call(mut p: Parser, name: str) -> Val fails { complete_blood_work.kit.Problem } {
+    let known = ["sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "ln", "log", "logten", "log2", "exp", "sqrt", "cbrt", "root", "abs", "floor", "ceil", "round", "ncr", "npr", "gcd", "lcm", "min", "max", "fact"]
+    let found = false
+    for k in known { if k == name { found = true } }
+    if !found { fail no("expression", "I do not know \"$name\". Try sin, cos, sqrt, log, ln, pi or ncr.") }
+    let values: Vec<Val> = []
+    if p.take("(") {
+        values.push(p.sum()?)
+        while p.take(",") { values.push(p.sum()?) }
+        if !p.take(")") && !p.peek().is_empty() { fail no("expression", "A closing bracket is missing.") }
+    } else {
+        // "sqrt 2" and "sin 30 deg" work without brackets.
+        values.push(p.signed()?)
+    }
+    let two = name == "root" || name == "ncr" || name == "npr" || name == "gcd" || name == "lcm" || name == "min" || name == "max"
+    if (two && values.len() != 2) || (!two && name != "log" && values.len() != 1) || values.len() > 2 {
+        fail no("expression", if two { "$name needs two numbers, such as $name(8, 3)." } else { "$name takes one number." })
+    }
+    let v = values[0].clone()
+    let x = v.x
+    let turn = if p.degrees { std.f64.PI / 180.0 } else { 1.0 }
+    match name {
+        "sin" | "cos" | "tan" => {
+            p.used_trig = true
+            let angle = if v.rad { x } else { x * turn }
+            let (s, c) = (std.f64.sin(angle), std.f64.cos(angle))
+            if name == "tan" && std.f64.abs(c) < 0.00000000000001 { fail no("expression", "tan has no value at that angle.") }
+            let r = if name == "sin" { s } else if name == "cos" { c } else { s / c }
+            float_val(if std.f64.abs(r) < 0.000000000000001 { 0.0 } else { r })?
+        }
+        "asin" | "acos" | "atan" => {
+            p.used_trig = true
+            if name != "atan" && std.f64.abs(x) > 1.0 { fail no("expression", "$name only works from -1 to 1.") }
+            let r = if name == "asin" { std.f64.asin(x) } else if name == "acos" { std.f64.acos(x) } else { std.f64.atan(x) }
+            float_val(r / turn)?
+        }
+        "sinh" => float_val(std.f64.sinh(x))?
+        "cosh" => float_val(std.f64.cosh(x))?
+        "tanh" => float_val(std.f64.tanh(x))?
+        "exp" => float_val(std.f64.exp(x))?
+        "sqrt" => float_val(std.f64.sqrt(x))?
+        "cbrt" => float_val(std.f64.cbrt(x))?
+        "root" => float_val(nth_root(x, values[1].x, "expression")?)?
+        "ln" | "log" | "logten" | "log2" => {
+            if x <= 0.0 { fail no("expression", "A logarithm needs a number bigger than zero.") }
+            if values.len() == 2 {
+                let base = values[1].x
+                if base <= 0.0 || base == 1.0 { fail no("expression", "The base has to be bigger than zero, and not 1.") }
+                float_val(std.f64.ln(x) / std.f64.ln(base))?
+            } else if name == "ln" { float_val(std.f64.ln(x))? }
+            else if name == "log2" { float_val(std.f64.log2(x))? }
+            else { float_val(std.f64.log10(x))? }
+        }
+        "abs" => if v.exact is .Some(n) { whole_val(n.abs())? } else { float_val(std.f64.abs(x))? }
+        "floor" | "ceil" | "round" => {
+            if v.exact.is_some() { return v }
+            float_val(if name == "floor" { std.f64.floor(x) } else if name == "ceil" { std.f64.ceil(x) } else { std.f64.round(x) })?
+        }
+        "fact" => factorial_val(v, "expression")?
+        "ncr" | "npr" => {
+            let n = whole_of(v, "expression", 0, 3000)?
+            let r = whole_of(values[1], "expression", 0, n)?
+            whole_val(chosen(n, r, name == "npr"))?
+        }
+        "gcd" | "lcm" => {
+            let .Some(a) = v.exact else { fail no("expression", "$name needs whole numbers.") }
+            let .Some(b) = values[1].exact else { fail no("expression", "$name needs whole numbers.") }
+            let g = big_gcd(a, b)
+            if name == "gcd" { whole_val(g)? }
+            else if g.is_zero() { whole_val(g)? }
+            else { times(whole_val(quotient(a.abs(), g))?, whole_val(b.abs())?)? }
+        }
+        _ => {
+            let first = if name == "min" { v.x <= values[1].x } else { v.x >= values[1].x }
+            if first { v } else { values[1].clone() }
+        }
+    }
+}
+
+priv fn nth_root(x: f64, degree: f64, field: str) -> f64 fails { complete_blood_work.kit.Problem } {
+    if degree == 0.0 { fail no(field, "There is no 0th root.") }
+    let odd = degree == std.f64.floor(degree) && std.f64.rem_euclid(degree, 2.0) == 1.0
+    if x < 0.0 && !odd { fail no(field, "A negative number only has odd roots, such as the cube root.") }
+    let size = std.f64.pow(std.f64.abs(x), 1.0 / degree)
+    // Exact roots come out exact: the cube root of 27 is 3, not 3.0000000000000004.
+    let near = std.f64.round(size)
+    if std.f64.pow(near, degree) == std.f64.abs(x) { size = near }
+    if x < 0.0 { 0.0 - size } else { size }
+}
+
+/// The answer to a whole sum, and whether it used an angle.
+priv fn evaluate(typed: str, degrees: bool) -> (Val, bool) fails { complete_blood_work.kit.Problem } {
+    let p = Parser { words: words_of(typed)?, degrees }
+    let v = p.sum()?
+    if !p.peek().is_empty() {
+        let w = p.peek()
+        fail no("expression", if w == ")" { "There is a closing bracket too many." } else { "Something is missing before \"$w\"." })
+    }
+    (v, p.used_trig)
+}
+
+/// Shows a result, keeping every digit of a long whole number.
+priv fn shown(v: Val) -> complete_blood_work.kit.Out {
+    if v.exact is .Some(n) {
+        let digits = n.to_str()
+        if digits.len() <= 24 { return say(grouped(digits)) }
+        let from: u64 = if n.is_neg() { 1 } else { 0 }
+        let count = digits.len() - from
+        let out = say("${digits[0..from]}${digits[from..from + 1]}.${digits[from + 1..from + 8]}e+${count - 1}")
+        out.text = digits
+        out.note = "The exact answer has $count digits."
+        return out
+    }
+    say(sig(v.x))
+}
+
+priv fn calculator(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let degrees = a.get("angle") == "Degrees"
+    let (v, trig) = evaluate(a.get("expression"), degrees)?
+    let out = shown(v)
+    if trig && out.note.is_empty() {
+        out.note = if degrees { "Plain angles are read as degrees. Write rad after a number for radians." } else { "Plain angles are read as radians. Write deg after a number for degrees." }
+    }
+    out
+}
+
+priv fn percent(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = real(a, "a")?
+    let y = real(a, "b")?
+    match id {
+        "percent-of" => {
+            let out = say(sig(y * x / 100.0))
+            out.row("Added on", sig(y + y * x / 100.0))
+            out.row("Taken off", sig(y - y * x / 100.0))
+            out
+        }
+        "what-percent" => {
+            if y == 0.0 { fail no("b", "You cannot take a share of zero.") }
+            say("${sig(x / y * 100.0)}%")
+        }
+        "percent-change" => {
+            if x == 0.0 { fail no("a", "A change from zero cannot be shown in percent.") }
+            let change = (y - x) / std.f64.abs(x) * 100.0
+            let out = say("${sig(std.f64.abs(change))}% ${if change > 0.0 { "up" } else if change < 0.0 { "down" } else { "no change" }}")
+            out.row("Difference", sig(y - x))
+            out
+        }
+        _ => {
+            let middle = (std.f64.abs(x) + std.f64.abs(y)) / 2.0
+            if middle == 0.0 { return say("0%") }
+            say("${sig(std.f64.abs(x - y) / middle * 100.0)}%").noted("The gap divided by the average of the two numbers.")
+        }
+    }
+}
+
+/// The smallest whole numbers in the same ratio, for decimals with up to six places.
+priv fn smallest(x: f64, y: f64) -> Option<(u64, u64)> {
+    let scale: f64 = 1.0
+    for _i in 0..7 {
+        let p = x * scale
+        let q = y * scale
+        if p < 9.0e15 && q < 9.0e15 && std.f64.abs(p - std.f64.round(p)) < 0.000001 && std.f64.abs(q - std.f64.round(q)) < 0.000001 {
+            let m = std.f64.round(p).to_u64()
+            let n = std.f64.round(q).to_u64()
+            let g = m
+            let h = n
+            while h > 0 { let r = g % h; g = h; h = r }
+            if g == 0 { return .None }
+            return .Some((m / g, n / g))
+        }
+        scale *= 10.0
+    }
+    .None
+}
+
+priv fn simplify_ratio(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = positive(a, "a")?
+    let y = positive(a, "b")?
+    let out = match smallest(x, y) {
+        .Some(r) => say("${r.0}:${r.1}")
+        .None => say("${sig(x / y)}:1")
+    }
+    out.row("As one number", "${sig(x / y)}:1")
+    out.row("Parts of the whole", "${sig(x / (x + y) * 100.0)}% and ${sig(y / (x + y) * 100.0)}%")
+    out
+}
+
+priv fn proportion(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = real(a, "a")?
+    if x == 0.0 { fail no("a", "A cannot be zero.") }
+    let y = real(a, "b")?
+    let z = real(a, "c")?
+    let out = say(sig(z * y / x))
+    out.row("Reads as", "${sig(x)} : ${sig(y)} = ${sig(z)} : ${sig(z * y / x)}")
+    out
+}
+
+priv fn aspect_ratio(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let w = positive(a, "width")?
+    let h = positive(a, "height")?
+    let out = match smallest(w, h) {
+        .Some(r) => say("${r.0}:${r.1}")
+        .None => say("${sig(w / h)}:1")
+    }
+    out.row("As one number", "${complete_blood_work.kit.pretty(w / h, 4)}:1")
+    let nw = not_negative(a, "new-width")?
+    let nh = not_negative(a, "new-height")?
+    if nw > 0.0 { out.row("At width ${sig(nw)}", "${sig(nw)} x ${complete_blood_work.kit.pretty(nw * h / w)}") }
+    if nh > 0.0 { out.row("At height ${sig(nh)}", "${complete_blood_work.kit.pretty(nh * w / h)} x ${sig(nh)}") }
+    out
+}
+
+priv fn average(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let xs = reals(a.get("numbers"), "numbers")?
+    let n = xs.len()
+    let total: f64 = 0.0
+    for x in xs { total += x }
+    let mean = total / n.to_f64()
+    let sorted = xs.clone()
+    sorted.sort_by { p, q => if p < q { .Less } else if p > q { .Greater } else { .Equal } }
+    let median = if n % 2 == 1 { sorted[n / 2] } else { (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0 }
+    let squares: f64 = 0.0
+    for x in xs { squares += (x - mean) * (x - mean) }
+    let population = std.f64.sqrt(squares / n.to_f64())
+    let sample = if n > 1 { sig(std.f64.sqrt(squares / (n - 1).to_f64())) } else { "needs two numbers" }
+    let best: u64 = 1
+    let modes: Vec<str> = []
+    let run: u64 = 0
+    for i in 0..n {
+        run += 1
+        if i + 1 == n || sorted[i + 1] != sorted[i] {
+            if run > best { best = run; modes.clear() }
+            if run == best && best > 1 { modes.push(sig(sorted[i])) }
+            run = 0
+        }
+    }
+    let spread = id == "standard-deviation"
+    let out = say(if spread { sample.clone() } else { sig(mean) })
+    out.row("Mean (average)", sig(mean))
+    out.row("Median (middle)", sig(median))
+    out.row("Most common", if modes.is_empty() { "no number repeats" } else if modes.len() > 10 { "more than ten tie" } else { std.text.join(modes, "  ") })
+    out.row("Total", sig(total))
+    out.row("How many", "$n")
+    out.row("Smallest", sig(sorted[0]))
+    out.row("Largest", sig(sorted[n - 1]))
+    out.row("Standard deviation (sample)", sample)
+    out.row("Standard deviation (whole group)", sig(population))
+    if spread { out.note = "The large number is the sample standard deviation." }
+    out
+}
+
+priv fn weighted_average(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let top: f64 = 0.0
+    let weights: f64 = 0.0
+    let count: u64 = 0
+    for line in a.lines("lines") {
+        if line.trim().is_empty() { continue }
+        let pair = reals(line.replace(":", " ").replace("x", " ").replace("@", " "), "lines")?
+        if pair.len() != 2 { fail no("lines", "Each line needs a value and its weight, such as 90 3.") }
+        if pair[1] < 0.0 { fail no("lines", "A weight cannot be negative.") }
+        top += pair[0] * pair[1]
+        weights += pair[1]
+        count += 1
+    }
+    if weights == 0.0 { fail no("lines", "The weights add up to zero.") }
+    let out = say(sig(top / weights))
+    out.row("Lines", "$count")
+    out.row("Total weight", sig(weights))
+    out
+}
+
+priv fn mulmod(a: u64, b: u64, m: u64) -> u64 {
+    // Every value stays under m < 2^63, so no step overflows.
+    let out: u64 = 0
+    let x = a % m
+    let y = b
+    while y > 0 {
+        if y % 2 == 1 { out = (out + x) % m }
+        x = (x + x) % m
+        y /= 2
+    }
+    out
+}
+
+priv fn powmod(a: u64, e: u64, m: u64) -> u64 {
+    let out: u64 = 1
+    let x = a % m
+    let k = e
+    while k > 0 {
+        if k % 2 == 1 { out = mulmod(out, x, m) }
+        x = mulmod(x, x, m)
+        k /= 2
+    }
+    out
+}
+
+// Miller-Rabin with these bases is exact for every 64-bit number.
+pub fn is_prime(n: u64) -> bool {
+    let bases: [u64; 12] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]
+    if n < 2 { return false }
+    for p in bases { if n % p == 0 { return n == p } }
+    let d = n - 1
+    let r: u64 = 0
+    while d % 2 == 0 { d /= 2; r += 1 }
+    for a in bases {
+        let x = powmod(a, d, n)
+        if x == 1 || x == n - 1 { continue }
+        let witness = true
+        for _i in 1..r {
+            x = mulmod(x, x, n)
+            if x == n - 1 { witness = false; break }
+        }
+        if witness { return false }
+    }
+    true
+}
+
+/// A proper factor of an odd composite number (Pollard's rho).
+priv fn factor_of(n: u64) -> u64 {
+    let c: u64 = 1
+    loop {
+        let x: u64 = 2
+        let y: u64 = 2
+        let g: u64 = 1
+        while g == 1 {
+            x = (mulmod(x, x, n) + c) % n
+            y = (mulmod(y, y, n) + c) % n
+            y = (mulmod(y, y, n) + c) % n
+            let p = if x > y { x - y } else { y - x }
+            let q = n
+            while p > 0 { let r = q % p; q = p; p = r }
+            g = q
+        }
+        if g != n { return g }
+        c += 1
+    }
+    n
+}
+
+priv fn split(n: u64, mut out: Vec<u64>) {
+    if n == 1 { return }
+    if is_prime(n) { out.push(n); return }
+    let d = factor_of(n)
+    split(d, mut out)
+    split(n / d, mut out)
+}
+
+priv fn factors(n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let left = n
+    let p: u64 = 2
+    while p < 1000 && p <= left {
+        while left % p == 0 { out.push(p); left /= p }
+        p += 1
+    }
+    if left > 1 { split(left, mut out) }
+    out.sort()
+    out
+}
+
+priv fn prime(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let big = integer(a.get("number"), 10, "number")?
+    let limit = std.bigint.BigInt.from_u64(1000000000000000000)
+    if big < std.bigint.BigInt.zero() || big > limit { fail no("number", "Use a whole number from 0 to 1,000,000,000,000,000,000.") }
+    let n = big.to_u64_wrapping()
+    let yes = is_prime(n)
+    let out = say(if yes { "Yes, ${grouped(big.to_str())} is prime" } else { "No, ${grouped(big.to_str())} is not prime" })
+    if n > 1 {
+        let all = factors(n)
+        let parts: Vec<str> = []
+        let i: u64 = 0
+        while i < all.len() {
+            let k: u64 = 1
+            while i + k < all.len() && all[i + k] == all[i] { k += 1 }
+            parts.push(if k == 1 { "${all[i]}" } else { "${all[i]}^$k" })
+            i += k
+        }
+        out.row("Prime factors", std.text.join(parts, " x "))
+    }
+    let next = n + 1
+    while !is_prime(next) { next += 1 }
+    out.row("Next prime", grouped("$next"))
+    out
+}
+
+priv fn gcd_lcm(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let words = number_list(a.get("numbers"), "numbers")?
+    if words.len() < 2 { fail no("numbers", "Type at least two whole numbers.") }
+    if words.len() > 200 { fail no("numbers", "Use up to 200 numbers.") }
+    let g = std.bigint.BigInt.zero()
+    let l = std.bigint.BigInt.one()
+    for w in words {
+        let n = integer(w, 10, "numbers")?.abs()
+        g = big_gcd(g, n)
+        if n.is_zero() || l.is_zero() { l = std.bigint.BigInt.zero() }
+        else { l = quotient(l, big_gcd(l, n)).mul(n) }
+        if l.bit_len() > BIG_BITS { fail no("numbers", "The answer is too big to show.") }
+    }
+    let out = say("GCD ${grouped(g.to_str())}")
+    out.row("Greatest common divisor", grouped(g.to_str()))
+    out.row("Least common multiple", grouped(l.to_str()))
+    out
+}
+
+priv fn whole_field(a: complete_blood_work.kit.Args, key: str, high: i64) -> i64 fails { complete_blood_work.kit.Problem } {
+    let big = integer(a.get(key), 10, key)?
+    if big.is_neg() || big > std.bigint.BigInt.from_i64(high) { fail no(key, "Please use a whole number from 0 to ${grouped("$high")}.") }
+    big.to_i64_wrapping()
+}
+
+priv fn factorial_tool(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let n = whole_field(a, "number", 3000)?
+    shown(whole_val(factorial_big(n))?)
+}
+
+priv fn combinations(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let n = whole_field(a, "n", 3000)?
+    let r = whole_field(a, "r", 3000)?
+    if r > n { fail no("r", "You cannot choose more things than there are.") }
+    let c = chosen(n, r, false)
+    let p = chosen(n, r, true)
+    let out = shown(whole_val(c.clone())?)
+    out.row("Order does not matter (nCr)", c.to_str())
+    out.row("Order matters (nPr)", p.to_str())
+    out
+}
+
+priv fn power_tool(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let (base, _) = evaluate_field(a, "base")?
+    let (exponent, _) = evaluate_field(a, "exponent")?
+    shown(raise(base, exponent, "exponent")?)
+}
+
+priv fn evaluate_field(a: complete_blood_work.kit.Args, key: str) -> (Val, bool) fails { complete_blood_work.kit.Problem } {
+    let done = try evaluate(a.get(key), true)
+    match done {
+        .Ok(v) => (v.0.clone(), v.1)
+        .Err(e) => fail no(key, e.message)
+    }
+}
+
+priv fn root_tool(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = real(a, "number")?
+    let degree = real(a, "degree")?
+    say(sig(nth_root(x, degree, "number")?))
+}
+
+priv fn logarithm(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = positive(a, "number")?
+    let base = positive(a, "base")?
+    if base == 1.0 { fail no("base", "The base cannot be 1.") }
+    let value = if base == 10.0 { std.f64.log10(x) } else if base == 2.0 { std.f64.log2(x) } else { std.f64.ln(x) / std.f64.ln(base) }
+    let out = say(sig(value))
+    out.row("Natural log (ln)", sig(std.f64.ln(x)))
+    out.row("Base 10", sig(std.f64.log10(x)))
+    out.row("Base 2", sig(std.f64.log2(x)))
+    out
+}
+
+priv fn modulo(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = integer(a.get("a"), 10, "a")?
+    let y = integer(a.get("b"), 10, "b")?
+    if y.is_zero() { fail no("b", "You cannot divide by zero.") }
+    let parts = try x.div_rem(y)
+    let .Ok(qr) = parts else { fail no("b", "You cannot divide by zero.") }
+    let q = qr.0.clone()
+    let r = qr.1.clone()
+    // The modulo takes the divisor's sign; the remainder takes the dividend's.
+    let m = if !r.is_zero() && r.is_neg() != y.is_neg() { r.add(y) } else { r.clone() }
+    let out = say("${m.to_str()}")
+    out.row("Modulo (sign of the divisor, as in Python)", m.to_str())
+    out.row("Remainder (sign of the number, as in C and JavaScript)", r.to_str())
+    out.row("Whole quotient", q.to_str())
+    out
+}
+
+priv fn quadratic(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let p = real(a, "a")?
+    let q = real(a, "b")?
+    let r = real(a, "c")?
+    if p == 0.0 {
+        if q == 0.0 { fail no("a", "With a and b both zero there is nothing to solve.") }
+        return say("x = ${sig(0.0 - r / q)}").noted("a is zero, so this is a straight line with one answer.")
+    }
+    let d = q * q - 4.0 * p * r
+    let middle = 0.0 - q / (2.0 * p)
+    if d < 0.0 {
+        let im = sig(std.f64.sqrt(0.0 - d) / std.f64.abs(2.0 * p))
+        let out = say("x = ${sig(middle)} ± ${im}i")
+        out.row("First", "${sig(middle)} + ${im}i")
+        out.row("Second", "${sig(middle)} - ${im}i")
+        out.note = "No real answers: the curve never crosses zero."
+        return out
+    }
+    let root = std.f64.sqrt(d)
+    // Adding values of the same sign first keeps the small answer accurate.
+    let big = 0.0 - (q + std.f64.copysign(root, q)) / 2.0
+    let first = if big == 0.0 { 0.0 } else { big / p }
+    let second = if big == 0.0 { 0.0 } else { r / big }
+    let (low, high) = if first < second { (first, second) } else { (second, first) }
+    let out = say(if d == 0.0 { "x = ${sig(low)}" } else { "x = ${sig(low)} or ${sig(high)}" })
+    out.row("Turning point", "x = ${sig(middle)}, y = ${sig(r - q * q / (4.0 * p))}")
+    out.row("b² - 4ac", sig(d))
+    out
+}
+
+/// A fraction in lowest terms with a positive bottom.
+priv struct Ratio { top: std.bigint.BigInt, bottom: std.bigint.BigInt }
+
+priv fn ratio(top: std.bigint.BigInt, bottom: std.bigint.BigInt, field: str) -> Ratio fails { complete_blood_work.kit.Problem } {
+    if bottom.is_zero() { fail no(field, "A fraction cannot have zero at the bottom.") }
+    let g = big_gcd(top, bottom)
+    let t = quotient(top, g)
+    let b = quotient(bottom, g)
+    if b.is_neg() { Ratio { top: t.neg(), bottom: b.neg() } } else { Ratio { top: t, bottom: b } }
+}
+
+/// Reads "3/4", "1 1/2", "-2" or "0.25".
+priv fn read_ratio(text: str, field: str) -> Ratio fails { complete_blood_work.kit.Problem } {
+    let s = text.trim().replace(",", "").replace("−", "-")
+    if s.len() > 200 { fail no(field, "That number is too long.") }
+    let minus = s.starts_with("-")
+    if minus { s = s[1..s.len()].trim().clone() }
+    let halves = std.text.split(s, "/")
+    if halves.len() > 2 || s.is_empty() { fail no(field, "Write a fraction like 3/4, a mixed number like 1 1/2, or a decimal.") }
+    let out = Ratio { top: std.bigint.BigInt.zero(), bottom: std.bigint.BigInt.one() }
+    let unsigned = halves[0].trim().clone()
+    let words = std.text.split_whitespace(unsigned)
+    let whole = std.bigint.BigInt.zero()
+    let top = unsigned.clone()
+    if words.len() == 2 && halves.len() == 2 {
+        whole = digits_only(words[0], field)?
+        top = words[1].clone()
+    }
+    if halves.len() == 2 {
+        let t = digits_only(top, field)?
+        let b = digits_only(halves[1].trim(), field)?
+        out = ratio(whole.mul(b).add(t), b, field)?
+    } else {
+        let point = std.text.split(top, ".")
+        if point.len() > 2 || top == "." { fail no(field, "That is not a number.") }
+        let after = if point.len() == 2 { point[1].clone() } else { "" }
+        let joined = "${point[0]}$after"
+        let t = digits_only(joined, field)?
+        let b = std.bigint.BigInt.from_u64(10).pow(after.len().to_u32())
+        out = ratio(t, b, field)?
+    }
+    if minus { out.top = out.top.neg() }
+    out
+}
+
+priv fn digits_only(s: str, field: str) -> std.bigint.BigInt fails { complete_blood_work.kit.Problem } {
+    for i in 0..s.len() { if !is_digit(s.byte(i)) { fail no(field, "Write a fraction like 3/4, a mixed number like 1 1/2, or a decimal.") } }
+    if s.is_empty() { fail no(field, "Part of the fraction is missing.") }
+    integer(s, 10, field)?
+}
+
+priv fn show_ratio(r: Ratio) -> complete_blood_work.kit.Out {
+    let plain = if r.bottom == std.bigint.BigInt.one() { r.top.to_str() } else { "${r.top.to_str()}/${r.bottom.to_str()}" }
+    let out = say(plain)
+    let whole = quotient(r.top, r.bottom)
+    let rest = r.top.sub(whole.mul(r.bottom)).abs()
+    if !whole.is_zero() && !rest.is_zero() { out.row("Mixed number", "${whole.to_str()} ${rest.to_str()}/${r.bottom.to_str()}") }
+    let value = r.top.to_f64() / r.bottom.to_f64()
+    if std.f64.is_finite(value) { out.row("Decimal", sig(value)) }
+    out
+}
+
+priv fn fraction_tool(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = read_ratio(a.get("a"), "a")?
+    let y = read_ratio(a.get("b"), "b")?
+    let r = match a.get("op") {
+        "Add" => ratio(x.top.mul(y.bottom).add(y.top.mul(x.bottom)), x.bottom.mul(y.bottom), "b")?
+        "Subtract" => ratio(x.top.mul(y.bottom).sub(y.top.mul(x.bottom)), x.bottom.mul(y.bottom), "b")?
+        "Multiply" => ratio(x.top.mul(y.top), x.bottom.mul(y.bottom), "b")?
+        _ => {
+            if y.top.is_zero() { fail no("b", "You cannot divide by zero.") }
+            ratio(x.top.mul(y.bottom), x.bottom.mul(y.top), "b")?
+        }
+    }
+    show_ratio(r)
+}
+
+priv fn to_fraction(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } { show_ratio(read_ratio(a.get("number"), "number")?) }
+
+priv fn base_converter(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let from = a.whole("from", 2, 36)?.to_u32()
+    let to = a.whole("to", 2, 36)?.to_u32()
+    let typed = std.text.lower(a.get("number").trim())
+    let prefix = if from == 16 { "0x" } else if from == 2 { "0b" } else if from == 8 { "0o" } else { "" }
+    if !prefix.is_empty() && typed.starts_with(prefix) { typed = typed[2..typed.len()].clone() }
+    if typed.contains(".") { fail no("number", "Only whole numbers can be changed between bases.") }
+    let n = integer(typed, from, "number")?
+    let result = std.text.upper(n.to_str_radix(to))
+    let out = say(if result.len() <= 40 { result.clone() } else { "${result[0..36]}..." })
+    if result.len() > 40 { out.text = result.clone() }
+    out.row("Binary (2)", n.to_str_radix(2))
+    out.row("Octal (8)", n.to_str_radix(8))
+    out.row("Decimal (10)", n.to_str())
+    out.row("Hexadecimal (16)", std.text.upper(n.to_str_radix(16)))
+    out
+}
+
+priv const ROMAN_VALUES: [u64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1]
+priv const ROMAN_LETTERS: [str; 13] = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"]
+
+priv fn to_roman_digits(n: u64) -> str {
+    let out = ""
+    let left = n
+    for i in 0..13 {
+        while left >= ROMAN_VALUES[i] { out.push(ROMAN_LETTERS[i]); left -= ROMAN_VALUES[i] }
+    }
+    out
+}
+
+priv fn roman(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let typed = a.get("number").trim().clone()
+    let to = a.get("to")
+    let digits = !typed.is_empty() && is_digit(typed.byte(0))
+    if to == "Roman" || (to == "Work it out" && digits) {
+        let n = integer(typed, 10, "number")?
+        if n < std.bigint.BigInt.one() || n > std.bigint.BigInt.from_u64(3999) { fail no("number", "Roman numerals go from 1 to 3999.") }
+        return say(to_roman_digits(n.to_u64_wrapping()))
+    }
+    let upper = std.text.upper(typed)
+    let rest = upper.clone()
+    let total: u64 = 0
+    for i in 0..13 {
+        while rest.starts_with(ROMAN_LETTERS[i]) && total < 4000 {
+            total += ROMAN_VALUES[i]
+            rest = rest[ROMAN_LETTERS[i].len()..rest.len()].clone()
+        }
+    }
+    // Only the standard spelling counts, so IIII and IC are refused.
+    if !rest.is_empty() || total == 0 || total > 3999 || to_roman_digits(total) != upper {
+        fail no("number", "That is not a standard Roman numeral. They use I, V, X, L, C, D and M.")
+    }
+    say("$total")
+}
+
+priv const ONES: [str; 20] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+priv const TENS: [str; 10] = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+priv const SCALES: [str; 7] = ["", "thousand", "million", "billion", "trillion", "quadrillion", "quintillion"]
+
+priv fn under_thousand(n: u64, british: bool) -> str {
+    let parts: Vec<str> = []
+    if n >= 100 { parts.push("${ONES[n / 100]} hundred") }
+    let rest = n % 100
+    if rest > 0 {
+        if british && n >= 100 { parts.push("and") }
+        parts.push(if rest < 20 { ONES[rest].clone() } else if rest % 10 == 0 { TENS[rest / 10].clone() } else { "${TENS[rest / 10]}-${ONES[rest % 10]}" })
+    }
+    std.text.join(parts, " ")
+}
+
+pub fn words_for(n: u64, british: bool) -> str {
+    if n == 0 { return "zero" }
+    let groups: Vec<u64> = []
+    let left = n
+    while left > 0 { groups.push(left % 1000); left /= 1000 }
+    let parts: Vec<str> = []
+    for j in 0..groups.len() {
+        let i = groups.len() - 1 - j
+        if groups[i] == 0 { continue }
+        // British English: "one thousand and five".
+        if british && i == 0 && groups[i] < 100 && !parts.is_empty() { parts.push("and") }
+        parts.push(under_thousand(groups[i], british))
+        if i > 0 { parts.push(SCALES[i].clone()) }
+    }
+    std.text.join(parts, " ")
+}
+
+/// The sign, whole part and decimals of a typed number, read digit by digit so nothing is rounded.
+priv fn decimal_parts(typed: str, field: str) -> (bool, u64, str) fails { complete_blood_work.kit.Problem } {
+    let s = typed.trim().replace(",", "").replace("$", "").replace("£", "").replace("€", "").replace("₹", "").replace("¥", "").replace(" ", "")
+    let minus = s.starts_with("-")
+    if minus { s = s[1..s.len()].clone() }
+    let parts = std.text.split(s, ".")
+    if parts.len() > 2 || s.is_empty() || s == "." { fail no(field, "Type a number such as 1234.56.") }
+    let after = if parts.len() == 2 { parts[1].clone() } else { "" }
+    for piece in [parts[0].clone(), after.clone()] {
+        for i in 0..piece.len() { if !is_digit(piece.byte(i)) { fail no(field, "Type a number such as 1234.56.") } }
+    }
+    let whole = parts[0].clone()
+    while whole.starts_with("0") { whole = whole[1..whole.len()].clone() }
+    if whole.len() > 18 { fail no(field, "That number is too big. Use up to 18 digits.") }
+    let n: u64 = 0
+    for i in 0..whole.len() { n = n * 10 + (whole.byte(i) - '0').to_u64() }
+    (minus, n, after)
+}
+
+priv fn lettered(words: str, how: str) -> str {
+    if how == "UPPERCASE" { return std.text.upper(words) }
+    let title = how == "Title Case"
+    let out = ""
+    let start = true
+    for i in 0..words.len() {
+        let piece = words[i..i + 1].clone()
+        out.push(if start { std.text.upper(piece) } else { piece.clone() })
+        start = title && (piece == " " || piece == "-")
+    }
+    out
+}
+
+priv fn number_to_words(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let (minus, whole, after) = decimal_parts(a.get("number"), "number")?
+    if after.len() > 30 { fail no("number", "Use up to 30 decimals.") }
+    let words = words_for(whole, a.get("style") == "British")
+    if !after.is_empty() {
+        words.push(" point")
+        for i in 0..after.len() { words.push(" ${ONES[(after.byte(i) - '0').to_u64()]}") }
+    }
+    if minus && (whole > 0 || after.replace("0", "") != "") { words = "minus $words" }
+    let out = complete_blood_work.kit.Out { text: lettered(words, a.get("letters")) }
+    out
+}
+
+priv fn amount_in_words(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let (minus, whole, after) = decimal_parts(a.get("amount"), "amount")?
+    if minus { fail no("amount", "A cheque cannot be for less than zero.") }
+    let (one, many, small_one, small_many) = match a.get("currency") {
+        "Pounds" => ("pound", "pounds", "penny", "pence")
+        "Euros" => ("euro", "euros", "cent", "cents")
+        "Indian rupees" => ("rupee", "rupees", "paisa", "paise")
+        "Canadian dollars" => ("Canadian dollar", "Canadian dollars", "cent", "cents")
+        "Australian dollars" => ("Australian dollar", "Australian dollars", "cent", "cents")
+        "Japanese yen" => ("yen", "yen", "", "")
+        _ => ("dollar", "dollars", "cent", "cents")
+    }
+    let decimals = after.clone()
+    while decimals.ends_with("0") { decimals = decimals[0..decimals.len() - 1].clone() }
+    if small_one.is_empty() && !decimals.is_empty() { fail no("amount", "Japanese yen have no smaller coin. Use a whole number.") }
+    if decimals.len() > 2 { fail no("amount", "Use no more than two decimals.") }
+    while decimals.len() < 2 { decimals.push("0") }
+    let small = (decimals.byte(0) - '0').to_u64() * 10 + (decimals.byte(1) - '0').to_u64()
+    let british = a.get("style") == "British"
+    let words = "${words_for(whole, british)} ${if whole == 1 { one } else { many }}"
+    if small > 0 { words.push(" and ${words_for(small, british)} ${if small == 1 { small_one } else { small_many }}") }
+    if a.on("only") { words.push(" only") }
+    let figures = grouped("$whole")
+    if !small_one.is_empty() { figures.push(".$decimals") }
+    let out = complete_blood_work.kit.Out { text: lettered(words, a.get("letters")) }
+    out.row("In figures", figures)
+    out
+}
+
+// MARK: converters
+
+/// One unit: `size` of the kind's base unit.
+priv struct Measure { name: str, size: f64 }
+
+priv fn m(name: str, size: f64) -> Measure { Measure { name: name.clone(), size } }
+
+priv fn measures(id: str) -> Vec<Measure> {
+    let pound: f64 = 0.45359237
+    let gravity: f64 = 9.80665
+    let inch: f64 = 0.0254
+    let foot = inch * 12.0
+    let us_gallon = 231.0 * inch * inch * inch * 1000000.0
+    let uk_gallon: f64 = 4546.09
+    match id {
+        "convert-area" => [
+            m("square meters", 1.0), m("square feet", foot * foot), m("square inches", inch * inch), m("square yards", 9.0 * foot * foot),
+            m("acres", 43560.0 * foot * foot), m("hectares", 10000.0), m("square kilometers", 1000000.0), m("square miles", 27878400.0 * foot * foot), m("square centimeters", 0.0001),
+        ]
+        "convert-pressure" => [
+            m("bar", 100000.0), m("psi", pound * gravity / (inch * inch)), m("kilopascals", 1000.0), m("pascals", 1.0), m("atmospheres", 101325.0),
+            m("millibar", 100.0), m("mmHg", 133.322387415), m("inHg", 133.322387415 * 25.4),
+        ]
+        "convert-energy" => [
+            m("food calories (kcal)", 4184.0), m("kilojoules", 1000.0), m("joules", 1.0), m("small calories", 4.184), m("watt hours", 3600.0),
+            m("kilowatt hours", 3600000.0), m("BTU", 1055.05585262), m("foot-pounds", pound * gravity * foot),
+        ]
+        "convert-power" => [
+            m("horsepower", 550.0 * pound * gravity * foot), m("kilowatts", 1000.0), m("watts", 1.0), m("metric horsepower", 75.0 * gravity),
+            m("megawatts", 1000000.0), m("BTU per hour", 1055.05585262 / 3600.0),
+        ]
+        "convert-angle" => [
+            m("degrees", std.f64.PI / 180.0), m("radians", 1.0), m("gradians", std.f64.PI / 200.0), m("turns", 2.0 * std.f64.PI),
+            m("arcminutes", std.f64.PI / 10800.0), m("arcseconds", std.f64.PI / 648000.0),
+        ]
+        "convert-time" => [
+            m("hours", 3600.0), m("minutes", 60.0), m("seconds", 1.0), m("days", 86400.0), m("weeks", 604800.0),
+            m("months (average)", 2629746.0), m("years (average)", 31556952.0), m("milliseconds", 0.001),
+        ]
+        "convert-cooking" => [
+            m("US cups", us_gallon / 16.0), m("milliliters", 1.0), m("US tablespoons", us_gallon / 256.0), m("US teaspoons", us_gallon / 768.0),
+            m("US fluid ounces", us_gallon / 128.0), m("US pints", us_gallon / 8.0), m("US quarts", us_gallon / 4.0), m("US gallons", us_gallon), m("liters", 1000.0),
+            m("metric cups (250 mL)", 250.0), m("metric tablespoons (15 mL)", 15.0), m("metric teaspoons (5 mL)", 5.0), m("Australian tablespoons (20 mL)", 20.0),
+            m("UK fluid ounces", uk_gallon / 160.0), m("UK pints", uk_gallon / 8.0),
+        ]
+        "convert-computer-size" => [
+            m("GiB (1024 MiB)", 1073741824.0), m("GB (1000 MB)", 1000000000.0), m("MiB (1024 KiB)", 1048576.0), m("MB (1000 KB)", 1000000.0),
+            m("KiB (1024 bytes)", 1024.0), m("KB (1000 bytes)", 1000.0), m("bytes", 1.0), m("bits", 0.125), m("TiB (1024 GiB)", 1099511627776.0), m("TB (1000 GB)", 1000000000000.0),
+            m("megabits", 125000.0), m("gigabits", 125000000.0),
+        ]
+        "convert-fuel-economy" => [
+            m("miles per US gallon", 1609.344 / us_gallon), m("liters per 100 km", -100.0), m("km per liter", 1.0), m("miles per UK gallon", 1609.344 / uk_gallon),
+        ]
+        _ => []
+    }
+}
+
+priv fn unit_kind(id: str) -> Option<complete_blood_work.units.Kind> {
+    match id {
+        "convert-length" => .Some(.Length)
+        "convert-weight" => .Some(.Weight)
+        "convert-temperature" => .Some(.Temperature)
+        "convert-volume" => .Some(.Volume)
+        "convert-speed" => .Some(.Speed)
+        "convert-file-size" => .Some(.Data)
+        _ => .None
+    }
+}
+
+priv fn unit_names(id: str) -> Vec<str> {
+    if unit_kind(id) is .Some(k) { return [u.name.clone() for u in complete_blood_work.units.units(k)] }
+    [u.name.clone() for u in measures(id)]
+}
+
+priv fn converter(id: str, name: str, icon: str, summary: str, keywords: str, value: str, from: str, to: str) -> complete_blood_work.kit.Spec {
+    let names = unit_names(id)
+    let a = pick("from", "From", names)
+    a.start = from.clone()
+    let b = pick("to", "To", names)
+    b.start = to.clone()
+    tool(id, name, icon, summary, keywords, [num("value", "Amount", value), a, b])
+}
+
+priv fn convert_specs() -> Vec<complete_blood_work.kit.Spec> {
+    [
+        converter("convert-length", "Length converter", "ruler", "Miles, kilometers, feet, inches, meters and more", "distance height cm mm yards", "5", "miles", "kilometers")
+        converter("convert-weight", "Weight converter", "scalemass.fill", "Pounds, kilograms, ounces, grams, stone and tonnes", "mass lbs kg", "150", "pounds", "kilograms")
+        converter("convert-temperature", "Temperature converter", "thermometer.medium", "Fahrenheit, Celsius and kelvin", "weather oven degrees", "72", "degrees Fahrenheit", "degrees Celsius")
+        converter("convert-volume", "Volume converter", "drop.fill", "Liters, gallons, cups, spoons and fluid ounces", "liquid capacity ml", "1", "US gallons", "liters")
+        converter("convert-speed", "Speed converter", "speedometer", "Miles per hour, kilometers per hour, knots and meters per second", "velocity mph kmh", "60", "miles per hour", "kilometers per hour")
+        converter("convert-file-size", "File size converter", "externaldrive.fill", "Bytes, KB, MB, GB and TB, counted in thousands", "data storage megabytes gigabytes bytes", "1.5", "GB", "MB")
+        converter("convert-computer-size", "Binary size converter", "memorychip", "Compare GB with GiB, and bytes with bits", "kibibytes mebibytes gibibytes megabits data", "16", "GiB (1024 MiB)", "GB (1000 MB)")
+        converter("convert-area", "Area converter", "square.dashed", "Square feet, square meters, acres, hectares and more", "land floor size", "1000", "square feet", "square meters")
+        converter("convert-pressure", "Pressure converter", "gauge.with.dots.needle.bottom.50percent", "Bar, psi, pascals, atmospheres and mercury", "tyre tire barometer", "32", "psi", "bar")
+        converter("convert-energy", "Energy converter", "bolt.fill", "Calories, joules, kilowatt hours and BTU", "kcal kj kwh work heat", "500", "food calories (kcal)", "kilojoules")
+        converter("convert-power", "Power converter", "engine.combustion", "Horsepower, kilowatts, watts and BTU per hour", "hp kw car engine", "150", "horsepower", "kilowatts")
+        converter("convert-angle", "Angle converter", "angle", "Degrees, radians, gradians and turns", "trigonometry", "180", "degrees", "radians")
+        converter("convert-time", "Time unit converter", "hourglass", "Seconds, minutes, hours, days, weeks, months and years", "duration", "1000000", "seconds", "days")
+        converter("convert-fuel-economy", "Fuel economy converter", "fuelpump", "Miles per gallon, liters per 100 km and km per liter", "mpg gas petrol mileage", "30", "miles per US gallon", "liters per 100 km")
+        converter("convert-cooking", "Cooking measure converter", "frying.pan", "Cups, tablespoons, teaspoons and milliliters for recipes", "kitchen baking recipe tbsp tsp", "1", "US cups", "milliliters")
+    ]
+}
+
+/// The number of the `to` unit that `value` of the `from` unit makes.
+priv fn changed(id: str, value: f64, from: u64, to: u64) -> f64 fails { complete_blood_work.kit.Problem } {
+    if unit_kind(id) is .Some(k) { return complete_blood_work.units.convert(value, k, from, to) }
+    let all = measures(id)
+    if from == to { return value }
+    let a = all[from].size
+    let b = all[to].size
+    // "Liters per 100 km" (marked below zero) runs the other way round: less is better.
+    if a < 0.0 || b < 0.0 {
+        if value <= 0.0 { fail no("value", "Fuel economy needs a number bigger than zero.") }
+        let base = if a < 0.0 { 100.0 / value } else { value * a }
+        return if b < 0.0 { 100.0 / base } else { base / b }
+    }
+    value * a / b
+}
+
+priv fn convert(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let value = real(a, "value")?
+    let names = unit_names(id)
+    let from: u64 = 0
+    let to: u64 = 0
+    for i in 0..names.len() {
+        if names[i] == a.get("from") { from = i }
+        if names[i] == a.get("to") { to = i }
+    }
+    let out = say("${complete_blood_work.units.show_number(changed(id, value, from, to)?)} ${names[to]}")
+    for i in 0..names.len() {
+        if i != from { out.row(names[i], complete_blood_work.units.show_number(changed(id, value, from, i)?)) }
+    }
+    out
+}
+
+// MARK: measuring
+
+priv fn measure_specs() -> Vec<complete_blood_work.kit.Spec> {
+    [
+        tool("print-size", "How big can I print it", "printer", "See the printed size of a picture from its pixels and DPI", "dpi ppi photo inches centimeters",
+            [num("width", "Width in pixels", "3000"), num("height", "Height in pixels", "2000"), num("dpi", "Dots per inch (DPI)", "300")])
+        tool("print-pixels", "Pixels needed to print", "photo.artframe", "Find how many pixels a print of a certain size needs", "dpi ppi resolution poster",
+            [num("width", "Width", "8"), num("height", "Height", "10"), pick("unit", "Measured in", ["inches", "centimeters"]), num("dpi", "Dots per inch (DPI)", "300")])
+        tool("screen-density", "Screen resolution and density", "display", "Megapixels, shape and pixels per inch of a screen or picture", "ppi retina megapixels",
+            [num("width", "Width in pixels", "2560"), num("height", "Height in pixels", "1600"), num("diagonal", "Diagonal in inches", "13.3").maybe()])
+        tool("fuel-cost", "Trip fuel cost", "car.fill", "What the fuel for a drive will cost", "gas petrol road trip mileage",
+            [num("distance", "Distance", "300"), pick("in", "Distance in", ["miles", "kilometers"]), num("economy", "Fuel economy", "30"),
+                pick("economy-unit", "Economy in", ["miles per US gallon", "miles per UK gallon", "liters per 100 km", "km per liter"]), num("price", "Price per gallon or liter", "3.50")])
+        tool("electricity-cost", "Electricity cost", "powerplug", "What it costs to run a device each day, month and year", "power bill watts kwh energy",
+            [num("watts", "Power in watts", "100"), num("hours", "Hours a day", "5"), num("price", "Price per kWh", "0.15")])
+    ]
+}
+
+priv fn print_size(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let w = positive(a, "width")?
+    let h = positive(a, "height")?
+    let dpi = positive(a, "dpi")?
+    let out = say("${complete_blood_work.kit.pretty(w / dpi)} x ${complete_blood_work.kit.pretty(h / dpi)} inches")
+    out.row("In centimeters", "${complete_blood_work.kit.pretty(w / dpi * 2.54)} x ${complete_blood_work.kit.pretty(h / dpi * 2.54)}")
+    out.row("Megapixels", complete_blood_work.kit.pretty(w * h / 1000000.0))
+    out.noted("300 DPI looks sharp in the hand; 150 is fine for a poster seen from a step away.")
+}
+
+priv fn print_pixels(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let w = positive(a, "width")?
+    let h = positive(a, "height")?
+    let dpi = positive(a, "dpi")?
+    let per: f64 = if a.get("unit") == "inches" { 1.0 } else { 2.54 }
+    let pw = std.f64.round(w / per * dpi)
+    let ph = std.f64.round(h / per * dpi)
+    let out = say("${sig(pw)} x ${sig(ph)} pixels")
+    out.row("Megapixels", complete_blood_work.kit.pretty(pw * ph / 1000000.0))
+    out
+}
+
+priv fn screen_density(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let w = positive(a, "width")?
+    let h = positive(a, "height")?
+    let d = not_negative(a, "diagonal")?
+    let out = say(if d > 0.0 { "${complete_blood_work.kit.pretty(std.f64.hypot(w, h) / d)} pixels per inch" } else { "${complete_blood_work.kit.pretty(w * h / 1000000.0)} megapixels" })
+    out.row("Megapixels", complete_blood_work.kit.pretty(w * h / 1000000.0))
+    if smallest(w, h) is .Some(r) { out.row("Shape", "${r.0}:${r.1}") }
+    out.row("Pixels in all", sig(w * h))
+    out
+}
+
+priv fn fuel_cost(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let distance = not_negative(a, "distance")?
+    let economy = positive(a, "economy")?
+    let price = not_negative(a, "price")?
+    let km = if a.get("in") == "miles" { distance * 1.609344 } else { distance }
+    let unit = a.get("economy-unit")
+    let amount = if unit == "miles per US gallon" { km / 1.609344 / economy }
+        else if unit == "miles per UK gallon" { km / 1.609344 / economy }
+        else if unit == "liters per 100 km" { km * economy / 100.0 }
+        else { km / economy }
+    let what = if unit.starts_with("miles") { "gallons" } else { "liters" }
+    let cost = amount * price
+    let out = say(complete_blood_work.kit.money(cost))
+    out.row("Fuel used", "${complete_blood_work.kit.pretty(amount)} $what")
+    out.row("Cost per ${if a.get("in") == "miles" { "mile" } else { "kilometer" }}", complete_blood_work.kit.pretty(if distance > 0.0 { cost / distance } else { 0.0 }, 3))
+    out.row("There and back", complete_blood_work.kit.money(cost * 2.0))
+    out.noted("The price is per ${if what == "gallons" { "gallon, of the same kind as the fuel economy" } else { "liter" }}.")
+}
+
+priv fn electricity_cost(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let watts = not_negative(a, "watts")?
+    let hours = not_negative(a, "hours")?
+    if hours > 24.0 { fail no("hours", "A day has only 24 hours.") }
+    let price = not_negative(a, "price")?
+    let daily = watts / 1000.0 * hours
+    let out = say("${complete_blood_work.kit.money(daily * price * 365.0 / 12.0)} a month")
+    out.row("A day", complete_blood_work.kit.pretty(daily * price, 3))
+    out.row("A year", complete_blood_work.kit.money(daily * price * 365.0))
+    out.row("Energy a year", "${complete_blood_work.kit.pretty(daily * 365.0)} kWh")
+    out.noted("A month here is a twelfth of 365 days.")
+}
+
+// MARK: money
+
+priv fn business(id: str, name: str, icon: str, summary: str, keywords: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    tool(id, name, icon, summary, keywords, fields).shown_in(.Money)
+}
+
+priv fn money_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let loan = business("loan", "Loan calculator", "banknote", "Monthly payment, total interest and the balance year by year", "car repayment amortization borrow",
+        [num("amount", "Amount borrowed", "10000"), num("rate", "Yearly interest rate %", "6"), num("years", "Years", "5")])
+    let tax = business("sales-tax", "Sales tax, VAT and GST", "doc.text", "Add tax to a price, or work out the tax already inside it", "vat gst add remove inclusive",
+        [num("amount", "Price", "100"), num("rate", "Tax rate %", "20"), pick("do", "Do", ["Add tax", "Take tax out"])])
+    let salary = business("salary", "Salary converter", "calendar.badge.clock", "Change pay between hourly, weekly, monthly and yearly", "wage annual hourly income",
+        [num("amount", "Pay", "25"), pick("per", "Paid per", ["hour", "day", "week", "two weeks", "month", "year"]), num("hours", "Hours a week", "40"), num("days", "Days a week", "5"), num("weeks", "Paid weeks a year", "52")])
+    let tip = tool("tip", "Tip calculator", "fork.knife", "Work out the tip and what each person pays", "restaurant bill split share gratuity",
+        [num("bill", "Bill", "50"), num("percent", "Tip percent", "18"), num("people", "People", "2")])
+    [
+        tip.clone()
+        tip.variant("split-bill", "Split a bill", "Share a bill evenly between friends", [("percent", "0")])
+        loan.clone()
+        loan.variant("emi", "EMI calculator", "The equal monthly instalment for a loan", [])
+        business("mortgage", "Mortgage calculator", "house.fill", "Monthly cost of a home loan, with tax and insurance", "house property repayment",
+            [num("price", "Home price", "300000"), num("down", "Down payment", "60000"), num("rate", "Yearly interest rate %", "6"), num("years", "Years", "30"),
+                num("tax", "Property tax a year", "0").maybe(), num("insurance", "Home insurance a year", "0").maybe()])
+        business("compound-interest", "Compound interest", "chart.bar.fill", "See savings grow year by year, with monthly deposits", "investment growth future value",
+            [num("start", "Starting amount", "10000"), num("rate", "Yearly interest rate %", "5"), num("years", "Years", "10"),
+                pick("compounded", "Interest added", ["monthly", "yearly", "twice a year", "quarterly", "daily"]), num("monthly", "Deposit each month", "0").maybe()])
+        business("monthly-investing", "Monthly investing (SIP)", "calendar.badge.plus", "What a fixed amount invested every month could grow to", "sip systematic investment plan future value",
+            [num("monthly", "Every month", "500"), num("rate", "Expected yearly return %", "8"), num("years", "Years", "10")])
+        business("simple-interest", "Simple interest", "plus.circle", "Interest that is not added back on itself", "principal",
+            [num("amount", "Amount", "10000"), num("rate", "Yearly interest rate %", "5"), num("years", "Years", "3")])
+        business("cagr", "Yearly growth rate (CAGR)", "chart.line.uptrend.xyaxis.circle", "The steady yearly rate that turns one value into another", "compound annual growth",
+            [num("start", "Starting value", "10000"), num("end", "Ending value", "18000"), num("years", "Years", "5")])
+        business("savings-goal", "Savings goal", "flag.checkered", "How long until you have saved what you want", "target months",
+            [num("goal", "Goal", "10000"), num("saved", "Saved already", "1000"), num("monthly", "Saved each month", "400"), num("rate", "Yearly interest rate %", "3")])
+        business("inflation", "Inflation calculator", "cart", "What prices may rise to, and what money will still buy", "purchasing power future cost",
+            [num("amount", "Amount today", "1000"), num("rate", "Yearly inflation %", "3"), num("years", "Years", "10")])
+        business("rule-of-72", "Years to double money", "forward.fill", "The rule of 72: how long money takes to double", "double investment",
+            [num("rate", "Yearly interest rate %", "8")])
+        business("discount", "Discount calculator", "tag.fill", "The sale price and what you save, even with two discounts", "sale off coupon",
+            [num("price", "Price", "80"), num("off", "Percent off", "25"), num("extra", "Then another percent off", "0").maybe(), num("tax", "Sales tax %", "0").maybe()])
+        tax.clone()
+        tax.variant("add-tax", "Add tax to a price", "Put VAT, GST or sales tax on top of a price", [("do", "Add tax")])
+        tax.variant("remove-tax", "Take tax out of a price", "Find the price before VAT, GST or sales tax", [("do", "Take tax out")])
+        business("unit-price", "Which pack is better value", "cart.badge.questionmark", "Compare two sizes and prices to see which is cheaper", "unit price grocery shopping",
+            [num("price-a", "Price of the first", "3.99"), num("size-a", "Size of the first", "500"), num("price-b", "Price of the second", "6.99"), num("size-b", "Size of the second", "1000")])
+        business("profit-margin", "Profit margin", "chart.pie.fill", "Profit, margin and markup from what it cost and sold for", "gross profit markup",
+            [num("cost", "Cost", "60"), num("price", "Selling price", "100")])
+        business("markup", "Price from markup", "tag", "Set a selling price by adding a markup to the cost", "pricing retail",
+            [num("cost", "Cost", "60"), num("markup", "Markup %", "50")])
+        business("margin-price", "Price from margin", "target", "Set a selling price that keeps the margin you want", "pricing retail gross",
+            [num("cost", "Cost", "60"), num("margin", "Margin %", "40")])
+        business("break-even", "Break-even point", "equal.square", "How many you must sell before you start making money", "fixed costs units",
+            [num("fixed", "Fixed costs", "5000"), num("price", "Price of one", "50"), num("variable", "Cost of making one", "30")])
+        business("revenue", "Revenue forecast", "chart.bar.xaxis", "Sales now and in later months if they keep growing", "monthly recurring growth projection",
+            [num("price", "Price of one", "20"), num("units", "Sold each month", "100"), num("growth", "Monthly growth %", "5"), num("months", "Months ahead", "12")])
+        business("commission", "Sales commission", "person.crop.circle.badge.checkmark", "What a seller earns on their sales", "earnings bonus rate",
+            [num("sales", "Sales", "20000"), num("rate", "Commission %", "5"), num("base", "Base pay", "0").maybe()])
+        salary.clone()
+        salary.variant("hourly-to-salary", "Hourly pay to yearly salary", "What an hourly wage adds up to in a year", [("per", "hour")])
+        starting(salary.variant("salary-to-hourly", "Yearly salary to hourly pay", "What a yearly salary comes to for each hour", [("per", "year")]), "amount", "52000")
+        business("roi", "Return on investment", "arrow.up.forward.circle", "How much an investment gained or lost, also per year", "roi profit annualized",
+            [num("cost", "Money put in", "1000"), num("value", "Money got back", "1350"), num("years", "Years it took", "2").maybe()])
+        business("roas", "Return on ad spend", "megaphone", "Money earned for each unit spent on ads", "roas advertising marketing",
+            [num("revenue", "Revenue from ads", "5000"), num("spend", "Ad spend", "1000")])
+        business("conversion-rate", "Conversion rate", "person.badge.plus", "What share of visitors bought or signed up", "marketing funnel",
+            [num("conversions", "Sales or sign-ups", "25"), num("visitors", "Visitors", "1000")])
+        business("ctr", "Click-through rate", "cursorarrow.click", "What share of people who saw it clicked", "ctr ads impressions marketing",
+            [num("clicks", "Clicks", "150"), num("views", "Times shown", "10000")])
+        business("cpm", "Cost per thousand views", "eye", "The price of showing an ad a thousand times", "cpm impressions ads",
+            [num("cost", "Cost", "500"), num("views", "Times shown", "100000")])
+        business("cpc", "Cost per click", "cursorarrow", "What each click on an ad cost you", "cpc ads ppc",
+            [num("cost", "Cost", "500"), num("clicks", "Clicks", "400")])
+        business("freelance-rate", "Freelance rate calculator", "laptopcomputer", "The hourly and day rate that pays the income you want", "contractor consultant day rate",
+            [num("income", "Yearly income wanted, after tax", "60000"), num("costs", "Yearly business costs", "8000"), num("tax", "Tax rate %", "25"),
+                num("hours", "Paid hours a week", "25"), num("weeks", "Weeks worked a year", "46"), num("day", "Paid hours in a day", "6")])
+    ]
+}
+
+/// The same tool, opening with another value in one box.
+priv fn starting(move s: complete_blood_work.kit.Spec, key: str, value: str) -> complete_blood_work.kit.Spec {
+    for i in 0..s.fields.len() { if s.fields[i].key == key { s.fields[i].start = value.clone() } }
+    s
+}
+
+priv fn cash(x: f64) -> str { complete_blood_work.kit.money(x) }
+priv fn part(x: f64) -> str { "${complete_blood_work.kit.pretty(x)}%" }
+
+/// A percentage a year, kept to a range where the sums stay meaningful.
+priv fn rate_of(a: complete_blood_work.kit.Args, key: str) -> f64 fails { complete_blood_work.kit.Problem } {
+    let r = not_negative(a, key)?
+    if r > 1000.0 { fail no(key, "Please use a rate of 1,000% or less.") }
+    r / 100.0
+}
+
+priv fn months_of(a: complete_blood_work.kit.Args, key: str) -> u64 fails { complete_blood_work.kit.Problem } {
+    let months = std.f64.round(positive(a, key)? * 12.0)
+    if months < 1.0 || months > 1200.0 { fail no(key, "Use between one month and 100 years.") }
+    months.to_u64()
+}
+
+/// The level monthly payment, made at the end of each month.
+pub fn payment(amount: f64, monthly_rate: f64, months: u64) -> f64 {
+    if monthly_rate == 0.0 { return amount / months.to_f64() }
+    amount * monthly_rate / (0.0 - std.f64.expm1(0.0 - months.to_f64() * std.f64.log1p(monthly_rate)))
+}
+
+priv fn schedule(mut out: complete_blood_work.kit.Out, amount: f64, r: f64, months: u64, pay: f64) {
+    let left = amount
+    let interest: f64 = 0.0
+    for month in 1..=months {
+        let cost = left * r
+        interest += cost
+        left = left + cost - pay
+        if month % 12 == 0 || month == months {
+            out.row("After ${if month % 12 == 0 { "year ${month / 12}" } else { "month $month" }}", "${cash(std.f64.max(left, 0.0))} left, ${cash(interest)} interest so far")
+        }
+    }
+}
+
+priv const LOAN_NOTE: str = "Interest is charged monthly on what is still owed, and you pay at the end of each month. A lender may round differently or add fees."
+
+priv fn loan_tool(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let amount = positive(a, "amount")?
+    let r = rate_of(a, "rate")? / 12.0
+    let n = months_of(a, "years")?
+    let pay = payment(amount, r, n)
+    let out = say("${cash(pay)} a month")
+    out.row("Payments", "$n")
+    out.row("Total paid", cash(pay * n.to_f64()))
+    out.row("Total interest", cash(pay * n.to_f64() - amount))
+    schedule(mut out, amount, r, n, pay)
+    out.noted(LOAN_NOTE)
+}
+
+priv fn mortgage(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let price = positive(a, "price")?
+    let down = not_negative(a, "down")?
+    if down >= price { fail no("down", "The down payment has to be less than the price.") }
+    let amount = price - down
+    let r = rate_of(a, "rate")? / 12.0
+    let n = months_of(a, "years")?
+    let extra = (not_negative(a, "tax")? + not_negative(a, "insurance")?) / 12.0
+    let pay = payment(amount, r, n)
+    let out = say("${cash(pay + extra)} a month")
+    out.row("Loan", cash(amount))
+    out.row("Loan payment", cash(pay))
+    if extra > 0.0 { out.row("Tax and insurance", cash(extra)) }
+    out.row("Total interest", cash(pay * n.to_f64() - amount))
+    out.row("Total loan payments", cash(pay * n.to_f64()))
+    schedule(mut out, amount, r, n, pay)
+    out.noted(LOAN_NOTE)
+}
+
+priv fn compound(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let start = not_negative(a, "start")?
+    let yearly = rate_of(a, "rate")?
+    let n = months_of(a, "years")?
+    let each = not_negative(a, "monthly")?
+    let times: f64 = match a.get("compounded") { "yearly" => 1.0, "twice a year" => 2.0, "quarterly" => 4.0, "daily" => 365.0, _ => 12.0 }
+    // The monthly factor that comes to the same as compounding `times` a year.
+    let r = std.f64.expm1(times / 12.0 * std.f64.log1p(yearly / times))
+    let balance = start
+    let rows: Vec<(u64, f64, f64)> = []
+    for month in 1..=n {
+        balance = balance * (1.0 + r) + each
+        if month % 12 == 0 || month == n { rows.push((month, balance, start + each * month.to_f64())) }
+    }
+    let paid = start + each * n.to_f64()
+    let out = say(cash(balance))
+    out.row("You put in", cash(paid))
+    out.row("Interest earned", cash(balance - paid))
+    for row in rows { out.row(if row.0 % 12 == 0 { "Year ${row.0 / 12}" } else { "Month ${row.0}" }, cash(row.1)) }
+    out.noted("Interest is added ${a.get("compounded")}. Deposits go in at the end of each month. Real returns vary.")
+}
+
+priv fn investing(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let each = positive(a, "monthly")?
+    let r = rate_of(a, "rate")? / 12.0
+    let n = months_of(a, "years")?
+    let balance: f64 = 0.0
+    let rows: Vec<(u64, f64)> = []
+    for month in 1..=n {
+        balance = (balance + each) * (1.0 + r)
+        if month % 12 == 0 { rows.push((month / 12, balance)) }
+    }
+    let paid = each * n.to_f64()
+    let out = say(cash(balance))
+    out.row("You put in", cash(paid))
+    out.row("Growth", cash(balance - paid))
+    for row in rows { out.row("Year ${row.0}", cash(row.1)) }
+    out.noted("The money goes in at the start of each month and the yearly return is split evenly over 12 months. Real returns are not this steady.")
+}
+
+priv fn simple_interest(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let amount = positive(a, "amount")?
+    let r = rate_of(a, "rate")?
+    let years = not_negative(a, "years")?
+    let interest = amount * r * years
+    let out = say("${cash(interest)} interest")
+    out.row("Total", cash(amount + interest))
+    out.row("Interest a year", cash(amount * r))
+    out
+}
+
+priv fn cagr(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let start = positive(a, "start")?
+    let end = not_negative(a, "end")?
+    let years = positive(a, "years")?
+    let out = say("${part((std.f64.pow(end / start, 1.0 / years) - 1.0) * 100.0)} a year")
+    out.row("Change in all", part((end / start - 1.0) * 100.0))
+    out
+}
+
+priv fn savings_goal(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let goal = positive(a, "goal")?
+    let saved = not_negative(a, "saved")?
+    let each = not_negative(a, "monthly")?
+    let r = rate_of(a, "rate")? / 12.0
+    if saved >= goal { return say("You are already there") }
+    let balance = saved
+    let months: u64 = 0
+    while balance < goal - 0.000001 {
+        balance = balance * (1.0 + r) + each
+        months += 1
+        if months > 1200 { fail no("monthly", "At this pace it takes more than 100 years. Save more each month.") }
+    }
+    let years = months / 12
+    let rest = months % 12
+    let y = if years == 1 { "1 year" } else { "$years years" }
+    let mo = if rest == 1 { "1 month" } else { "$rest months" }
+    let span = if years == 0 { mo } else if rest == 0 { y } else { "$y $mo" }
+    let out = say(span)
+    out.row("Months", "$months")
+    out.row("You put in", cash(saved + each * months.to_f64()))
+    out.row("Balance then", cash(balance))
+    out.noted("Interest is added monthly and deposits go in at the end of each month.")
+}
+
+priv fn inflation(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let amount = not_negative(a, "amount")?
+    let r = rate_of(a, "rate")?
+    let years = not_negative(a, "years")?
+    if years > 200.0 { fail no("years", "Use up to 200 years.") }
+    let grown = std.f64.pow(1.0 + r, years)
+    let out = say(cash(amount * grown))
+    out.row("What costs ${cash(amount)} today will cost", cash(amount * grown))
+    out.row("${cash(amount)} then will buy what this buys today", cash(amount / grown))
+    out.row("Prices rise by", part((grown - 1.0) * 100.0))
+    out.noted("It assumes the same inflation every year.")
+}
+
+priv fn rule_of_72(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let r = rate_of(a, "rate")?
+    if r == 0.0 { fail no("rate", "At 0% money never doubles.") }
+    let out = say("About ${complete_blood_work.kit.pretty(0.72 / r, 1)} years")
+    out.row("Exactly, compounding once a year", "${complete_blood_work.kit.pretty(std.f64.ln(2.0) / std.f64.log1p(r))} years")
+    out
+}
+
+priv fn share(a: complete_blood_work.kit.Args, key: str) -> f64 fails { complete_blood_work.kit.Problem } {
+    let p = not_negative(a, key)?
+    if p > 100.0 { fail no(key, "A discount cannot be more than 100%.") }
+    p / 100.0
+}
+
+priv fn discount(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let price = not_negative(a, "price")?
+    let sale = price * (1.0 - share(a, "off")?) * (1.0 - share(a, "extra")?)
+    let tax = sale * rate_of(a, "tax")?
+    let out = say(cash(sale + tax))
+    out.row("You save", cash(price - sale))
+    out.row("Discount in all", part(if price == 0.0 { 0.0 } else { (price - sale) / price * 100.0 }))
+    if tax > 0.0 { out.row("Tax", cash(tax)) }
+    out
+}
+
+priv fn sales_tax(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let amount = not_negative(a, "amount")?
+    let r = rate_of(a, "rate")?
+    let adding = a.get("do") == "Add tax"
+    let before = if adding { amount } else { amount / (1.0 + r) }
+    let out = say(cash(if adding { before * (1.0 + r) } else { before }))
+    out.row("Before tax", cash(before))
+    out.row("Tax", cash(before * r))
+    out.row("With tax", cash(before * (1.0 + r)))
+    out
+}
+
+priv fn unit_price(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = not_negative(a, "price-a")? / positive(a, "size-a")?
+    let y = not_negative(a, "price-b")? / positive(a, "size-b")?
+    let same = std.f64.abs(x - y) <= std.f64.max(x, y) * 0.000001
+    let dearer = std.f64.max(x, y)
+    let out = say(if same { "Both cost the same" } else if x < y { "The first is cheaper" } else { "The second is cheaper" })
+    out.row("First, for each unit of size", complete_blood_work.kit.pretty(x, 4))
+    out.row("Second, for each unit of size", complete_blood_work.kit.pretty(y, 4))
+    if !same { out.row("You save", part((dearer - std.f64.min(x, y)) / dearer * 100.0)) }
+    out.noted("Give both sizes in the same measure, such as grams.")
+}
+
+priv fn pricing(mut out: complete_blood_work.kit.Out, cost: f64, price: f64) {
+    let profit = price - cost
+    out.row("Selling price", cash(price))
+    out.row("Profit", cash(profit))
+    out.row("Margin (profit as a share of the price)", if price == 0.0 { "none" } else { part(profit / price * 100.0) })
+    out.row("Markup (profit as a share of the cost)", if cost == 0.0 { "none" } else { part(profit / cost * 100.0) })
+}
+
+priv fn profit_margin(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let cost = not_negative(a, "cost")?
+    let price = positive(a, "price")?
+    let out = say("${part((price - cost) / price * 100.0)} margin")
+    pricing(mut out, cost, price)
+    out
+}
+
+priv fn markup(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let cost = not_negative(a, "cost")?
+    let price = cost * (1.0 + not_negative(a, "markup")? / 100.0)
+    let out = say(cash(price))
+    pricing(mut out, cost, price)
+    out
+}
+
+priv fn margin_price(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let cost = not_negative(a, "cost")?
+    let margin = not_negative(a, "margin")?
+    if margin >= 100.0 { fail no("margin", "A margin has to be less than 100%.") }
+    let price = cost / (1.0 - margin / 100.0)
+    let out = say(cash(price))
+    pricing(mut out, cost, price)
+    out
+}
+
+priv fn break_even(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let fixed = not_negative(a, "fixed")?
+    let price = positive(a, "price")?
+    let each = price - not_negative(a, "variable")?
+    if each <= 0.0 { fail no("price", "The price has to be more than the cost of making one, or you never break even.") }
+    // A hair off the division keeps 5000 / 20 from becoming 251.
+    let units = std.f64.ceil(fixed / each - 0.000000001)
+    let out = say("${complete_blood_work.kit.pretty(units, 0)} sales")
+    out.row("Revenue needed", cash(units * price))
+    out.row("Each sale pays toward fixed costs", cash(each))
+    out
+}
+
+priv fn revenue(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let price = not_negative(a, "price")?
+    let units = not_negative(a, "units")?
+    let growth = real(a, "growth")?
+    if growth < -100.0 || growth > 1000.0 { fail no("growth", "Use a growth from -100% to 1,000%.") }
+    let months = a.whole("months", 1, 120)?.to_u64()
+    let now = price * units
+    let month = now
+    let total: f64 = 0.0
+    let rows: Vec<f64> = []
+    for _i in 0..months {
+        total += month
+        rows.push(month)
+        month *= 1.0 + growth / 100.0
+    }
+    let out = say("${cash(total)} in $months months")
+    out.row("This month", cash(now))
+    out.row("Month $months", cash(rows[rows.len() - 1]))
+    for i in 0..rows.len() { out.row("Month ${i + 1}", cash(rows[i])) }
+    out.noted("Month 1 is this month; each later month grows on the one before.")
+}
+
+priv fn commission(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let sales = not_negative(a, "sales")?
+    let earned = sales * rate_of(a, "rate")?
+    let base = not_negative(a, "base")?
+    let out = say(cash(earned + base))
+    out.row("Commission", cash(earned))
+    if base > 0.0 { out.row("Base pay", cash(base)) }
+    out
+}
+
+priv fn salary(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let amount = not_negative(a, "amount")?
+    let hours = positive(a, "hours")?
+    let days = positive(a, "days")?
+    let weeks = positive(a, "weeks")?
+    if hours > 168.0 { fail no("hours", "A week has 168 hours.") }
+    if days > 7.0 { fail no("days", "A week has 7 days.") }
+    if weeks > 53.0 { fail no("weeks", "A year has about 52 weeks.") }
+    let per = a.get("per")
+    let year = match per {
+        "hour" => amount * hours * weeks
+        "day" => amount * days * weeks
+        "week" => amount * weeks
+        "two weeks" => amount * weeks / 2.0
+        "month" => amount * 12.0
+        _ => amount
+    }
+    let hourly = year / weeks / hours
+    let out = say(if per == "year" { "${cash(hourly)} an hour" } else { "${cash(year)} a year" })
+    out.row("Hour", cash(hourly))
+    out.row("Day", cash(year / weeks / days))
+    out.row("Week", cash(year / weeks))
+    out.row("Two weeks", cash(year / weeks * 2.0))
+    out.row("Month", cash(year / 12.0))
+    out.row("Year", cash(year))
+    out.noted("Before tax. A month is a twelfth of a year.")
+}
+
+priv fn roi(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let cost = positive(a, "cost")?
+    let value = not_negative(a, "value")?
+    let years = not_negative(a, "years")?
+    let out = say(part((value - cost) / cost * 100.0))
+    out.row("Gain or loss", cash(value - cost))
+    if years > 0.0 { out.row("Each year", part((std.f64.pow(value / cost, 1.0 / years) - 1.0) * 100.0)) }
+    out
+}
+
+priv fn roas(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let income = not_negative(a, "revenue")?
+    let spend = positive(a, "spend")?
+    let out = say("${complete_blood_work.kit.pretty(income / spend)}x")
+    out.row("As a percentage", part(income / spend * 100.0))
+    out.row("Revenue less ad spend", cash(income - spend))
+    out
+}
+
+priv fn rate_from(a: complete_blood_work.kit.Args, top: str, bottom: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = not_negative(a, top)?
+    let y = positive(a, bottom)?
+    if x > y { fail no(top, "This cannot be more than the number it comes from.") }
+    say(part(x / y * 100.0))
+}
+
+priv fn cost_per(a: complete_blood_work.kit.Args, key: str, times: f64) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let cost = not_negative(a, "cost")?
+    let count = positive(a, key)?
+    say(complete_blood_work.kit.pretty(cost / count * times, 4))
+}
+
+priv fn freelance(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let income = not_negative(a, "income")?
+    let costs = not_negative(a, "costs")?
+    let tax = not_negative(a, "tax")?
+    if tax >= 100.0 { fail no("tax", "The tax rate has to be less than 100%.") }
+    let hours = positive(a, "hours")?
+    let weeks = positive(a, "weeks")?
+    let day = positive(a, "day")?
+    if hours > 168.0 { fail no("hours", "A week has 168 hours.") }
+    if weeks > 53.0 { fail no("weeks", "A year has about 52 weeks.") }
+    if day > 24.0 { fail no("day", "A day has 24 hours.") }
+    let needed = income / (1.0 - tax / 100.0) + costs
+    let rate = needed / (hours * weeks)
+    let out = say("${cash(rate)} an hour")
+    out.row("Day rate", cash(rate * day))
+    out.row("Revenue needed a year", cash(needed))
+    out.row("Paid hours a year", complete_blood_work.kit.pretty(hours * weeks))
+    out.noted("Tax is taken as one flat share of the profit left after costs.")
 }
 
 priv fn tip(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
     let people = a.whole("people", 1, 1000)?
-    let extra = a.num("bill") * a.num("percent") / 100.0
-    let total = a.num("bill") + extra
-    let out = complete_blood_work.kit.answer("${complete_blood_work.kit.money(total / people.to_f64())} each")
-    out.row("Tip", complete_blood_work.kit.money(extra))
-    out.row("Total", complete_blood_work.kit.money(total))
+    let bill = not_negative(a, "bill")?
+    let extra = bill * not_negative(a, "percent")? / 100.0
+    let total = bill + extra
+    let out = say("${cash(total / people.to_f64())} each")
+    out.row("Tip", cash(extra))
+    out.row("Total", cash(total))
     out
 }
 
-priv fn dice(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
-    let count = a.whole("count", 1, 100)?
-    let sides = a.whole("sides", 2, 1000)?
-    let total: u64 = 0
-    let rolls: Vec<str> = []
-    for _i in 0..count {
-        let .Ok(n) = try std.rand.below(std.rand.Bound(sides.to_u64())) else { fail complete_blood_work.kit.problem("macOS could not make a random number. Please try again.") }
-        total += n + 1
-        rolls.push("${n + 1}")
-    }
-    let out = complete_blood_work.kit.answer("$total")
-    if count > 1 { out.row("Dice", std.text.join(rolls, " + ")) }
-    out
+priv fn measure_or_money(id: str, a: complete_blood_work.kit.Args) -> Option<complete_blood_work.kit.Out> fails { complete_blood_work.kit.Problem } {
+    .Some(match id {
+        "print-size" => print_size(a)?
+        "print-pixels" => print_pixels(a)?
+        "screen-density" => screen_density(a)?
+        "fuel-cost" => fuel_cost(a)?
+        "electricity-cost" => electricity_cost(a)?
+        "tip" => tip(a)?
+        "loan" => loan_tool(a)?
+        "mortgage" => mortgage(a)?
+        "compound-interest" => compound(a)?
+        "monthly-investing" => investing(a)?
+        "simple-interest" => simple_interest(a)?
+        "cagr" => cagr(a)?
+        "savings-goal" => savings_goal(a)?
+        "inflation" => inflation(a)?
+        "rule-of-72" => rule_of_72(a)?
+        "discount" => discount(a)?
+        "sales-tax" => sales_tax(a)?
+        "unit-price" => unit_price(a)?
+        "profit-margin" => profit_margin(a)?
+        "markup" => markup(a)?
+        "margin-price" => margin_price(a)?
+        "break-even" => break_even(a)?
+        "revenue" => revenue(a)?
+        "commission" => commission(a)?
+        "salary" => salary(a)?
+        "roi" => roi(a)?
+        "roas" => roas(a)?
+        "conversion-rate" => rate_from(a, "conversions", "visitors")?
+        "ctr" => rate_from(a, "clicks", "views")?
+        "cpm" => cost_per(a, "views", 1000.0)?
+        "cpc" => cost_per(a, "clicks", 1.0)?
+        "freelance-rate" => freelance(a)?
+        _ => return .None
+    })
 }
