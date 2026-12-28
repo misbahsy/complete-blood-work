@@ -646,7 +646,7 @@ priv fn timeline_drag(mut s: State, mut e: Editing, at: f64, mut cmds: ui.Cmds<M
 
 /// Messages that change or move around the open recording.
 priv fn edit_message(mut s: State, mut e: Editing, move msg: RecorderMsg, mut cmds: ui.Cmds<Msg>) {
-    if e.output is .Running(_) {
+    if e.output is .Running(_) && !(msg is .Shown(_) || msg is .Strip(_) || msg is .Peaks(_) || msg is .Saved) {
         if msg is .ExportCancel { job(mut s, .CancelExport) }
         return
     }

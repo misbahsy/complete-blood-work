@@ -158,15 +158,17 @@ priv fn strip_marks(mut c: ui.canvas.Ctx, e: Editing, t: ui.Theme, w: f32, k: f6
 }
 
 priv fn wave(mut c: ui.canvas.Ctx, e: Editing, t: ui.Theme, w: f32, k: f64) {
-    let bars = (w / 3.0).to_u64()
+    // One canvas draws at most 256 lines, and the playhead needs two of them.
+    let pitch = std.num.max<f32>(3.0, w / 250.0)
+    let bars = (w / pitch).to_u64()
     let n = e.peaks.len()
     for i in 0..bars {
-        let x = i.to_f32() * 3.0
+        let x = i.to_f32() * pitch
         let source = x.to_f64() / k
         let peak: f32 = if n == 0 { 0.0 } else { e.peaks[std.num.min<u64>(n - 1, i * n / bars)] }
         let h = std.num.max<f32>(1.5, std.num.min<f32>(1.0, peak) * (WAVE_H - 2.0))
         let ink = if e.project.part_at(source).is_some() { t.accent.with_alpha(0.8) } else { t.muted.with_alpha(0.3) }
-        fill(mut c, x, (WAVE_H - h) / 2.0, x + 2.0, (WAVE_H + h) / 2.0, ink)
+        fill(mut c, x, (WAVE_H - h) / 2.0, x + pitch - 1.0, (WAVE_H + h) / 2.0, ink)
     }
     playhead(mut c, (e.at * k).to_f32(), WAVE_H, t)
 }
