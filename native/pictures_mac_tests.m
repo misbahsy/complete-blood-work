@@ -177,7 +177,7 @@ static NSDictionary *next_result(double seconds) {
     CHECK(cbw_pictures_take_result(data.mutableBytes, data.length) == data.length);
     NSDictionary *result = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     // The app reads these as true or false, never as 1 or 0.
-    for (NSString *key in @[@"small", @"ok", @"capped", @"avif", @"location"]) {
+    for (NSString *key in @[@"small", @"ok", @"capped", @"avif"]) {
         for (NSDictionary *d in [@[result] arrayByAddingObjectsFromArray:result[@"items"] ?: @[]]) {
             CHECK(!d[key] || CFGetTypeID((__bridge CFTypeRef)d[key]) == CFBooleanGetTypeID());
         }
@@ -350,7 +350,7 @@ static void test_privacy_and_orientation(void) {
         CHECK([p[(id)kCGImagePropertyProfileName] containsString:@"P3"]);
         printf("%s fixture has maker notes: %s\n", type.UTF8String, p[(id)kCGImagePropertyMakerAppleDictionary] ? "yes" : "no");
         NSDictionary *info = added(@[path])[@"items"][0];
-        CHECK([info[@"w"] intValue] == 200 && [info[@"h"] intValue] == 400 && [info[@"location"] boolValue]);
+        CHECK([info[@"w"] intValue] == 200 && [info[@"h"] intValue] == 400);
 
         for (NSString *format in @[@"same", @"jpeg", @"png", @"heic", @"avif"]) {
             NSString *out = saved(path, @{@"format": format, @"quality": @0.92});
@@ -461,6 +461,20 @@ static void test_names_and_sizes(void) {
     r = make_one(low, @{@"quality": @0.75, @"longest": @4000}); // Never enlarges, so this is the same size
     CHECK([r[@"small"] boolValue]);
     CHECK([g_files contentsOfDirectoryAtPath:dir error:nil].count == before && no_temps(dir));
+    // Private details that were to go must not quietly stay because the file is small already.
+    for (NSDictionary *details in @[private_details(1), @{(id)kCGImagePropertyTIFFDictionary: @{(id)kCGImagePropertyTIFFModel: @"SECRETMODEL"}}]) {
+        NSMutableDictionary *poor = [details mutableCopy];
+        poor[(id)kCGImageDestinationLossyCompressionQuality] = @0.3;
+        CGImageRef picture = noise(600, 400);
+        NSString *told = write_image([dir stringByAppendingPathComponent:@"told.jpg"], picture, @"public.jpeg", poor, NULL);
+        CGImageRelease(picture);
+        r = make_one(told, @{@"quality": @0.75, @"strip": @YES});
+        CHECK(![r[@"small"] boolValue] && [r[@"path"] length]);
+        NSData *clean = [NSData dataWithContentsOfFile:r[@"path"]];
+        CHECK([clean rangeOfData:[@"SECRET" dataUsingEncoding:NSUTF8StringEncoding] options:0 range:NSMakeRange(0, clean.length)].location == NSNotFound);
+        CHECK([make_one(told, @{@"quality": @0.75, @"strip": @NO})[@"small"] boolValue]);
+        CHECK([g_files removeItemAtPath:told error:nil]);
+    }
     // Best is not asking for smaller, so it writes; so does a change of type or size.
     CHECK([saved(low, @{@"quality": @0.92}) hasSuffix:@"-copy.jpg"]);
     CHECK([saved(low, @{@"format": @"png"}) hasSuffix:@"-copy.png"]);
@@ -618,7 +632,9 @@ static void test_batch_and_cancel(void) {
     while (r && ![r[@"path"] length]) r = next_result(60);
     CHECK(r);
     cbw_pictures_cancel();
-    NSArray *right_after = [g_files contentsOfDirectoryAtPath:cancelled error:nil];
+    // A copy that was being written has a hidden temporary file for a moment longer.
+    NSArray *right_after = [[g_files contentsOfDirectoryAtPath:cancelled error:nil]
+        filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT SELF BEGINSWITH '.'"]];
     NSMutableSet *reported = [NSMutableSet set];
     while (r) {
         if ([r[@"path"] length]) [reported addObject:[r[@"path"] lastPathComponent]];

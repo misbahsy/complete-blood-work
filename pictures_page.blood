@@ -515,7 +515,7 @@ priv fn list_panel(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 /// The second line of a row, and whether it is bad news.
-priv fn detail(item: Picture, strip: bool) -> (str, bool) {
+priv fn detail(item: Picture) -> (str, bool) {
     let f = item.found
     let size = complete_blood_work.pictures.bytes_text(f.bytes)
     match item.progress {
@@ -523,11 +523,7 @@ priv fn detail(item: Picture, strip: bool) -> (str, bool) {
         .Waiting => ("Waiting…", false)
         .Working => ("Working on it…", false)
         .Done { made, path: _ } => ("$size → ${complete_blood_work.pictures.bytes_text(made)} · ${complete_blood_work.pictures.short_change(f.bytes, made)}", false)
-        .Small => if strip && f.location {
-            ("Already small. Choose Best to drop its location.", false)
-        } else {
-            ("Already small, so no copy was made", false)
-        }
+        .Small => ("Already small, so no copy was made", false)
         .Failed(why) => (why.clone(), true)
     }
 }
@@ -536,7 +532,7 @@ priv fn picture_row(s: State, i: u64, busy: bool, t: ui.Theme, mut v: ui.View<Ms
     let item = s.pictures.items[i]
     let row = v.style(ui.Style { hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(8.0, 0.0), radius: 8.0 })
     let name = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
-    let (words, bad) = detail(item, s.pictures.options.strip)
+    let (words, bad) = detail(item)
     let small = ink(mut v, if bad { ui.Color.from_rgb(RED, 1.0) } else { t.muted }, 11.0, ui.FACE_REGULAR)
     let blank = v.style(ui.Style { bg: .Some(t.text.with_alpha(0.08)), radius: 4.0 })
     let good = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x2f9e44, 1.0)) })

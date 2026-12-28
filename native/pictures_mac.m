@@ -328,6 +328,20 @@ static NSDictionary *kept_details(NSDictionary *source) {
     return kept;
 }
 
+// Whether the file says where, when, by whom or with what it was made. Any file can have a plain EXIF part.
+static BOOL has_private_details(CbwPicture *p) {
+    NSDictionary *all = p->properties, *exif = all[(id)kCGImagePropertyExifDictionary], *tiff = all[(id)kCGImagePropertyTIFFDictionary];
+    if (all[(id)kCGImagePropertyGPSDictionary] || all[(id)kCGImagePropertyIPTCDictionary] || all[(id)kCGImagePropertyExifAuxDictionary]) return YES;
+    for (NSString *key in all) if ([key hasPrefix:@"{Maker"]) return YES;
+    for (id key in @[(id)kCGImagePropertyExifDateTimeOriginal, (id)kCGImagePropertyExifDateTimeDigitized, (id)kCGImagePropertyExifUserComment,
+                     (id)kCGImagePropertyExifMakerNote, (id)kCGImagePropertyExifLensModel, (id)kCGImagePropertyExifBodySerialNumber,
+                     (id)kCGImagePropertyExifCameraOwnerName]) if (exif[key]) return YES;
+    for (id key in @[(id)kCGImagePropertyTIFFMake, (id)kCGImagePropertyTIFFModel, (id)kCGImagePropertyTIFFSoftware, (id)kCGImagePropertyTIFFDateTime,
+                     (id)kCGImagePropertyTIFFArtist, (id)kCGImagePropertyTIFFCopyright, (id)kCGImagePropertyTIFFImageDescription,
+                     (id)kCGImagePropertyTIFFHostComputer]) if (tiff[key]) return YES;
+    return NO;
+}
+
 static BOOL can_write(NSString *type) {
     NSArray *all = CFBridgingRelease(CGImageDestinationCopyTypeIdentifiers());
     return [all containsObject:type];
@@ -438,9 +452,10 @@ static CbwCopy *convert(CbwPicture *p, NSString *path, NSDictionary *job) {
         }
     }
 
-    // "Best" is not asking for a smaller file, so it always gets its copy.
+    // "Best" is not asking for a smaller file, so it always gets its copy. So does a picture whose private
+    // details are to go: without a copy they would quietly stay.
     BOOL shrinking = same_type && !turns && !cutout && quality < 0.9 && MAX(copy->width, copy->height) == side;
-    copy->already_small = shrinking && copy->data.length >= original;
+    copy->already_small = shrinking && copy->data.length >= original && !(strip && has_private_details(p));
     return copy;
 }
 
@@ -506,9 +521,8 @@ static NSString *save_new(NSData *data, NSString *dir, NSString *stem, NSString 
 
 static NSDictionary *item_of(NSString *path) {
     CbwPicture *p = open_picture(path);
-    BOOL location = p->properties[(id)kCGImagePropertyGPSDictionary] != nil;
     return @{@"path": path, @"name": path.lastPathComponent, @"w": @(p->width), @"h": @(p->height),
-             @"bytes": @(file_size(path)), @"location": @(location), @"problem": p->problem ?: @""};
+             @"bytes": @(file_size(path)), @"problem": p->problem ?: @""};
 }
 
 static void add_paths(NSArray<NSString *> *paths) {
