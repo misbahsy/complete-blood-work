@@ -1,9 +1,1295 @@
 namespace complete_blood_work.tools.design
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+// The 148 named colors of CSS.
+priv const NAMES: str = "aliceblue:f0f8ff antiquewhite:faebd7 aqua:00ffff aquamarine:7fffd4 azure:f0ffff beige:f5f5dc bisque:ffe4c4 black:000000 blanchedalmond:ffebcd blue:0000ff blueviolet:8a2be2 brown:a52a2a burlywood:deb887 cadetblue:5f9ea0 chartreuse:7fff00 chocolate:d2691e coral:ff7f50 cornflowerblue:6495ed cornsilk:fff8dc crimson:dc143c cyan:00ffff darkblue:00008b darkcyan:008b8b darkgoldenrod:b8860b darkgray:a9a9a9 darkgreen:006400 darkgrey:a9a9a9 darkkhaki:bdb76b darkmagenta:8b008b darkolivegreen:556b2f darkorange:ff8c00 darkorchid:9932cc darkred:8b0000 darksalmon:e9967a darkseagreen:8fbc8f darkslateblue:483d8b darkslategray:2f4f4f darkslategrey:2f4f4f darkturquoise:00ced1 darkviolet:9400d3 deeppink:ff1493 deepskyblue:00bfff dimgray:696969 dimgrey:696969 dodgerblue:1e90ff firebrick:b22222 floralwhite:fffaf0 forestgreen:228b22 fuchsia:ff00ff gainsboro:dcdcdc ghostwhite:f8f8ff gold:ffd700 goldenrod:daa520 gray:808080 green:008000 greenyellow:adff2f grey:808080 honeydew:f0fff0 hotpink:ff69b4 indianred:cd5c5c indigo:4b0082 ivory:fffff0 khaki:f0e68c lavender:e6e6fa lavenderblush:fff0f5 lawngreen:7cfc00 lemonchiffon:fffacd lightblue:add8e6 lightcoral:f08080 lightcyan:e0ffff lightgoldenrodyellow:fafad2 lightgray:d3d3d3 lightgreen:90ee90 lightgrey:d3d3d3 lightpink:ffb6c1 lightsalmon:ffa07a lightseagreen:20b2aa lightskyblue:87cefa lightslategray:778899 lightslategrey:778899 lightsteelblue:b0c4de lightyellow:ffffe0 lime:00ff00 limegreen:32cd32 linen:faf0e6 magenta:ff00ff maroon:800000 mediumaquamarine:66cdaa mediumblue:0000cd mediumorchid:ba55d3 mediumpurple:9370db mediumseagreen:3cb371 mediumslateblue:7b68ee mediumspringgreen:00fa9a mediumturquoise:48d1cc mediumvioletred:c71585 midnightblue:191970 mintcream:f5fffa mistyrose:ffe4e1 moccasin:ffe4b5 navajowhite:ffdead navy:000080 oldlace:fdf5e6 olive:808000 olivedrab:6b8e23 orange:ffa500 orangered:ff4500 orchid:da70d6 palegoldenrod:eee8aa palegreen:98fb98 paleturquoise:afeeee palevioletred:db7093 papayawhip:ffefd5 peachpuff:ffdab9 peru:cd853f pink:ffc0cb plum:dda0dd powderblue:b0e0e6 purple:800080 rebeccapurple:663399 red:ff0000 rosybrown:bc8f8f royalblue:4169e1 saddlebrown:8b4513 salmon:fa8072 sandybrown:f4a460 seagreen:2e8b57 seashell:fff5ee sienna:a0522d silver:c0c0c0 skyblue:87ceeb slateblue:6a5acd slategray:708090 slategrey:708090 snow:fffafa springgreen:00ff7f steelblue:4682b4 tan:d2b48c teal:008080 thistle:d8bfd8 tomato:ff6347 turquoise:40e0d0 violet:ee82ee wheat:f5deb3 white:ffffff whitesmoke:f5f5f5 yellow:ffff00 yellowgreen:9acd32"
+
+priv const HARMONIES: [str; 7] = ["Complementary", "Analogous", "Triadic", "Split complementary", "Tetradic", "Square", "Monochrome"]
+priv const FORMATS: [str; 7] = ["Everything", "HEX", "RGB", "HSL", "HSV", "OKLCH", "CMYK"]
+priv const RATIOS: [str; 8] = ["Major third 1.25", "Minor second 1.067", "Major second 1.125", "Minor third 1.2", "Perfect fourth 1.333", "Augmented fourth 1.414", "Perfect fifth 1.5", "Golden ratio 1.618"]
+priv const SIGHT: [str; 5] = ["All", "Red-blind", "Green-blind", "Blue-blind", "No color"]
+priv const UNITS: [str; 4] = ["px to rem", "rem to px", "px to em", "em to px"]
+priv const SVG_LIMIT: u64 = 20000000
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let convert = complete_blood_work.kit.Spec {
+        id: "color-picker", name: "Convert a color", group: .Design, icon: "eyedropper"
+        summary: "See one color as HEX, RGB, HSL, HSV, OKLCH and CMYK", keywords: "colour code converter picker hex rgb"
+        fields: [
+            complete_blood_work.kit.line("color", "Color", "#7c3aed").hinted("Like #7c3aed, rgb(124, 58, 237), hsl(262, 83%, 58%) or teal")
+            complete_blood_work.kit.choice("to", "Show", [FORMATS[i].clone() for i in 0..7])
+        ]
+    }
+    let harmony = complete_blood_work.kit.Spec {
+        id: "color-palette", name: "Color palette", group: .Design, icon: "swatchpalette.fill"
+        summary: "Find colors that go well with yours", keywords: "colour harmony scheme combination match theme"
+        fields: [complete_blood_work.kit.line("color", "Color", "#7c3aed"), complete_blood_work.kit.choice("kind", "Kind of palette", [HARMONIES[i].clone() for i in 0..7])]
+    }
+    let shades = complete_blood_work.kit.Spec {
+        id: "shades-tints", name: "Shades and tints", group: .Design, icon: "circle.lefthalf.filled"
+        summary: "Get darker and lighter versions of a color", keywords: "colour lighten darken ramp"
+        fields: [complete_blood_work.kit.line("color", "Color", "#7c3aed"), complete_blood_work.kit.number("count", "Steps each way", "5")]
+    }
+    let gradient = complete_blood_work.kit.Spec {
+        id: "gradient", name: "CSS gradient", group: .Design, icon: "paintbrush.fill"
+        summary: "Make a smooth blend of colors as CSS for a web page", keywords: "background linear radial conic"
+        fields: [
+            complete_blood_work.kit.choice("kind", "Kind", ["Linear", "Radial", "Conic"])
+            complete_blood_work.kit.line("colors", "Colors, with commas", "#7c3aed, #06b6d4")
+            complete_blood_work.kit.number("angle", "Angle in degrees", "135")
+        ]
+    }
+    let shadow = complete_blood_work.kit.Spec {
+        id: "box-shadow", name: "CSS box shadow", group: .Design, icon: "square.on.square"
+        summary: "Make a shadow for a card or button on a web page", keywords: "drop shadow elevation depth"
+        fields: [
+            complete_blood_work.kit.number("x", "Move right", "0")
+            complete_blood_work.kit.number("y", "Move down", "10")
+            complete_blood_work.kit.number("blur", "Blur", "30")
+            complete_blood_work.kit.number("spread", "Spread", "-5")
+            complete_blood_work.kit.line("color", "Color", "#000000")
+            complete_blood_work.kit.number("opacity", "Strength in percent", "25")
+            complete_blood_work.kit.number("layers", "Layers", "1")
+            complete_blood_work.kit.switch("inset", "Inside the box")
+        ]
+    }
+    let text_shadow = complete_blood_work.kit.Spec {
+        id: "text-shadow", name: "CSS text shadow", group: .Design, icon: "shadow"
+        summary: "Give web page headings a shadow, glow or 3D look", keywords: "heading neon 3d effect"
+        fields: [
+            complete_blood_work.kit.choice("style", "Style", ["Soft", "Layered", "3D", "Hard", "Glow"])
+            complete_blood_work.kit.line("color", "Shadow color", "#7c3aed")
+            complete_blood_work.kit.number("size", "Size", "6")
+        ]
+    }
+    let pattern = complete_blood_work.kit.Spec {
+        id: "css-pattern", name: "CSS background pattern", group: .Design, icon: "square.grid.3x3.fill"
+        summary: "Make dots, grids, stripes or checks with CSS alone", keywords: "texture wallpaper repeat"
+        fields: [
+            complete_blood_work.kit.choice("pattern", "Pattern", ["Dots", "Grid", "Stripes", "Checkerboard"])
+            complete_blood_work.kit.line("color", "Pattern color", "#cbd5e1")
+            complete_blood_work.kit.line("background", "Background color", "#ffffff")
+            complete_blood_work.kit.number("size", "Size in pixels", "20")
+        ]
+    }
+    let fluid = complete_blood_work.kit.Spec {
+        id: "css-clamp", name: "Fluid font size", group: .Design, icon: "arrow.up.left.and.arrow.down.right"
+        summary: "Make text grow with the window, using CSS clamp()", keywords: "responsive typography viewport clamp",
+        fields: [
+            complete_blood_work.kit.choice("property", "Used for", ["font-size", "padding", "margin", "gap"])
+            complete_blood_work.kit.number("min", "Smallest size in pixels", "16")
+            complete_blood_work.kit.number("max", "Largest size in pixels", "24")
+            complete_blood_work.kit.number("narrow", "Narrow screen width", "320")
+            complete_blood_work.kit.number("wide", "Wide screen width", "1200")
+        ]
+    }
+    let rem = complete_blood_work.kit.Spec {
+        id: "px-to-rem", name: "Pixels to rem", group: .Design, icon: "arrow.left.arrow.right"
+        summary: "Change web sizes between pixels, rem and em", keywords: "px em converter font size",
+        fields: [
+            complete_blood_work.kit.number("value", "Size", "24")
+            complete_blood_work.kit.choice("direction", "Change", [UNITS[i].clone() for i in 0..4])
+            complete_blood_work.kit.number("root", "Base font size in pixels", "16")
+        ]
+    }
+    let svg_file = complete_blood_work.kit.file("file", "SVG picture", "svg")
+    [
+        convert.clone()
+        convert.variant("hex-to-rgb", "HEX to RGB", "Turn a code like #ff8800 into red, green and blue", [("to", "RGB")])
+        convert.variant("rgb-to-hex", "RGB to HEX", "Turn red, green and blue numbers into a # code", [("to", "HEX")])
+        convert.variant("hex-to-hsl", "HEX to HSL", "See a color as hue, saturation and lightness", [("to", "HSL")])
+        convert.variant("hex-to-cmyk", "HEX to CMYK", "Estimate the printer inks for a screen color", [("to", "CMYK")])
+        convert.variant("hex-to-oklch", "HEX to OKLCH", "Turn a color into the modern CSS oklch() form", [("to", "OKLCH")])
+        harmony.clone()
+        harmony.variant("complementary-color", "Complementary color", "Find the opposite color on the color wheel", [("kind", "Complementary")])
+        harmony.variant("analogous-colors", "Analogous colors", "Find the neighbours of a color on the color wheel", [("kind", "Analogous")])
+        harmony.variant("triadic-colors", "Triadic colors", "Three colors spread evenly around the color wheel", [("kind", "Triadic")])
+        shades
+        complete_blood_work.kit.Spec {
+            id: "color-scale", name: "Color scale 50 to 950", group: .Design, icon: "slider.horizontal.below.square.filled.and.square"
+            summary: "Turn one color into a full set of design tokens", keywords: "tailwind palette css variables steps",
+            fields: [complete_blood_work.kit.line("color", "Color", "#7c3aed"), complete_blood_work.kit.line("name", "Name", "brand")]
+        }
+        complete_blood_work.kit.Spec {
+            id: "contrast-checker", name: "Contrast checker", group: .Design, icon: "circle.righthalf.filled.inverse"
+            summary: "Check that text is easy to read on its background", keywords: "wcag accessibility a11y ratio aa aaa",
+            fields: [complete_blood_work.kit.line("text", "Text color", "#6b7280"), complete_blood_work.kit.line("background", "Background color", "#ffffff")]
+        }
+        complete_blood_work.kit.Spec {
+            id: "text-color", name: "Black or white text", group: .Design, icon: "textformat.size"
+            summary: "Pick the text color that reads best on a background", keywords: "readable contrast label button",
+            fields: [complete_blood_work.kit.line("background", "Background color", "#7c3aed")]
+        }
+        complete_blood_work.kit.Spec {
+            id: "mix-colors", name: "Mix two colors", group: .Design, icon: "drop.halffull"
+            summary: "Blend two colors and see the steps between them", keywords: "colour blend average",
+            fields: [
+                complete_blood_work.kit.line("first", "First color", "#7c3aed")
+                complete_blood_work.kit.line("second", "Second color", "#f59e0b")
+                complete_blood_work.kit.number("amount", "Percent of the second", "50")
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "color-blindness", name: "Color blindness check", group: .Design, icon: "eye.trianglebadge.exclamationmark"
+            summary: "See how colors look to people who see color differently", keywords: "deuteranopia protanopia tritanopia accessibility",
+            fields: [
+                complete_blood_work.kit.line("colors", "Colors, with commas", "#e63946, #2a9d8f, #f4a261")
+                complete_blood_work.kit.choice("type", "Kind of vision", [SIGHT[i].clone() for i in 0..5])
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "random-color", name: "Random colors", group: .Design, icon: "shuffle"
+            summary: "Get some new colors picked by chance", keywords: "colour generator inspiration", go: "Pick colors",
+            fields: [complete_blood_work.kit.number("count", "How many", "5")]
+        }
+        gradient.clone()
+        gradient.variant("linear-gradient", "Linear gradient", "Blend colors along a straight line, as CSS", [("kind", "Linear")])
+        gradient.variant("radial-gradient", "Radial gradient", "Blend colors outwards from the middle, as CSS", [("kind", "Radial")])
+        gradient.variant("conic-gradient", "Conic gradient", "Sweep colors around a point, as CSS", [("kind", "Conic")])
+        complete_blood_work.kit.Spec {
+            id: "mesh-gradient", name: "Mesh gradient", group: .Design, icon: "circle.hexagongrid.fill"
+            summary: "Soft blobs of color blended together, as CSS", keywords: "background aurora blur",
+            fields: [
+                complete_blood_work.kit.line("colors", "Colors, with commas", "#1e1b4b, #7c3aed, #06b6d4, #f472b6")
+                complete_blood_work.kit.number("layout", "Layout number", "1")
+            ]
+        }
+        shadow.clone()
+        shadow.variant("smooth-shadow", "Smooth shadow", "A soft, natural shadow built from several layers", [("layers", "5")])
+        shadow.variant("inner-shadow", "Inner shadow", "A shadow that falls inside a box", [("inset", "yes")])
+        text_shadow.clone()
+        text_shadow.variant("neon-glow", "Neon glow text", "Make web page text glow like a neon sign", [("style", "Glow")])
+        text_shadow.variant("3d-text", "3D text", "Make web page text look solid and raised", [("style", "3D")])
+        complete_blood_work.kit.Spec {
+            id: "border-radius", name: "Rounded corners", group: .Design, icon: "app"
+            summary: "Set how round each corner of a box is, as CSS", keywords: "border radius pill circle",
+            fields: [
+                complete_blood_work.kit.number("top-left", "Top left", "16")
+                complete_blood_work.kit.number("top-right", "Top right", "16")
+                complete_blood_work.kit.number("bottom-right", "Bottom right", "16")
+                complete_blood_work.kit.number("bottom-left", "Bottom left", "16")
+                complete_blood_work.kit.choice("unit", "Unit", ["px", "%", "rem"])
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "css-blob", name: "Blob shape", group: .Design, icon: "seal.fill"
+            summary: "Make a wobbly organic shape with CSS alone", keywords: "organic shape border radius random",
+            fields: [complete_blood_work.kit.number("shape", "Shape number", "7"), complete_blood_work.kit.line("color", "Color", "#7c3aed")]
+        }
+        complete_blood_work.kit.Spec {
+            id: "glassmorphism", name: "Frosted glass CSS", group: .Design, icon: "square.stack.3d.up.fill"
+            summary: "Make a see-through card that blurs what is behind it", keywords: "glassmorphism backdrop blur",
+            fields: [
+                complete_blood_work.kit.line("color", "Glass color", "#ffffff")
+                complete_blood_work.kit.number("opacity", "Strength in percent", "15")
+                complete_blood_work.kit.number("blur", "Blur in pixels", "12")
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "neumorphism", name: "Soft UI CSS", group: .Design, icon: "capsule.fill"
+            summary: "Make soft raised or pressed surfaces for a web page", keywords: "neumorphism emboss",
+            fields: [
+                complete_blood_work.kit.line("color", "Surface color", "#e0e5ec")
+                complete_blood_work.kit.choice("shape", "Shape", ["Flat", "Concave", "Convex", "Pressed"])
+                complete_blood_work.kit.number("distance", "Depth in pixels", "10")
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "neo-brutalism", name: "Bold outline card CSS", group: .Design, icon: "square.filled.on.square"
+            summary: "Thick borders and hard shadows, with hover and press", keywords: "neo brutalism retro",
+            fields: [
+                complete_blood_work.kit.line("color", "Card color", "#ffdd00")
+                complete_blood_work.kit.number("border", "Border in pixels", "3")
+                complete_blood_work.kit.number("offset", "Shadow in pixels", "6")
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "css-button", name: "CSS button", group: .Design, icon: "capsule.inset.filled"
+            summary: "Make a web page button with a hover look", keywords: "solid outline soft style",
+            fields: [
+                complete_blood_work.kit.choice("style", "Style", ["Solid", "Outline", "Soft", "Hard shadow"])
+                complete_blood_work.kit.line("color", "Color", "#7c3aed")
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "css-noise", name: "Grain texture CSS", group: .Design, icon: "aqi.medium"
+            summary: "Add film grain to a background with a tiny picture", keywords: "noise texture svg",
+            fields: [complete_blood_work.kit.number("strength", "Strength in percent", "20"), complete_blood_work.kit.number("grain", "Fineness, 1 to 100", "80")]
+        }
+        pattern.clone()
+        pattern.variant("dot-pattern", "Dot pattern", "A background of evenly spaced dots, as CSS", [("pattern", "Dots")])
+        pattern.variant("grid-pattern", "Grid pattern", "A background of thin grid lines, as CSS", [("pattern", "Grid")])
+        pattern.variant("stripe-pattern", "Stripe pattern", "A background of slanted stripes, as CSS", [("pattern", "Stripes")])
+        pattern.variant("checkerboard", "Checkerboard pattern", "A background of checks, as CSS", [("pattern", "Checkerboard")])
+        fluid.clone()
+        fluid.variant("fluid-spacing", "Fluid spacing", "Make space around things grow with the window", [("property", "padding")])
+        complete_blood_work.kit.Spec {
+            id: "type-scale", name: "Type scale", group: .Design, icon: "textformat.size.larger"
+            summary: "Get matching sizes for headings and body text", keywords: "typography modular font sizes",
+            fields: [complete_blood_work.kit.number("base", "Body text size in pixels", "16"), complete_blood_work.kit.choice("ratio", "Growth", [RATIOS[i].clone() for i in 0..8])]
+        }
+        complete_blood_work.kit.Spec {
+            id: "font-pairing", name: "Font pairs", group: .Design, icon: "character"
+            summary: "Heading and body fonts that look good together", keywords: "typography font stack combination",
+            fields: [complete_blood_work.kit.choice("style", "Style", ["Clean", "Editorial", "Classic", "Friendly", "Technical", "Elegant"])]
+        }
+        rem.clone()
+        rem.variant("rem-to-px", "rem to pixels", "Find how many pixels a rem size is", [("direction", "rem to px")])
+        rem.variant("px-to-em", "Pixels to em", "Turn pixel sizes into em", [("direction", "px to em")])
+        complete_blood_work.kit.Spec {
+            id: "spacing-scale", name: "Spacing scale", group: .Design, icon: "ruler"
+            summary: "Make a set of spacing sizes as CSS variables", keywords: "tokens margin padding rem",
+            fields: [
+                complete_blood_work.kit.number("base", "Smallest step in pixels", "4")
+                complete_blood_work.kit.number("count", "Steps", "10")
+                complete_blood_work.kit.choice("growth", "Growth", ["Even steps", "Doubling"])
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "viewport-units", name: "Screen units to pixels", group: .Design, icon: "macwindow"
+            summary: "Turn vw, vh, vmin and vmax into pixels", keywords: "viewport css width height",
+            fields: [
+                complete_blood_work.kit.number("value", "Amount", "50")
+                complete_blood_work.kit.choice("unit", "Unit", ["vw", "vh", "vmin", "vmax"])
+                complete_blood_work.kit.number("width", "Screen width", "1440")
+                complete_blood_work.kit.number("height", "Screen height", "900")
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "eight-point-grid", name: "Snap to a grid", group: .Design, icon: "grid"
+            summary: "Round a size to an 8-point grid, or any other", keywords: "8px grid align spacing",
+            fields: [complete_blood_work.kit.number("size", "Size in pixels", "37"), complete_blood_work.kit.number("grid", "Grid step", "8")]
+        }
+        complete_blood_work.kit.Spec {
+            id: "golden-ratio", name: "Golden ratio", group: .Design, icon: "hurricane"
+            summary: "Split a size in the golden ratio", keywords: "phi proportion layout",
+            fields: [complete_blood_work.kit.number("size", "Size", "960")]
+        }
+        complete_blood_work.kit.Spec {
+            id: "svg-optimize", name: "Shrink an SVG", group: .Design, icon: "arrow.down.right.and.arrow.up.left"
+            summary: "Remove editor leftovers so an SVG file gets smaller", keywords: "optimize minify clean vector inkscape",
+            fields: [svg_file.clone()], go: "Make it smaller"
+        }
+        complete_blood_work.kit.Spec {
+            id: "svg-inspect", name: "Check an SVG", group: .Design, icon: "doc.text.magnifyingglass"
+            summary: "See an SVG's size and contents, and spot risky parts", keywords: "inspect viewbox scripts safety vector",
+            fields: [svg_file.clone()], go: "Look inside"
+        }
+        complete_blood_work.kit.Spec {
+            id: "svg-to-css", name: "SVG to CSS background", group: .Design, icon: "curlybraces"
+            summary: "Put a small SVG straight into your style sheet", keywords: "data uri url encode inline",
+            fields: [svg_file], go: "Make the CSS"
+        }
+    ]
+}
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     match id {
+        "color-picker" => converted(a)?
+        "color-palette" => palette(a)?
+        "shades-tints" => shades_tints(a)?
+        "color-scale" => color_scale(a)?
+        "contrast-checker" => contrast_check(a)?
+        "text-color" => text_color(a)?
+        "mix-colors" => mixed(a)?
+        "color-blindness" => color_blindness(a)?
+        "random-color" => random_colors(a)?
+        "gradient" => gradient(a)?
+        "mesh-gradient" => mesh(a)?
+        "box-shadow" => box_shadow(a)?
+        "text-shadow" => text_shadow(a)?
+        "border-radius" => border_radius(a)?
+        "css-blob" => blob(a)?
+        "glassmorphism" => glass(a)?
+        "neumorphism" => soft_ui(a)?
+        "neo-brutalism" => brutal(a)?
+        "css-button" => button(a)?
+        "css-noise" => noise(a)?
+        "css-pattern" => pattern(a)?
+        "css-clamp" => fluid(a)?
+        "type-scale" => type_scale(a)?
+        "font-pairing" => font_pair(a)
+        "px-to-rem" => px_rem(a)?
+        "spacing-scale" => spacing(a)?
+        "viewport-units" => viewport(a)?
+        "eight-point-grid" => snap(a)?
+        "golden-ratio" => golden(a)?
+        "svg-optimize" => svg_optimize(a)?
+        "svg-inspect" => svg_inspect(a)?
+        "svg-to-css" => svg_to_css(a)?
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
+}
+
+// MARK: numbers and colors
+
+/// A number for CSS: no grouping commas.
+priv fn css(x: f64, places: u64 = 2) -> str { complete_blood_work.kit.pretty(x, places).replace(",", "") }
+
+priv fn within(a: complete_blood_work.kit.Args, key: str, low: f64, high: f64) -> f64 fails { complete_blood_work.kit.Problem } {
+    let x = a.num(key)
+    if !(x >= low && x <= high) { fail complete_blood_work.kit.wrong(key, "Please use a number from ${css(low)} to ${css(high)}.") }
+    x
+}
+
+/// Red, green and blue from 0 to 255, and how solid from 0 to 1.
+@derive(Copy)
+pub struct Color { pub r: f64, pub g: f64, pub b: f64, pub a: f64 = 1.0 }
+
+priv fn byte(x: f64) -> u64 { std.f64.round(std.f64.clamp(x, 0.0, 255.0)).to_u64() }
+
+priv fn pair(n: u64) -> str {
+    let digits = "0123456789abcdef"
+    "${digits[n / 16..n / 16 + 1]}${digits[n % 16..n % 16 + 1]}"
+}
+
+pub fn hex(c: Color) -> str {
+    let out = "#${pair(byte(c.r))}${pair(byte(c.g))}${pair(byte(c.b))}"
+    if c.a < 1.0 { out.push(pair(byte(c.a * 255.0))) }
+    out
+}
+
+priv fn hex_color(digits: str) -> Option<Color> {
+    let n = digits.len()
+    if n != 3 && n != 4 && n != 6 && n != 8 { return .None }
+    let values: Vec<u64> = []
+    for i in 0..n {
+        let .Some(v) = std.enc.hex_nibble(digits.byte(i)) else { return .None }
+        values.push(v.to_u64())
+    }
+    let parts: Vec<f64> = []
+    if n < 6 {
+        for v in values { parts.push((v * 17).to_f64()) }
+    } else {
+        for i in 0..n / 2 { parts.push((values[i * 2] * 16 + values[i * 2 + 1]).to_f64()) }
+    }
+    .Some(Color { r: parts[0], g: parts[1], b: parts[2], a: if parts.len() > 3 { parts[3] / 255.0 } else { 1.0 } })
+}
+
+priv fn named(name: str) -> Option<Color> {
+    for entry in std.text.split(NAMES, " ") {
+        let parts = std.text.split(entry, ":")
+        if parts[0] == name { return hex_color(parts[1]) }
+    }
+    .None
+}
+
+pub fn name_of(c: Color) -> str {
+    if c.a < 1.0 { return "" }
+    let code = hex(c)[1..].clone()
+    for entry in std.text.split(NAMES, " ") {
+        let parts = std.text.split(entry, ":")
+        if parts[1] == code { return parts[0].clone() }
+    }
+    ""
+}
+
+/// The numbers between the brackets, each with whether it was a percentage.
+priv fn numbers(body: str) -> Option<Vec<(f64, bool)>> {
+    let out: Vec<(f64, bool)> = []
+    for word in std.text.split_whitespace(body.replace(",", " ").replace("/", " ")) {
+        let percent = word.ends_with("%")
+        let bare = word.replace("%", "").replace("deg", "")
+        let .Ok(x) = try std.num.parse_f64(bare) else { return .None }
+        if !std.f64.is_finite(x) { return .None }
+        out.push((x, percent))
+    }
+    .Some(out)
+}
+
+priv fn inside(v: f64, low: f64, high: f64) -> bool { v >= low && v <= high }
+
+priv fn function(name: str, parts: [(f64, bool)]) -> Option<Color> {
+    let count = parts.len()
+    let want: u64 = if name == "cmyk" { 4 } else { 3 }
+    let alpha: f64 = 1.0
+    if count == want + 1 && name != "cmyk" {
+        alpha = if parts[want].1 { parts[want].0 / 100.0 } else { parts[want].0 }
+        if !inside(alpha, 0.0, 1.0) { return .None }
+    } else if count != want {
+        return .None
+    }
+    match name {
+        "rgb" | "rgba" => {
+            let v: Vec<f64> = []
+            for i in 0..3 {
+                let x = if parts[i].1 { parts[i].0 * 255.0 / 100.0 } else { parts[i].0 }
+                if !inside(x, 0.0, 255.0001) { return .None }
+                v.push(x)
+            }
+            .Some(Color { r: v[0], g: v[1], b: v[2], a: alpha })
+        }
+        "hsl" | "hsla" => {
+            if !inside(parts[1].0, 0.0, 100.0) || !inside(parts[2].0, 0.0, 100.0) { return .None }
+            .Some(from_hsl(parts[0].0, parts[1].0 / 100.0, parts[2].0 / 100.0, alpha))
+        }
+        "hsv" | "hsb" => {
+            if !inside(parts[1].0, 0.0, 100.0) || !inside(parts[2].0, 0.0, 100.0) { return .None }
+            .Some(from_hsv(parts[0].0, parts[1].0 / 100.0, parts[2].0 / 100.0, alpha))
+        }
+        "cmyk" => {
+            for p in parts { if !inside(p.0, 0.0, 100.0) { return .None } }
+            let k = 1.0 - parts[3].0 / 100.0
+            .Some(Color { r: 255.0 * (1.0 - parts[0].0 / 100.0) * k, g: 255.0 * (1.0 - parts[1].0 / 100.0) * k, b: 255.0 * (1.0 - parts[2].0 / 100.0) * k })
+        }
+        "oklch" => {
+            let l = if parts[0].1 { parts[0].0 / 100.0 } else { parts[0].0 }
+            let c = if parts[1].1 { parts[1].0 * 0.004 } else { parts[1].0 }
+            if !inside(l, 0.0, 1.0) || !inside(c, 0.0, 0.5) { return .None }
+            .Some(from_oklch(l, c, parts[2].0, alpha))
+        }
+        _ => .None
+    }
+}
+
+priv fn read_color(text: str) -> Option<Color> {
+    let s = std.text.lower(text.trim())
+    if s.ends_with(";") { s = s[0..s.len() - 1].trim().clone() }
+    if s.starts_with("#") { return hex_color(s[1..]) }
+    if named(s) is .Some(c) { return .Some(c) }
+    if s.ends_with(")") {
+        let call = s[0..s.len() - 1].clone()
+        let parts = std.text.split(call, "(")
+        if parts.len() != 2 { return .None }
+        let .Some(values) = numbers(parts[1]) else { return .None }
+        return function(parts[0].trim(), values.view_of())
+    }
+    if s.len() == 6 || s.len() == 8 { return hex_color(s) }
+    .None
+}
+
+/// A color in any of the usual spellings.
+pub fn parse(field: str, text: str) -> Color fails { complete_blood_work.kit.Problem } {
+    let .Some(c) = read_color(text) else { fail complete_blood_work.kit.wrong(field, "Type a color such as #7c3aed, rgb(124, 58, 237) or teal.") }
+    c
+}
+
+/// Several colors with commas, semicolons or new lines between them.
+priv fn parse_list(field: str, text: str) -> Vec<Color> fails { complete_blood_work.kit.Problem } {
+    let out: Vec<Color> = []
+    let depth: u64 = 0
+    let from: u64 = 0
+    for i in 0..=text.len() {
+        let b: u8 = if i < text.len() { text.byte(i) } else { ',' }
+        if b == '(' { depth += 1 }
+        else if b == ')' && depth > 0 { depth -= 1 }
+        else if (b == ',' || b == ';' || b == '\n') && (depth == 0 || i == text.len()) {
+            let piece = text[from..i].trim()
+            if !piece.is_empty() { out.push(parse(field, piece)?) }
+            from = i + 1
+        }
+    }
+    if out.is_empty() { fail complete_blood_work.kit.wrong(field, "Type at least one color.") }
+    if out.len() > 24 { fail complete_blood_work.kit.wrong(field, "Please use at most 24 colors.") }
+    out
+}
+
+priv fn hue_of(c: Color, high: f64, span: f64) -> f64 {
+    if span == 0.0 { return 0.0 }
+    let r = c.r / 255.0
+    let g = c.g / 255.0
+    let b = c.b / 255.0
+    let h = if high == r { (g - b) / span } else if high == g { (b - r) / span + 2.0 } else { (r - g) / span + 4.0 }
+    std.f64.rem_euclid(h * 60.0, 360.0)
+}
+
+/// Hue in degrees, saturation and lightness from 0 to 1.
+pub fn hsl(c: Color) -> (f64, f64, f64) {
+    let high = std.f64.max(c.r, std.f64.max(c.g, c.b)) / 255.0
+    let low = std.f64.min(c.r, std.f64.min(c.g, c.b)) / 255.0
+    let span = high - low
+    let l = (high + low) / 2.0
+    let s = if span == 0.0 { 0.0 } else { span / (1.0 - std.f64.abs(2.0 * l - 1.0)) }
+    (hue_of(c, high, span), std.f64.min(s, 1.0), l)
+}
+
+pub fn hsv(c: Color) -> (f64, f64, f64) {
+    let high = std.f64.max(c.r, std.f64.max(c.g, c.b)) / 255.0
+    let low = std.f64.min(c.r, std.f64.min(c.g, c.b)) / 255.0
+    let span = high - low
+    (hue_of(c, high, span), if high == 0.0 { 0.0 } else { span / high }, high)
+}
+
+/// Chroma, hue and the amount added to every channel, which HSL and HSV share.
+priv fn from_wheel(h: f64, chroma: f64, floor: f64, a: f64) -> Color {
+    let turn = std.f64.rem_euclid(h, 360.0) / 60.0
+    let x = chroma * (1.0 - std.f64.abs(std.f64.rem_euclid(turn, 2.0) - 1.0))
+    let (r, g, b): (f64, f64, f64) = if turn < 1.0 { (chroma, x, 0.0) } else if turn < 2.0 { (x, chroma, 0.0) } else if turn < 3.0 { (0.0, chroma, x) }
+        else if turn < 4.0 { (0.0, x, chroma) } else if turn < 5.0 { (x, 0.0, chroma) } else { (chroma, 0.0, x) }
+    Color { r: (r + floor) * 255.0, g: (g + floor) * 255.0, b: (b + floor) * 255.0, a }
+}
+
+pub fn from_hsl(h: f64, s: f64, l: f64, a: f64 = 1.0) -> Color {
+    let chroma = (1.0 - std.f64.abs(2.0 * l - 1.0)) * s
+    from_wheel(h, chroma, l - chroma / 2.0, a)
+}
+
+pub fn from_hsv(h: f64, s: f64, v: f64, a: f64 = 1.0) -> Color {
+    from_wheel(h, v * s, v - v * s, a)
+}
+
+priv fn linear(channel: f64) -> f64 {
+    let v = channel / 255.0
+    if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) }
+}
+
+priv fn encoded(v: f64) -> f64 {
+    let x = std.f64.clamp(v, 0.0, 1.0)
+    255.0 * (if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 })
+}
+
+// OKLab, Björn Ottosson's published matrices.
+pub fn oklch(c: Color) -> (f64, f64, f64) {
+    let r = linear(c.r)
+    let g = linear(c.g)
+    let b = linear(c.b)
+    let l = std.f64.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let m = std.f64.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = std.f64.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    let light = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    let aa = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    let bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    let chroma = std.f64.hypot(aa, bb)
+    // A grey has no hue; without this it would be noise.
+    let hue = if chroma < 0.0001 { 0.0 } else { std.f64.rem_euclid(std.f64.atan2(bb, aa) * 57.29577951308232, 360.0) }
+    (light, chroma, hue)
+}
+
+priv fn oklab_linear(light: f64, chroma: f64, hue: f64) -> (f64, f64, f64) {
+    let aa = chroma * std.f64.cos(hue / 57.29577951308232)
+    let bb = chroma * std.f64.sin(hue / 57.29577951308232)
+    let l = std.f64.pow(light + 0.3963377774 * aa + 0.2158037573 * bb, 3.0)
+    let m = std.f64.pow(light - 0.1055613458 * aa - 0.0638541728 * bb, 3.0)
+    let s = std.f64.pow(light - 0.0894841775 * aa - 1.2914855480 * bb, 3.0)
+    let red = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    let green = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    let blue = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    (red, green, blue)
+}
+
+pub fn from_oklch(light: f64, chroma: f64, hue: f64, a: f64 = 1.0) -> Color {
+    let (r, g, b) = oklab_linear(light, chroma, hue)
+    Color { r: encoded(r), g: encoded(g), b: encoded(b), a }
+}
+
+priv fn in_screen_range(light: f64, chroma: f64, hue: f64) -> bool {
+    let (r, g, b) = oklab_linear(light, chroma, hue)
+    inside(r, -0.0005, 1.0005) && inside(g, -0.0005, 1.0005) && inside(b, -0.0005, 1.0005)
+}
+
+/// Cyan, magenta, yellow and black from 0 to 1, without any printer's color profile.
+pub fn cmyk(c: Color) -> (f64, f64, f64, f64) {
+    let r = c.r / 255.0
+    let g = c.g / 255.0
+    let b = c.b / 255.0
+    let k = 1.0 - std.f64.max(r, std.f64.max(g, b))
+    if k >= 0.99999 { return (0.0, 0.0, 0.0, 1.0) }
+    ((1.0 - r - k) / (1.0 - k), (1.0 - g - k) / (1.0 - k), (1.0 - b - k) / (1.0 - k), k)
+}
+
+priv fn spelled(c: Color, format: str) -> str {
+    let solid = c.a >= 1.0
+    match format {
+        "HEX" => hex(c)
+        "RGB" => if solid { "rgb(${byte(c.r)}, ${byte(c.g)}, ${byte(c.b)})" } else { "rgba(${byte(c.r)}, ${byte(c.g)}, ${byte(c.b)}, ${css(c.a)})" }
+        "HSL" => {
+            let (h, s, l) = hsl(c)
+            let body = "${css(h, 1)}, ${css(s * 100.0, 1)}%, ${css(l * 100.0, 1)}%"
+            if solid { "hsl($body)" } else { "hsla($body, ${css(c.a)})" }
+        }
+        "HSV" => {
+            let (h, s, v) = hsv(c)
+            "hsv(${css(h, 1)}, ${css(s * 100.0, 1)}%, ${css(v * 100.0, 1)}%)"
+        }
+        "OKLCH" => {
+            let (l, ch, h) = oklch(c)
+            "oklch(${css(l * 100.0)}% ${css(ch, 4)} ${css(h)}${if solid { "" } else { " / ${css(c.a)}" }})"
+        }
+        _ => {
+            let (cy, m, y, k) = cmyk(c)
+            "cmyk(${css(cy * 100.0, 0)}%, ${css(m * 100.0, 0)}%, ${css(y * 100.0, 0)}%, ${css(k * 100.0, 0)}%)"
+        }
+    }
+}
+
+priv fn swatches(colors: [Color]) -> complete_blood_work.kit.Out {
+    let codes = [hex(c) for c in colors]
+    complete_blood_work.kit.Out { text: std.text.join(codes, "\n"), colors: codes.clone() }
+}
+
+priv fn converted(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let to = a.get("to")
+    let one = to != "Everything"
+    let out = complete_blood_work.kit.answer(spelled(c, if one { to } else { "HEX" }))
+    for i in 1..FORMATS.len() {
+        let format = FORMATS[i]
+        if format != to && !(to == "Everything" && format == "HEX") { out.row(format, spelled(c, format)) }
+    }
+    let name = name_of(c)
+    if !name.is_empty() { out.row("Name", name) }
+    out.colors = [hex(c)]
+    if to == "CMYK" || to == "Everything" { out.note = "CMYK is an estimate. A printer's own color settings will change it." }
+    out
+}
+
+priv fn turned(c: Color, degrees: f64) -> Color {
+    let (h, s, l) = hsl(c)
+    from_hsl(h + degrees, s, l, c.a)
+}
+
+priv fn palette(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let colors: Vec<Color> = match a.get("kind") {
+        "Complementary" => [c, turned(c, 180.0)]
+        "Analogous" => [turned(c, -30.0), c, turned(c, 30.0)]
+        "Triadic" => [c, turned(c, 120.0), turned(c, 240.0)]
+        "Split complementary" => [c, turned(c, 150.0), turned(c, 210.0)]
+        "Tetradic" => [c, turned(c, 60.0), turned(c, 180.0), turned(c, 240.0)]
+        "Square" => [c, turned(c, 90.0), turned(c, 180.0), turned(c, 270.0)]
+        _ => {
+            let (h, s, l) = hsl(c)
+            [from_hsl(h, s, l * 0.5), from_hsl(h, s, l * 0.75), c, from_hsl(h, s, l + (1.0 - l) * 0.35), from_hsl(h, s, l + (1.0 - l) * 0.7)]
+        }
+    }
+    swatches(colors.view_of())
+}
+
+priv fn blend(a: Color, b: Color, amount: f64) -> Color {
+    Color { r: a.r + (b.r - a.r) * amount, g: a.g + (b.g - a.g) * amount, b: a.b + (b.b - a.b) * amount, a: a.a + (b.a - a.a) * amount }
+}
+
+priv fn shades_tints(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let n = a.whole("count", 1, 10)?.to_u64()
+    let black = Color { r: 0.0, g: 0.0, b: 0.0 }
+    let white = Color { r: 255.0, g: 255.0, b: 255.0 }
+    let colors: Vec<Color> = []
+    let out = complete_blood_work.kit.Out {}
+    for i in 0..n {
+        let amount = (n - i).to_f64() / (n + 1).to_f64()
+        let shade = blend(c, black, amount)
+        colors.push(shade)
+        out.row("Shade ${css(amount * 100.0, 0)}%", hex(shade))
+    }
+    colors.push(c)
+    out.row("Your color", hex(c))
+    for i in 1..=n {
+        let amount = i.to_f64() / (n + 1).to_f64()
+        let tint = blend(c, white, amount)
+        colors.push(tint)
+        out.row("Tint ${css(amount * 100.0, 0)}%", hex(tint))
+    }
+    out.colors = [hex(x) for x in colors]
+    out
+}
+
+priv fn slug(name: str, fallback: str) -> str {
+    let out = ""
+    for ch in std.text.lower(name.trim()).chars() {
+        if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') { std.text.push_scalar(mut out, ch) }
+        else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    if out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { fallback.clone() } else { out }
+}
+
+priv fn color_scale(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let name = slug(a.get("name"), "brand")
+    let (_, chroma, hue) = oklch(c)
+    let steps: [u64; 11] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]
+    let light: [f64; 11] = [0.975, 0.943, 0.89, 0.82, 0.73, 0.645, 0.57, 0.495, 0.425, 0.365, 0.265]
+    let share: [f64; 11] = [0.12, 0.26, 0.48, 0.72, 0.92, 1.0, 1.0, 0.9, 0.74, 0.6, 0.45]
+    let out = complete_blood_work.kit.Out { text: ":root {\n" }
+    for i in 0..11 {
+        let ch = chroma * share[i]
+        // Screens cannot show every lightness at every strength of color.
+        while ch > 0.0005 && !in_screen_range(light[i], ch, hue) { ch *= 0.95 }
+        let code = hex(from_oklch(light[i], ch, hue))
+        out.text.push("  --$name-${steps[i]}: $code;\n")
+        out.colors.push(code)
+    }
+    out.text.push("}")
+    out.note = "Steps are evenly spaced by how light they look, so your exact color may not be one of them."
+    out
+}
+
+pub fn luminance(c: Color) -> f64 { 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
+
+pub fn contrast(a: Color, b: Color) -> f64 {
+    let x = luminance(a)
+    let y = luminance(b)
+    (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+}
+
+/// Cut short, never rounded up, so that 4.499 does not read as a pass.
+priv fn ratio_text(r: f64) -> str { "${css(std.f64.floor(r * 100.0 + 0.0000001) / 100.0)}:1" }
+
+priv fn verdict(r: f64, need: f64) -> str { if r >= need { "Pass" } else { "Fail" } }
+
+priv fn contrast_check(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let back = parse("background", a.get("background"))?
+    back = blend(Color { r: 255.0, g: 255.0, b: 255.0 }, Color { r: back.r, g: back.g, b: back.b }, back.a)
+    let ink = parse("text", a.get("text"))?
+    ink = blend(back, Color { r: ink.r, g: ink.g, b: ink.b }, ink.a)
+    let r = contrast(ink, back)
+    let out = complete_blood_work.kit.answer(ratio_text(r))
+        out.row("Normal text, AA (4.5:1)", verdict(r, 4.5))
+    out.row("Large text, AA (3:1)", verdict(r, 3.0))
+    out.row("Normal text, AAA (7:1)", verdict(r, 7.0))
+    out.row("Large text, AAA (4.5:1)", verdict(r, 4.5))
+    out.row("Buttons and icons (3:1)", verdict(r, 3.0))
+    out.colors = [hex(ink), hex(back)]
+    out.note = "Large text means at least 24 px, or 18.66 px in bold."
+    out
+}
+
+priv fn best_ink(back: Color) -> Color {
+    let black = Color { r: 0.0, g: 0.0, b: 0.0 }
+    let white = Color { r: 255.0, g: 255.0, b: 255.0 }
+    if contrast(black, back) >= contrast(white, back) { black } else { white }
+}
+
+priv fn text_color(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let back = parse("background", a.get("background"))?
+    let ink = best_ink(back)
+    let out = complete_blood_work.kit.answer(if ink.r == 0.0 { "Black text" } else { "White text" })
+    out.row("Black on it", ratio_text(contrast(Color { r: 0.0, g: 0.0, b: 0.0 }, back)))
+    out.row("White on it", ratio_text(contrast(Color { r: 255.0, g: 255.0, b: 255.0 }, back)))
+    out.colors = [hex(back), hex(ink)]
+    out
+}
+
+priv fn mixed(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let first = parse("first", a.get("first"))?
+    let second = parse("second", a.get("second"))?
+    let amount = within(a, "amount", 0.0, 100.0)? / 100.0
+    let out = complete_blood_work.kit.answer(hex(blend(first, second, amount)))
+    let steps = [hex(blend(first, second, i.to_f64() / 6.0)) for i in 0..7]
+    out.text = std.text.join(steps, "\n")
+    out.colors = steps.clone()
+    out.colors.push(hex(blend(first, second, amount)))
+    out
+}
+
+// Full-strength matrices from Machado, Oliveira and Fernandes (2009), applied to linear light.
+priv fn seen(c: Color, kind: str) -> Color {
+    let r = linear(c.r)
+    let g = linear(c.g)
+    let b = linear(c.b)
+    let (x, y, z) = match kind {
+        "Red-blind" => (0.152286 * r + 1.052583 * g - 0.204868 * b, 0.114503 * r + 0.786281 * g + 0.099216 * b, -0.003882 * r - 0.048116 * g + 1.051998 * b)
+        "Green-blind" => (0.367322 * r + 0.860646 * g - 0.227968 * b, 0.280085 * r + 0.672501 * g + 0.047413 * b, -0.011820 * r + 0.042940 * g + 0.968881 * b)
+        "Blue-blind" => (1.255528 * r - 0.076749 * g - 0.178779 * b, -0.078411 * r + 0.930809 * g + 0.147602 * b, 0.004733 * r + 0.691367 * g + 0.303900 * b)
+        _ => {
+            let grey = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            (grey, grey, grey)
+        }
+    }
+    Color { r: encoded(x), g: encoded(y), b: encoded(z), a: c.a }
+}
+
+priv fn color_blindness(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let colors = parse_list("colors", a.get("colors"))?
+    let asked = a.get("type")
+    let out = complete_blood_work.kit.Out {}
+    out.colors = [hex(c) for c in colors]
+    out.row("As typed", std.text.join(out.colors, "  "))
+    for i in 1..SIGHT.len() {
+        let kind = SIGHT[i]
+        if asked != "All" && asked != kind { continue }
+        let codes = [hex(seen(c, kind)) for c in colors]
+        out.row(kind, std.text.join(codes, "  "))
+        for code in codes { out.colors.push(code.clone()) }
+    }
+    out.note = "A simulation of the strongest form of each. Real eyes differ."
+    out
+}
+
+priv fn random_below(n: u64) -> u64 needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let .Ok(x) = try std.rand.below(std.rand.Bound(n)) else { fail complete_blood_work.kit.problem("macOS could not make a random number. Please try again.") }
+    x
+}
+
+priv fn random_colors(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let n = a.whole("count", 1, 24)?.to_u64()
+    let colors: Vec<Color> = []
+    for _i in 0..n {
+        let v = random_below(16777216)?
+        colors.push(Color { r: (v / 65536).to_f64(), g: (v / 256 % 256).to_f64(), b: (v % 256).to_f64() })
+    }
+    swatches(colors.view_of())
+}
+
+// MARK: CSS
+
+priv fn code(words: str, colors: [Color]) -> complete_blood_work.kit.Out {
+    complete_blood_work.kit.Out { text: words.clone(), colors: [hex(c) for c in colors] }
+}
+
+/// A color as CSS, see-through when asked.
+priv fn faded(c: Color, alpha: f64) -> str {
+    if alpha >= 1.0 { hex(c) } else { "rgba(${byte(c.r)}, ${byte(c.g)}, ${byte(c.b)}, ${css(alpha, 3)})" }
+}
+
+priv fn gradient(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let colors = parse_list("colors", a.get("colors"))?
+    if colors.len() < 2 { fail complete_blood_work.kit.wrong("colors", "Type at least two colors, with a comma between them.") }
+    let angle = within(a, "angle", -360.0, 360.0)?
+    let kind = a.get("kind")
+    let stops: Vec<str> = []
+    for i in 0..colors.len() {
+        stops.push("${faded(colors[i], colors[i].a)} ${css(100.0 * i.to_f64() / (colors.len() - 1).to_f64())}%")
+    }
+    // A sweep comes back to its first color, so that there is no hard edge.
+    if kind == "Conic" {
+        stops = [faded(c, c.a) for c in colors]
+        stops.push(faded(colors[0], colors[0].a))
+    }
+    let list = std.text.join(stops, ", ")
+    let value = match kind {
+        "Linear" => "linear-gradient(${css(angle)}deg, $list)"
+        "Radial" => "radial-gradient(circle at center, $list)"
+        _ => "conic-gradient(from ${css(angle)}deg at center, $list)"
+    }
+    code("background: $value;", colors.view_of())
+}
+
+priv fn mesh(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let colors = parse_list("colors", a.get("colors"))?
+    if colors.len() < 2 { fail complete_blood_work.kit.wrong("colors", "Type at least two colors, with a comma between them.") }
+    let rng = std.rand.seeded(a.whole("layout", 0, 1000000)?.to_u64())
+    let layers: Vec<str> = []
+    for i in 1..colors.len() {
+        let x = rng.below(101)
+        let y = rng.below(101)
+        let size = 45 + rng.below(25)
+        layers.push("radial-gradient(at $x% $y%, ${faded(colors[i], colors[i].a)} 0px, transparent $size%)")
+    }
+    code("background-color: ${faded(colors[0], colors[0].a)};\nbackground-image:\n  ${std.text.join(layers, ",\n  ")};", colors.view_of())
+}
+
+priv fn px(v: f64) -> str { if std.f64.abs(v) < 0.005 { "0" } else { "${css(v)}px" } }
+
+priv fn box_shadow(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = within(a, "x", -500.0, 500.0)?
+    let y = within(a, "y", -500.0, 500.0)?
+    let blur = within(a, "blur", 0.0, 1000.0)?
+    let spread = within(a, "spread", -500.0, 500.0)?
+    let c = parse("color", a.get("color"))?
+    let opacity = within(a, "opacity", 0.0, 100.0)? / 100.0
+    let n = a.whole("layers", 1, 8)?.to_u64()
+    let inset = if a.on("inset") { "inset " } else { "" }
+    let parts: Vec<str> = []
+    for i in 1..=n {
+        // Each layer reaches further than the one before, which looks like real light.
+        let share = i.to_f64() / n.to_f64()
+        let reach = share * share
+        let alpha = if n == 1 { opacity } else { opacity * 1.5 / std.f64.sqrt(n.to_f64()) }
+        parts.push("$inset${px(x * reach)} ${px(y * reach)} ${px(blur * reach)} ${px(spread * reach)} ${faded(c, std.f64.min(alpha, 1.0))}")
+    }
+    code("box-shadow: ${std.text.join(parts, ",\n            ")};", [c])
+}
+
+priv fn text_shadow(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let size = within(a, "size", 1.0, 40.0)?
+    let solid = hex(c)
+    let parts: Vec<str> = match a.get("style") {
+        "Soft" => ["0 ${px(size / 3.0)} ${px(size)} ${faded(c, 0.45)}"]
+        "Layered" => ["0 ${px(size / 6.0)} ${px(size / 3.0)} ${faded(c, 0.35)}", "0 ${px(size / 2.0)} ${px(size)} ${faded(c, 0.3)}", "0 ${px(size)} ${px(size * 2.0)} ${faded(c, 0.25)}"]
+        "Hard" => ["${px(size)} ${px(size)} 0 $solid"]
+        "Glow" => ["0 0 ${px(size)} $solid", "0 0 ${px(size * 2.0)} $solid", "0 0 ${px(size * 4.0)} $solid"]
+        _ => {
+            let steps: Vec<str> = []
+            for i in 1..=std.f64.round(size).to_u64() { steps.push("${i}px ${i}px 0 $solid") }
+            steps
+        }
+    }
+    code("text-shadow: ${std.text.join(parts, ",\n             ")};", [c])
+}
+
+priv fn border_radius(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let unit = a.get("unit")
+    let corners: Vec<str> = []
+    for key in ["top-left", "top-right", "bottom-right", "bottom-left"] {
+        let v = within(a, key, 0.0, 10000.0)?
+        corners.push(if v == 0.0 { "0" } else { "${css(v)}$unit" })
+    }
+    let value = if corners[0] == corners[1] && corners[1] == corners[2] && corners[2] == corners[3] { corners[0].clone() } else { std.text.join(corners, " ") }
+    complete_blood_work.kit.text("border-radius: $value;")
+}
+
+priv fn blob(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let rng = std.rand.seeded(a.whole("shape", 0, 1000000000)?.to_u64())
+    let v = [30 + rng.below(41) for _i in 0..4]
+    let shape = "${v[0]}% ${100 - v[0]}% ${100 - v[1]}% ${v[1]}% / ${v[2]}% ${v[3]}% ${100 - v[3]}% ${100 - v[2]}%"
+    code(".blob {\n  width: 300px;\n  height: 300px;\n  background: ${faded(c, c.a)};\n  border-radius: $shape;\n}", [c])
+}
+
+priv fn glass(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let opacity = within(a, "opacity", 0.0, 100.0)? / 100.0
+    let blur = css(within(a, "blur", 0.0, 100.0)?)
+    code(".glass {\n  background: ${faded(c, opacity)};\n  backdrop-filter: blur(${blur}px);\n  -webkit-backdrop-filter: blur(${blur}px);\n  border: 1px solid ${faded(c, std.f64.min(opacity * 2.0, 1.0))};\n  border-radius: 16px;\n  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);\n}", [c])
+}
+
+priv fn soft_ui(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let d = within(a, "distance", 1.0, 50.0)?
+    let light = blend(c, Color { r: 255.0, g: 255.0, b: 255.0 }, 0.6)
+    let dark = blend(c, Color { r: 0.0, g: 0.0, b: 0.0 }, 0.15)
+    let shape = a.get("shape")
+    let background = match shape {
+        "Concave" => "linear-gradient(145deg, ${hex(blend(c, dark, 0.5))}, ${hex(blend(c, light, 0.5))})"
+        "Convex" => "linear-gradient(145deg, ${hex(blend(c, light, 0.5))}, ${hex(blend(c, dark, 0.5))})"
+        _ => hex(c)
+    }
+    let inset = if shape == "Pressed" { "inset " } else { "" }
+    let near = css(d)
+    let soft = css(d * 2.0)
+    code(".soft {\n  border-radius: 24px;\n  background: $background;\n  box-shadow: $inset${near}px ${near}px ${soft}px ${hex(dark)},\n              $inset-${near}px -${near}px ${soft}px ${hex(light)};\n}", [c, light, dark])
+}
+
+priv fn brutal(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let border = css(within(a, "border", 1.0, 20.0)?)
+    let offset = within(a, "offset", 0.0, 40.0)?
+    let ink = hex(best_ink(c))
+    let o = css(offset)
+    let up = css(offset + 2.0)
+    code(".card {\n  background: ${hex(c)};\n  color: $ink;\n  border: ${border}px solid #000000;\n  border-radius: 8px;\n  box-shadow: ${o}px ${o}px 0 #000000;\n  transition: transform 0.1s, box-shadow 0.1s;\n}\n.card:hover {\n  transform: translate(-2px, -2px);\n  box-shadow: ${up}px ${up}px 0 #000000;\n}\n.card:active {\n  transform: translate(${o}px, ${o}px);\n  box-shadow: 0 0 0 #000000;\n}", [c])
+}
+
+priv fn button(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let main = hex(c)
+    let ink = hex(best_ink(c))
+    let dark = blend(c, Color { r: 0.0, g: 0.0, b: 0.0 }, 0.15)
+    let pale = blend(c, Color { r: 255.0, g: 255.0, b: 255.0 }, 0.85)
+    let (look, hover) = match a.get("style") {
+        "Solid" => ("  background: $main;\n  color: $ink;\n  border: 2px solid $main;", "  background: ${hex(dark)};\n  border-color: ${hex(dark)};\n  color: ${hex(best_ink(dark))};")
+        "Outline" => ("  background: transparent;\n  color: $main;\n  border: 2px solid $main;", "  background: $main;\n  color: $ink;")
+        "Soft" => ("  background: ${hex(pale)};\n  color: ${hex(dark)};\n  border: 2px solid transparent;", "  background: ${hex(blend(c, pale, 0.75))};")
+        _ => ("  background: $main;\n  color: $ink;\n  border: 3px solid #000000;\n  box-shadow: 4px 4px 0 #000000;", "  transform: translate(2px, 2px);\n  box-shadow: 2px 2px 0 #000000;")
+    }
+    code(".button {\n$look\n  padding: 0.75em 1.5em;\n  border-radius: 8px;\n  font: inherit;\n  font-weight: 600;\n  cursor: pointer;\n  transition: all 0.15s;\n}\n.button:hover {\n$hover\n}\n.button:focus-visible {\n  outline: 3px solid $main;\n  outline-offset: 2px;\n}", [c])
+}
+
+priv fn noise(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let opacity = css(within(a, "strength", 1.0, 100.0)? / 100.0)
+    let frequency = css(within(a, "grain", 1.0, 100.0)? / 100.0)
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='$frequency' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(#n)' opacity='$opacity'/></svg>"
+    complete_blood_work.kit.text("background-image: url(\"data:image/svg+xml,${uri(svg)}\");")
+}
+
+/// Enough percent-encoding for a data: address inside double quotes.
+priv fn uri(svg: str) -> str {
+    svg.replace("%", "%25").replace("#", "%23").replace("<", "%3C").replace(">", "%3E").replace("\"", "%22").replace("\r", "").replace("\n", "%0A")
+}
+
+priv fn pattern(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let c = parse("color", a.get("color"))?
+    let back = parse("background", a.get("background"))?
+    let size = within(a, "size", 4.0, 500.0)?
+    let ink = faded(c, c.a)
+    let s = css(size)
+    let body = match a.get("pattern") {
+        "Dots" => "background-image: radial-gradient($ink 15%, transparent 16%);\nbackground-size: ${s}px ${s}px;"
+        "Grid" => "background-image:\n  linear-gradient($ink 1px, transparent 1px),\n  linear-gradient(90deg, $ink 1px, transparent 1px);\nbackground-size: ${s}px ${s}px;"
+        "Stripes" => "background-image: repeating-linear-gradient(45deg, $ink 0 ${css(size / 2.0)}px, transparent ${css(size / 2.0)}px ${s}px);"
+        _ => "background-image: conic-gradient($ink 25%, transparent 0 50%, $ink 0 75%, transparent 0);\nbackground-size: ${s}px ${s}px;"
+    }
+    code("background-color: ${faded(back, back.a)};\n$body", [c, back])
+}
+
+priv fn fluid(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let small = within(a, "min", 0.0, 10000.0)?
+    let big = within(a, "max", 0.0, 10000.0)?
+    let narrow = within(a, "narrow", 1.0, 20000.0)?
+    let wide = within(a, "wide", 1.0, 20000.0)?
+    if wide <= narrow { fail complete_blood_work.kit.wrong("wide", "The wide screen has to be wider than the narrow one.") }
+    let slope = (big - small) / (wide - narrow)
+    let start = small - slope * narrow
+    let middle = "${css(start / 16.0, 4)}rem ${if slope < 0.0 { "-" } else { "+" }} ${css(std.f64.abs(slope) * 100.0, 4)}vw"
+    let value = "clamp(${css(std.f64.min(small, big) / 16.0, 4)}rem, $middle, ${css(std.f64.max(small, big) / 16.0, 4)}rem)"
+    let out = complete_blood_work.kit.text("${a.get("property")}: $value;")
+    out.row("At ${css(narrow)} px wide", "${css(small)} px")
+    out.row("At ${css((narrow + wide) / 2.0)} px wide", "${css((small + big) / 2.0)} px")
+    out.row("At ${css(wide)} px wide", "${css(big)} px")
+    out.noted("Assumes the usual 16 px base font size.")
+}
+
+priv fn type_scale(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let base = within(a, "base", 6.0, 100.0)?
+    let words = std.text.split(a.get("ratio"), " ")
+    let ratio = (try std.num.parse_f64(words[words.len() - 1])).ok() ?? 1.25
+    let names: [str; 9] = ["xs", "sm", "base", "lg", "xl", "2xl", "3xl", "4xl", "5xl"]
+    let out = complete_blood_work.kit.Out { text: ":root {\n" }
+    for i in 0..9 {
+        let size = base * std.f64.pow(ratio, i.to_f64() - 2.0)
+        out.text.push("  --text-${names[i]}: ${css(size / 16.0, 3)}rem;\n")
+        out.row(names[i], "${css(size)} px")
+    }
+    out.text.push("}")
+    out
+}
+
+priv fn font_pair(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let system = "system-ui, -apple-system, sans-serif"
+    let (heading, body) = match a.get("style") {
+        "Clean" => ("\"Avenir Next\", Avenir, $system", system.clone())
+        "Editorial" => ("\"New York\", ui-serif, Georgia, serif", system.clone())
+        "Classic" => ("Baskerville, \"Times New Roman\", serif", "Georgia, serif")
+        "Friendly" => ("ui-rounded, \"SF Pro Rounded\", \"Arial Rounded MT Bold\", $system", "Verdana, sans-serif")
+        "Technical" => ("ui-monospace, \"SF Mono\", Menlo, monospace", "\"Helvetica Neue\", Helvetica, Arial, sans-serif")
+        _ => ("Didot, \"Bodoni 72\", serif", "Optima, Candara, sans-serif")
+    }
+    let out = complete_blood_work.kit.text("h1, h2, h3 {\n  font-family: $heading;\n}\nbody {\n  font-family: $body;\n  line-height: 1.6;\n}")
+    out.note = "These fonts come with Macs. Other computers use the next name in each list."
+    out
+}
+
+priv fn px_rem(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let value = within(a, "value", -100000.0, 100000.0)?
+    let root = within(a, "root", 1.0, 1000.0)?
+    let way = std.text.split(a.get("direction"), " ")
+    let to_px = way[2] == "px"
+    let result = if to_px { value * root } else { value / root }
+    let out = complete_blood_work.kit.answer("${css(result, 4)} ${way[2]}")
+    out.row("From", "${css(value, 4)} ${way[0]}")
+    out.row("Base", "${css(root)} px")
+    out
+}
+
+priv fn spacing(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let base = within(a, "base", 1.0, 100.0)?
+    let count = a.whole("count", 1, 20)?.to_u64()
+    let doubling = a.get("growth") == "Doubling"
+    let out = complete_blood_work.kit.Out { text: ":root {\n" }
+    for i in 1..=count {
+        let size = if doubling { base * std.f64.pow(2.0, (i - 1).to_f64()) } else { base * i.to_f64() }
+        out.text.push("  --space-$i: ${css(size / 16.0, 4)}rem; /* ${css(size)}px */\n")
+    }
+    out.text.push("}")
+    out
+}
+
+priv fn viewport(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let value = within(a, "value", -10000.0, 10000.0)?
+    let width = within(a, "width", 1.0, 100000.0)?
+    let height = within(a, "height", 1.0, 100000.0)?
+    let unit = a.get("unit")
+    let side = match unit { "vw" => width, "vh" => height, "vmin" => std.f64.min(width, height), _ => std.f64.max(width, height) }
+    let out = complete_blood_work.kit.answer("${css(value * side / 100.0)} px")
+    out.row("1 vw", "${css(width / 100.0)} px")
+    out.row("1 vh", "${css(height / 100.0)} px")
+    out
+}
+
+priv fn snap(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let size = within(a, "size", 0.0, 1000000.0)?
+    let grid = within(a, "grid", 0.5, 1000.0)?
+    let steps = size / grid
+    let near = std.f64.round(steps) * grid
+    let out = complete_blood_work.kit.answer("${css(near)} px")
+    out.row("Rounded down", "${css(std.f64.floor(steps) * grid)} px")
+    out.row("Rounded up", "${css(std.f64.ceil(steps) * grid)} px")
+    out.row("Grid steps", css(std.f64.round(steps)))
+    out
+}
+
+priv fn golden(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let size = within(a, "size", 0.0, 1000000000.0)?
+    let phi = 1.618033988749895
+    let out = complete_blood_work.kit.answer("${css(size / phi)} + ${css(size - size / phi)}")
+    out.row("Larger part", css(size / phi))
+    out.row("Smaller part", css(size - size / phi))
+    out.row("Next size up", css(size * phi))
+    out.row("Next size down", css(size / phi))
+    out
+}
+
+// MARK: SVG
+
+priv fn read_svg(path: str) -> str needs { std.sys.Fs } fails { complete_blood_work.kit.Problem } {
+    let cannot = "That file could not be opened. It may have been moved."
+    let .Ok(info) = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) else { fail complete_blood_work.kit.wrong("file", cannot) }
+    if info.len > SVG_LIMIT { fail complete_blood_work.kit.wrong("file", "That SVG is over 20 MB, which is more than this tool reads.") }
+    let words: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(words) = words else { fail complete_blood_work.kit.wrong("file", "That file could not be read as an SVG. Is it an SVG saved as UTF-8 text?") }
+    words
+}
+
+/// What an SVG holds, and a copy of it without editor leftovers.
+pub struct Drawing {
+    pub clean: str = ""
+    pub width: str = ""
+    pub height: str = ""
+    pub view_box: str = ""
+    pub tags: Vec<str> = []
+    pub counts: Vec<u64> = []
+    pub elements: u64 = 0
+    pub risks: Vec<str> = []
+}
+
+priv fn count_tag(mut d: Drawing, tag: str) {
+    d.elements += 1
+    for i in 0..d.tags.len() { if d.tags[i] == tag { d.counts[i] += 1; return } }
+    d.tags.push(tag.clone())
+    d.counts.push(1)
+}
+
+priv fn risk(mut d: Drawing, what: str) { if !d.risks.contains(what) { d.risks.push(what.clone()) } }
+
+priv fn bytes_text(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
+
+/// Made by drawing programs for themselves; nothing on screen uses it.
+priv fn editor_only(name: str) -> bool {
+    for prefix in ["inkscape:", "sodipodi:", "sketch:", "serif:", "vectornator:"] { if name.starts_with(prefix) { return true } }
+    name == "metadata"
+}
+
+priv fn editor_declaration(name: str) -> bool {
+    for n in ["xmlns:inkscape", "xmlns:sodipodi", "xmlns:sketch", "xmlns:serif", "xmlns:vectornator"] { if name == n { return true } }
+    false
+}
+
+priv fn keeps_spaces(tag: str) -> bool {
+    for n in ["text", "tspan", "textPath", "style", "script", "title", "desc", "a", "foreignObject"] { if tag == n { return true } }
+    false
+}
+
+priv fn outside(value: str) -> bool {
+    let v = std.text.lower(value.trim())
+    v.starts_with("http:") || v.starts_with("https:") || v.starts_with("//") || v.starts_with("file:")
+}
+
+pub fn read_drawing(source: str) -> Drawing fails { complete_blood_work.kit.Problem } {
+    let bad = "That file is not a valid SVG, so it was left alone."
+    let d = Drawing {}
+    let scanner = xml.Scanner.new()
+    scanner.push(std.bytes.of_str(source).view_of())
+    scanner.finish()
+    let open: Vec<(str, bool, bool)> = [] // name, keeps spaces, dropped
+    let seen_root = false
+    loop {
+        let .Ok(step) = try scanner.next() else { fail complete_blood_work.kit.wrong("file", bad) }
+        let .Token { token } = step else { break }
+        let buf = scanner.buffer()
+        let whole = bytes_text(buf[token.start..token.end])
+        let dropped = open.len() > 0 && open[open.len() - 1].2
+        let spaced = open.len() > 0 && open[open.len() - 1].1
+        match token.kind {
+            .StartTag | .EmptyTag => {
+                let name = bytes_text(token.qualified(buf))
+                if !seen_root {
+                    if name != "svg" && !name.ends_with(":svg") { fail complete_blood_work.kit.wrong("file", "That file does not hold an SVG picture.") }
+                    seen_root = true
+                }
+                count_tag(mut d, name)
+                let lower = std.text.lower(name)
+                if lower.ends_with("script") { risk(mut d, "Contains a script") }
+                if lower.ends_with("foreignobject") { risk(mut d, "Holds web page content (foreignObject)") }
+                let gone = dropped || editor_only(name)
+                let keep = "<$name"
+                let attrs = token.attrs(buf)
+                let preserve = spaced || keeps_spaces(name)
+                while attrs.next(buf) is .Some(attr) {
+                    let key = bytes_text(attr.qualified(buf))
+                    let value = attr.value(buf)
+                    let low = std.text.lower(key)
+                    if low.starts_with("on") { risk(mut d, "Runs code when used ($key)") }
+                    if std.text.lower(value).replace(" ", "").replace("\t", "").replace("\n", "").starts_with("javascript:") { risk(mut d, "Has a javascript: link") }
+                    if low.ends_with("href") && outside(value) {
+                        risk(mut d, if name == "a" { "Links to a web address" } else { "Loads something from outside the file" })
+                    }
+                    if low == "style" && std.text.lower(value).contains("url(http") { risk(mut d, "Loads something from outside the file") }
+                    if key == "xml:space" && value == "preserve" { preserve = true }
+                    if open.len() == 0 {
+                        if key == "width" { d.width = value.clone() }
+                        if key == "height" { d.height = value.clone() }
+                        if key == "viewBox" { d.view_box = value.clone() }
+                    }
+                    if !editor_only(key) && !editor_declaration(key) {
+                        let raw = bytes_text(attr.raw_value(buf))
+                        let quote = if raw.contains("\"") { "'" } else { "\"" }
+                        keep.push(" $key=$quote$raw$quote")
+                    }
+                }
+                let empty = token.kind is .EmptyTag
+                keep.push(if empty { "/>" } else { ">" })
+                if !gone { d.clean.push(keep) }
+                if !empty { open.push((name, preserve, gone)) }
+            }
+            .EndTag => {
+                let name = bytes_text(token.qualified(buf))
+                if open.len() == 0 || open[open.len() - 1].0 != name { fail complete_blood_work.kit.wrong("file", bad) }
+                let .Ok(last) = try open.pop() else { fail complete_blood_work.kit.wrong("file", bad) }
+                if !last.2 { d.clean.push("</$name>") }
+            }
+            .Text => {
+                if open.len() > 0 {
+                    let last = open[open.len() - 1].0.clone()
+                    let low = std.text.lower(whole)
+                    if last.ends_with("style") && (low.contains("@import") || low.contains("url(http")) { risk(mut d, "Loads something from outside the file") }
+                }
+                if !dropped && (spaced || !whole.trim().is_empty()) { d.clean.push(whole) }
+            }
+            .Cdata => if !dropped { d.clean.push(whole) }
+            .Comment => {}
+            .Pi => if !whole.starts_with("<?xml ") { d.clean.push(whole); if whole.starts_with("<?xml-stylesheet") { risk(mut d, "Loads a style sheet") } }
+            .Declaration => {
+                // A DOCTYPE with its own definitions can change what the file means.
+                if whole.contains("[") || whole.contains("<!ENTITY") { fail complete_blood_work.kit.wrong("file", "This SVG defines its own shortcuts (a DOCTYPE with entities). It was left alone.") }
+            }
+        }
+    }
+    if !seen_root || open.len() != 0 { fail complete_blood_work.kit.wrong("file", bad) }
+    d
+}
+
+priv fn kilobytes(n: u64) -> str { if n < 1000 { "$n bytes" } else { "${css(n.to_f64() / 1000.0, 1)} KB" } }
+
+priv fn svg_optimize(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Fs, std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let path = a.get("file")
+    let source = read_svg(path)?
+    let drawing = read_drawing(source)?
+    if drawing.clean.len() >= source.len() {
+        return complete_blood_work.kit.answer("Already as small as this tool can make it")
+    }
+    let (folder, stem) = complete_blood_work.tools.privacy.folder_and_stem(path)
+    let made = complete_blood_work.tools.privacy.save_new(folder, "$stem smaller", "svg", std.bytes.of_str(drawing.clean).view_of(), 420u32)?
+    let saved = 100.0 * (source.len() - drawing.clean.len()).to_f64() / source.len().to_f64()
+    let out = complete_blood_work.kit.answer("${css(saved, 1)}% smaller")
+    out.row("Before", kilobytes(source.len()))
+    out.row("After", kilobytes(drawing.clean.len()))
+    out.files = [made]
+    out.note = "Comments, editor data and empty space were removed. Shapes and colors were not touched."
+    out
+}
+
+priv fn or_none(v: str) -> str { if v.is_empty() { "not set" } else { v.clone() } }
+
+priv fn svg_inspect(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Fs } fails { complete_blood_work.kit.Problem } {
+    let source = read_svg(a.get("file"))?
+    let d = read_drawing(source)?
+    let out = complete_blood_work.kit.answer(if d.risks.is_empty() { "Nothing risky found" } else { "Be careful with this file" })
+    if !d.risks.is_empty() { out.text = std.text.join(d.risks, "\n") }
+    out.row("Width", or_none(d.width))
+    out.row("Height", or_none(d.height))
+    out.row("viewBox", or_none(d.view_box))
+    out.row("File size", kilobytes(source.len()))
+    out.row("Elements", "${d.elements}")
+    for i in 0..d.tags.len() { if i < 20 { out.row(d.tags[i], "${d.counts[i]}") } }
+    out.note = "This looks for the usual dangers. It cannot promise a file is safe."
+    out
+}
+
+priv fn svg_to_css(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Fs } fails { complete_blood_work.kit.Problem } {
+    let source = read_svg(a.get("file"))?
+    let d = read_drawing(source)?
+    if d.clean.len() > 200000 { fail complete_blood_work.kit.wrong("file", "That SVG is too big to put in a style sheet. Use it as a file instead.") }
+    complete_blood_work.kit.text("background-image: url(\"data:image/svg+xml,${uri(d.clean)}\");")
 }

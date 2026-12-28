@@ -1,0 +1,191 @@
+namespace complete_blood_work.tools.privacy
+
+priv fn given(id: str, values: [(str, str)]) -> complete_blood_work.kit.Args {
+    for s in specs() {
+        if s.id != id { continue }
+        let .Ok(a) = try complete_blood_work.kit.prepare(s, values) else { assert false; return complete_blood_work.kit.Args {} }
+        return a
+    }
+    assert false
+    complete_blood_work.kit.Args {}
+}
+
+priv fn hidden(text: str) -> str {
+    let kinds: [str; 6] = ["email", "phone", "card", "IBAN", "IP address", "social security number"]
+    let all = [k.clone() for k in kinds]
+    match try redact(text, all.view_of(), "") { .Ok(r) => r.0.clone(), .Err(_) => "failed" }
+}
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() { if !(s.byte(i) >= '0' && s.byte(i) <= '9') { return false } }
+    true
+}
+
+test "the word list is long, plain and without repeats" {
+    let words = std.text.split(WORDS, " ")
+    assert words.len() >= 2048
+    let seen = Set.new<str>()
+    for w in words {
+        assert w.len() >= 3 && w.len() <= 8
+        for i in 0..w.len() { assert w.byte(i) >= 'a' && w.byte(i) <= 'z' }
+        assert seen.insert(w.clone())
+    }
+}
+
+test "random results use what was asked and say how strong they are" {
+    provide { std.sys.Host } {
+        let .Ok(p) = try passphrase(given("passphrase", [("words", "4"), ("separator", "Space")])) else { assert false; return }
+        assert p.secret && std.text.split(p.answer, " ").len() == 4
+        let size = std.text.split(WORDS, " ").len()
+        assert p.rows[0].value == "${std.f64.floor(4.0 * std.f64.log2(size.to_f64())).to_u64()} bits of randomness"
+        let .Ok(n) = try pins(given("pin-code", [("count", "3")])) else { assert false; return }
+        let lines = std.text.split(n.text, "\n")
+        assert lines.len() == 3 && n.secret
+        for l in lines { assert l.len() == 6 && all_digits(l) }
+        let .Ok(h) = try random_strings(given("random-hex", [("length", "32")])) else { assert false; return }
+        assert h.answer.len() == 32 && std.enc.is_lower_hex(h.answer) && h.rows[0].value == "128 bits of randomness"
+        let .Ok(k) = try secret_key(given("secret-key", [])) else { assert false; return }
+        assert k.answer.len() == 64 && k.rows.len() == 2 && k.secret
+        assert (try random_strings(given("random-string", [("kind", "My own"), ("characters", "aaaa")]))).is_err()
+        assert (try pins(given("pin-code", [("digits", "2")]))).is_err()
+    }
+}
+
+test "password guesses see through common tricks" {
+    assert guess_bits("password") < 10.0 && guess_bits("P@ssw0rd") < 14.0
+    assert guess_bits("aaaaaaaaaaaa") < 14.0 && guess_bits("abcdefgh") < 14.0 && guess_bits("qwertyuiop") < 14.0
+    assert guess_bits("kX9#vQ2!mZ7@pL4&") > 80.0
+    assert guess_bits("orbit") < guess_bits("oqbzt")
+    assert guess_bits("é") > 0.0 && guess_bits("") == 0.0
+}
+
+test "a locked message opens only with its password, and notices any change" {
+    let salt = Vec.filled<u8>(16, 7u8)
+    let nonce = Vec.filled<u8>(12, 9u8)
+    let plain = std.bytes.of_str("Attack at dawn — ünïcode")
+    let .Ok(locked) = try seal(plain.view_of(), "correct horse", salt.view_of(), nonce.view_of(), 64, 1, 1) else { assert false; return }
+    assert locked.len() == HEADER + plain.len() + 16
+    let .Ok(back) = try open(locked.view_of(), "correct horse") else { assert false; return }
+    assert back == plain
+    assert (try open(locked.view_of(), "correct horsf")).is_err()
+    // Header, ciphertext and tag are all covered.
+    for at in [0u64, 4, 9, 13, 14, 20, 35, 45, locked.len() - 1] {
+        let bent = locked.clone()
+        bent[at] = bent[at] ^ 1u8
+        assert (try open(bent.view_of(), "correct horse")).is_err()
+    }
+    assert (try open(locked[0..40], "correct horse")).is_err()
+    let greedy = locked.clone()
+    greedy[6] = 255
+    assert (try open(greedy.view_of(), "correct horse")).is_err()
+}
+
+// Made on this Mac with OpenSSL 3 (ARGON2ID, AES key) and Apple CryptoKit (AES.GCM.seal), not by this code.
+priv const OUTSIDE: str = "Q0JXMQEBAAAAQAAAAAEBBwcHBwcHBwcHBwcHBwcHBwkJCQkJCQkJCQkJCZeBiwe+UPZfQpowXQ7m6LWnsjoVzAQlI9SsMOPosg=="
+
+test "opens data made by other programs to the same format" {
+    let .Ok(data) = try std.enc.base64_decode_vec(std.bytes.of_str(OUTSIDE).view_of(), .Standard) else { assert false; return }
+    let .Ok(plain) = try open(data.view_of(), "correct horse battery") else { assert false; return }
+    assert std.text.from_utf8_lossy(plain.view_of()) == "made elsewhere"
+}
+
+test "locking and unlocking through the tools" {
+    provide { std.sys.Host } {
+        assert (try encrypt_text(given("encrypt-text", [("text", "hi"), ("password", "longenough"), ("again", "longenougx")]))).is_err()
+        assert (try encrypt_text(given("encrypt-text", [("text", "hi"), ("password", "short"), ("again", "short")]))).is_err()
+        let .Ok(o) = try encrypt_text(given("encrypt-text", [("text", "hi"), ("password", "longenough"), ("again", "longenough")])) else { assert false; return }
+        let .Ok(back) = try decrypt_text(given("decrypt-text", [("text", "  ${o.text}\n"), ("password", "longenough")])) else { assert false; return }
+        assert back.text == "hi" && back.secret
+    }
+}
+
+test "files are written beside each other and never over one another" {
+    provide { std.sys.Host } {
+        let .Ok(dir) = try std.r#test.TempDir.with_prefix("cbw-privacy") else { assert false; return }
+        let at = dir.path().clone()
+        let .Ok(one) = try save_new(at, "a", "txt", std.bytes.of_str("first").view_of(), 420u32) else { assert false; return }
+        let .Ok(two) = try save_new(at, "a", "txt", std.bytes.of_str("second").view_of(), 384u32) else { assert false; return }
+        assert one == "$at/a.txt" && two == "$at/a 2.txt"
+        let first: Option<str> = try std.sys.Fs.read_text(one)
+        assert first == .Some("first")
+        let listed = try std.sys.Fs.list(at)
+        let .Ok(entries) = listed else { assert false; return }
+        assert entries.len() == 2
+        let .Ok(l) = try encrypt_file(given("encrypt-file", [("file", one.clone()), ("password", "longenough"), ("again", "longenough")])) else { assert false; return }
+        assert l.files[0] == "$at/a.txt.enc"
+        let .Ok(u) = try decrypt_file(given("decrypt-file", [("file", "$at/a.txt.enc"), ("password", "longenough")])) else { assert false; return }
+        assert u.files[0] == "$at/a 3.txt"
+        let third: Option<str> = try std.sys.Fs.read_text(u.files[0])
+        assert third == .Some("first")
+        assert (try decrypt_file(given("decrypt-file", [("file", one), ("password", "longenough")]))).is_err()
+        assert (try encrypt_file(given("encrypt-file", [("file", at), ("password", "longenough"), ("again", "longenough")]))).is_err()
+        assert (try dir.close()).is_ok()
+    }
+}
+
+test "names are split the way Finder does" {
+    assert folder_and_stem("/x/y/photo.tar.gz") == ("/x/y", "photo.tar")
+    assert folder_and_stem("/x/.profile") == ("/x", ".profile")
+    assert folder_and_stem("/top") == ("/", "top")
+}
+
+test "private details are blacked out" {
+    assert hidden("Mail ana.lópez+x@example.co.uk, or bob@test.io.") == "Mail [email], or [email]."
+    assert hidden("Call (555) 123-4567, +44 20 7946 0958 or 555.123.4567!") == "Call [phone], [phone] or [phone]!"
+    assert hidden("Cards 4111 1111 1111 1111 2027 and 378282246310005.") == "Cards [card] 2027 and [card]."
+    assert hidden("5555-5555-5555-4444") == "[card]"
+    assert hidden("IBAN GB82 WEST 1234 5698 7654 32 and DE89370400440532013000.") == "IBAN [IBAN] and [IBAN]."
+    assert hidden("From 192.168.0.1:8080, ::1 is short, 2001:db8::8a2e:370:7334.") == "From [IP address]:8080, ::1 is short, [IP address]."
+    assert hidden("SSN 123-45-6789") == "SSN [social security number]"
+    assert hidden("Order 5551234567 or 5559876543 5551112222") == "Order [phone] or [phone] [phone]"
+}
+
+test "ordinary numbers and code are left alone" {
+    for plain in ["On 2026-12-28 at 12:30:45 we sold 1,250,000.50 worth.", "Room 101, page 12, version 1.2.3, std::add", "IBAN GB00 WEST 1234 5698 7654 32 is", "", "héllo 🌍"] {
+        let out = hidden(plain)
+        if plain.starts_with("IBAN") { assert !out.contains("[IBAN]") } else { assert out == plain }
+    }
+    let .Ok(w) = try redact("Ana met ANA.", [], "ana, zz") else { assert false; return }
+    assert w.0 == "[hidden] met [hidden]."
+}
+
+test "sign-in codes match the RFC 6238 and RFC 4226 examples" {
+    let k20 = std.bytes.of_str("12345678901234567890")
+    let k32 = std.bytes.of_str("12345678901234567890123456789012")
+    let k64 = std.bytes.of_str("1234567890123456789012345678901234567890123456789012345678901234")
+    let times: [u64; 6] = [59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000]
+    let one: [str; 6] = ["94287082", "07081804", "14050471", "89005924", "69279037", "65353130"]
+    let two: [str; 6] = ["46119246", "68084774", "67062674", "91819424", "90698825", "77737706"]
+    let five: [str; 6] = ["90693936", "25091201", "99943326", "93441116", "38618901", "47863826"]
+    for i in 0..6 {
+        assert totp(k20.view_of(), times[i], 8, 30, "SHA1") == one[i]
+        assert totp(k32.view_of(), times[i], 8, 30, "SHA256") == two[i]
+        assert totp(k64.view_of(), times[i], 8, 30, "SHA512") == five[i]
+    }
+    assert totp(k20.view_of(), 0, 6, 30, "SHA1") == "755224" && totp(k20.view_of(), 9 * 30, 6, 30, "SHA1") == "520489"
+}
+
+test "secrets are read as people paste them" {
+    let .Ok(a) = try read_otp(" gezd gnbv-gy3t qojq gezd gnbv gy3t qojq ", 6, 30, "SHA1") else { assert false; return }
+    assert a.key == std.bytes.of_str("12345678901234567890")
+    let .Ok(b) = try read_otp("otpauth://totp/Acme:jo%40x.com?secret=GEZDGNBVGY3TQOJQ&digits=8&period=60&algorithm=sha256", 6, 30, "SHA1") else { assert false; return }
+    assert b.digits == 8 && b.period == 60 && b.algorithm == "SHA256" && b.label == "Acme:jo@x.com"
+    for bad in ["not base32!", "A", "otpauth://hotp/x?secret=GEZDGNBVGY3TQOJQ", "otpauth://totp/x", "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&period=0"] {
+        assert (try read_otp(bad, 6, 30, "SHA1")).is_err()
+    }
+}
+
+test "an SSH key from the RFC 8032 seed has the RFC 8032 public key" {
+    let .Ok(seed) = try std.enc.hex_decode_vec("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60") else { assert false; return }
+    assert std.enc.hex_str(std.crypto.ed25519_public_slice(seed.view_of())) == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+}
+
+test "tokens are read but not trusted" {
+    provide { std.sys.Host } {
+        let token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyLCJleHAiOjE1MTYyMzkwMjN9.sig"
+        let .Ok(o) = try token_check(given("token-check", [("token", "Bearer $token")])) else { assert false; return }
+        assert o.answer == "Expired" && o.text.contains("John Doe") && o.note.contains("not checked")
+        assert o.rows[0].value == "HS256" && o.rows[1].value.starts_with("2018-01-18")
+        for bad in ["a.b", "a.b.c.d.e", "!!.??.zz", "e30.WzFd"] { assert (try token_check(given("token-check", [("token", bad.clone())]))).is_err() }
+    }
+}
