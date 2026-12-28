@@ -138,31 +138,40 @@ static AVURLAsset *asset_at(NSURL *url) {
     return [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
 }
 
-// The time of every frame, without decoding any. `end` gets the time the last one ends.
+// The time of every frame, from the file's own tables where it can, so that an hour opens quickly.
+// `end` gets the time the last one ends.
 static NSData *frame_times(NSURL *url, double *end) {
     AVURLAsset *asset = asset_at(url);
     AVAssetTrack *track = first_track(asset, AVMediaTypeVideo);
     if (!track) return nil;
-    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
-    AVAssetReaderTrackOutput *out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
-    out.alwaysCopiesSampleData = NO;
-    if (!reader || ![reader canAddOutput:out]) return nil;
-    [reader addOutput:out];
-    if (![reader startReading]) return nil;
     NSMutableData *times = [NSMutableData data];
-    double last = 0;
-    for (;;) @autoreleasepool {
-        CMSampleBufferRef s = [out copyNextSampleBuffer];
-        if (!s) break;
-        for (CMItemCount i = 0, n = CMSampleBufferGetNumSamples(s); i < n; i++) {
-            CMSampleTimingInfo info;
-            if (CMSampleBufferGetSampleTimingInfo(s, i, &info) != noErr || !CMTIME_IS_NUMERIC(info.presentationTimeStamp)) continue;
-            double t = CMTimeGetSeconds(info.presentationTimeStamp);
-            double d = CMTIME_IS_NUMERIC(info.duration) ? CMTimeGetSeconds(info.duration) : 0;
-            [times appendBytes:&t length:sizeof t];
-            last = MAX(last, t + d);
+    __block double last = 0;
+    void (^note)(CMTime, CMTime) = ^(CMTime at, CMTime length) {
+        if (!CMTIME_IS_NUMERIC(at)) return;
+        double t = CMTimeGetSeconds(at);
+        [times appendBytes:&t length:sizeof t];
+        last = MAX(last, t + (CMTIME_IS_NUMERIC(length) ? CMTimeGetSeconds(length) : 0));
+    };
+    AVSampleCursor *cursor = track.canProvideSampleCursors ? [track makeSampleCursorAtFirstSampleInDecodeOrder] : nil;
+    if (cursor) {
+        do note(cursor.presentationTimeStamp, cursor.currentSampleDuration);
+        while ([cursor stepInDecodeOrderByCount:1] == 1);
+    } else {
+        AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+        AVAssetReaderTrackOutput *out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
+        out.alwaysCopiesSampleData = NO;
+        if (!reader || ![reader canAddOutput:out]) return nil;
+        [reader addOutput:out];
+        if (![reader startReading]) return nil;
+        for (;;) @autoreleasepool {
+            CMSampleBufferRef s = [out copyNextSampleBuffer];
+            if (!s) break;
+            for (CMItemCount i = 0, n = CMSampleBufferGetNumSamples(s); i < n; i++) {
+                CMSampleTimingInfo info;
+                if (CMSampleBufferGetSampleTimingInfo(s, i, &info) == noErr) note(info.presentationTimeStamp, info.duration);
+            }
+            CFRelease(s);
         }
-        CFRelease(s);
     }
     if (!times.length) return nil;
     qsort(times.mutableBytes, times.length / sizeof(double), sizeof(double), by_time);

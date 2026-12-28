@@ -426,6 +426,13 @@ static void test_open(void) {
     NSDictionary *opened = wait_for(@"opened", 20);
     CHECK([opened[@"folder"] isEqual:g_fixture] && [opened[@"info"][@"w"] intValue] == 1280);
     CHECK([opened[@"pointer"][@"moves"] count] > 100);
+    // Uneven frames are all found: six seconds at 30 a second, less the missed ones and the still stretch.
+    const double *times = g_rec.screenTimes.bytes;
+    size_t n = g_rec.screenTimes.length / sizeof(double);
+    CHECK(n > 120 && n < 170 && times[0] == 0 && fabs(times[n - 1] - 179 / 30.0) < 0.001);
+    double gap = 0;
+    for (size_t i = 1; i < n; i++) gap = MAX(gap, times[i] - times[i - 1]);
+    CHECK(gap > 0.7); // Nothing was drawn during the still second
     float peaks[600];
     CHECK(cbw_studio_peaks(peaks, 600) == 600);
     CHECK(peaks[105] > 0.4f && peaks[505] > 0.4f && peaks[150] < 0.1f); // Beeps at whole seconds
@@ -437,6 +444,33 @@ static void test_open(void) {
     CHECK(cbw_studio_take_strip(pixels.mutableBytes, pixels.length) == pixels.length);
     const uint8_t *p = (const uint8_t *)pixels.bytes + (20 * 512 + 40) * 4;
     CHECK(p[0] > 180 && p[3] == 255);
+}
+
+static void test_frame_at_or_before(void) {
+    CBWVideo *video = [[CBWVideo alloc] initWithURL:g_rec.screen times:g_rec.screenTimes];
+    const double *times = g_rec.screenTimes.bytes;
+    size_t n = g_rec.screenTimes.length / sizeof(double);
+    CBWVideo *fresh = [[CBWVideo alloc] initWithURL:g_rec.screen times:g_rec.screenTimes];
+    // Jumping back and forth gives the same picture as reading it afresh.
+    double asked[] = {0, 0.5, 0.51, 2.9, 1.01, 5.9, 2.5, 2.55, 0.2, 7};
+    for (int i = 0; i < 10; i++) {
+        size_t k = 0;
+        while (k + 1 < n && times[k + 1] <= asked[i] + 0.0005) k++;
+        CVPixelBufferRef got = [video frameAt:asked[i]];
+        CVPixelBufferRetain(got);
+        fresh = [[CBWVideo alloc] initWithURL:g_rec.screen times:g_rec.screenTimes];
+        CVPixelBufferRef want = [fresh frameAt:times[k]];
+        CHECK(got && want);
+        CIImage *a = [CIImage imageWithCVPixelBuffer:got], *b = [CIImage imageWithCVPixelBuffer:want];
+        CGImageRef ia = [ci_context() createCGImage:a fromRect:a.extent], ib = [ci_context() createCGImage:b fromRect:b.extent];
+        Shot pa = shot_of(ia), pb = shot_of(ib);
+        CHECK(difference(pa, pb) < 0.05);
+        free(pa.p);
+        free(pb.p);
+        CGImageRelease(ia);
+        CGImageRelease(ib);
+        CVPixelBufferRelease(got);
+    }
 }
 
 static void test_bad_input(void) {
@@ -1129,11 +1163,11 @@ int main(int argc, char **argv) {
         write_fixture(g_fixture, 6, 1280, 800, 30, NO);
         printf("fixture %.1f s\n", CACurrentMediaTime() - start);
         struct { const char *name; void (*test)(void); } tests[] = {
-            {"open", test_open}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"export", test_export},
+            {"open", test_open}, {"frame at or before", test_frame_at_or_before}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"export", test_export},
             {"disk full", test_disk_full}, {"play and scrub", test_play_and_scrub}, {"crash repair", test_crash_repair}};
         // Drawing and the rest need the good recording open again after the failures.
         for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
-            if (i == 2) {
+            if (i == 3) {
                 open_folder(g_fixture);
                 wait_for(@"opened", 20);
             }
