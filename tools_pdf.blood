@@ -39,7 +39,7 @@ priv fn page_tools(mut out: Vec<complete_blood_work.kit.Spec>) {
     out.push(variant(split, "split-pdf-every-page", "Split into single pages", "square.split.2x2", "Save every page of a PDF as its own file", [("mode", "Every page"), ("ranges", ""), ("every", "1")]))
     out.push(variant(split, "split-pdf-every-n", "Split every few pages", "rectangle.split.3x1", "Cut a PDF into files with the same number of pages", [("mode", "Every few pages"), ("ranges", "")]))
     out.push(tool("extract-pdf-pages", "Extract pages", "doc.badge.arrow.up", "Save just the pages you pick as a new PDF", "pick select copy range", "Extract them", [pdf(), pages_field("Pages to keep", "1")]))
-    out.push(tool("delete-pdf-pages", "Delete pages", "doc.badge.minus", "Make a copy of a PDF without the pages you pick", "remove drop range", "Remove them", [pdf(), pages_field("Pages to remove", "1")]))
+    out.push(tool("delete-pdf-pages", "Delete pages", "minus.square", "Make a copy of a PDF without the pages you pick", "remove drop range", "Remove them", [pdf(), pages_field("Pages to remove", "1")]))
     out.push(tool("reorder-pdf-pages", "Reorder pages", "arrow.up.arrow.down.square", "Put pages in the order you type", "move rearrange sort organize", "Reorder them", [
         pdf()
         complete_blood_work.kit.line("order", "New order", "2, 1").hinted("Pages you leave out follow in their old order")
