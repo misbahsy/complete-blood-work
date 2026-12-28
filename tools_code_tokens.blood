@@ -1,0 +1,367 @@
+/// Hashes, random IDs, signed tokens and clock times.
+namespace complete_blood_work.tools.code
+
+priv const SAMPLE_JWT: str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+
+priv fn token_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let hash = tool("hash-text", "Hash generator", "number.square", "Make the MD5, SHA-1 and SHA-2 fingerprints of a text", "checksum digest sha256 md5", [
+        complete_blood_work.kit.area("text", "Text", "abc")
+        complete_blood_work.kit.choice("show", "Show", ["All", "MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512"])
+    ])
+    let uuid = button(tool("uuid", "UUID generator", "person.text.rectangle", "Make unique IDs, random (v4) or ordered by time (v7)", "guid unique identifier", [
+        complete_blood_work.kit.choice("version", "Kind", ["v4 (random)", "v7 (time ordered)"])
+        complete_blood_work.kit.number("count", "How many", "5")
+        complete_blood_work.kit.switch("upper", "Capital letters")
+    ]), "Make the IDs")
+    [
+        hash.clone()
+        hash.variant("sha256", "SHA-256 hash", "The fingerprint most sites use to check a text", [("show", "SHA-256")])
+        hash.variant("sha1", "SHA-1 hash", "The older SHA-1 fingerprint, for old systems", [("show", "SHA-1")])
+        hash.variant("sha512", "SHA-512 hash", "The longest SHA-2 fingerprint of a text", [("show", "SHA-512")])
+        hash.variant("md5", "MD5 hash", "The old MD5 fingerprint; fine for checks, not for safety", [("show", "MD5")])
+        tool("hmac", "HMAC signature", "signature", "Sign a message with a shared secret key", "webhook sha256 sha1 sha512 authentication", [
+            complete_blood_work.kit.area("text", "Message", "The quick brown fox jumps over the lazy dog")
+            complete_blood_work.kit.line("key", "Secret key", "key")
+            complete_blood_work.kit.choice("key-as", "Key is written as", ["Text", "Hex", "Base64"])
+            complete_blood_work.kit.choice("algorithm", "Method", ["SHA-256", "SHA-1", "SHA-384", "SHA-512"])
+        ])
+        uuid.clone()
+        uuid.variant("uuid-v7", "UUID v7 generator", "IDs that sort by the time they were made", [("version", "v7 (time ordered)")])
+        tool("uuid-inspect", "UUID reader", "doc.text.magnifyingglass", "See the kind of a UUID, and when a v7 one was made", "decode parse guid", [
+            complete_blood_work.kit.line("id-text", "UUID", "017f22e2-79b0-7cc3-98c4-dc0c0c07398f")
+        ])
+        button(tool("nano-id", "Short random ID maker", "tag", "Make short random IDs that are safe in web addresses", "nanoid slug token", [
+            complete_blood_work.kit.number("size", "Letters in each", "21")
+            complete_blood_work.kit.number("count", "How many", "5")
+            complete_blood_work.kit.line("alphabet", "Letters to use", "_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        ]), "Make the IDs")
+        tool("jwt-decode", "JWT reader", "key.horizontal", "Read a sign-in token (JWT) and check its signature", "json web token bearer decode verify", [
+            complete_blood_work.kit.area("token", "Token", SAMPLE_JWT)
+            complete_blood_work.kit.secret("secret", "Secret, to check the signature").maybe()
+            complete_blood_work.kit.switch("base64", "The secret is Base64")
+        ])
+        button(tool("jwt-sign", "JWT signer", "checkmark.seal", "Make a signed HS256 token from a JSON payload", "json web token create generate hs256", [
+            complete_blood_work.kit.area("payload", "Payload (JSON)", "{\"sub\":\"1234567890\",\"name\":\"John Doe\"}")
+            complete_blood_work.kit.secret("secret", "Secret")
+            complete_blood_work.kit.switch("base64", "The secret is Base64")
+            complete_blood_work.kit.number("minutes", "Expires after (minutes)").maybe()
+        ]), "Sign the token")
+        tool("timestamp", "Unix timestamp converter", "clock.arrow.circlepath", "Turn a Unix time into a date, or a date into Unix time", "epoch iso 8601 utc date time", [
+            complete_blood_work.kit.line("when", "Time or date", "now")
+        ])
+    ]
+}
+
+priv fn hash_text(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out {
+    let t = a.get("text")
+    let all: Vec<(str, str)> = [
+        ("MD5", std.enc.hex_str(std.crypto.md5(t)))
+        ("SHA-1", std.enc.hex_str(std.crypto.sha1(t)))
+        ("SHA-256", std.enc.hex_str(std.crypto.sha256(t)))
+        ("SHA-384", std.enc.hex_str(std.crypto.sha384(t)))
+        ("SHA-512", std.enc.hex_str(std.crypto.sha512(t)))
+    ]
+    let out = complete_blood_work.kit.Out {}
+    for h in all {
+        if a.get("show") == "All" { out.row(h.0, h.1) }
+        else if a.get("show") == h.0 { out.text = h.1.clone() }
+    }
+    out
+}
+
+/// A key written as text, hex or Base64.
+priv fn key_bytes(field: str, written: str, form: str) -> Vec<u8> fails { complete_blood_work.kit.Problem } {
+    if form == "Text" { return std.bytes.of_str(written) }
+    let clean = squeezed(written)
+    if form == "Hex" {
+        let .Ok(k) = try std.enc.hex_decode_vec(clean) else { fail bad(field, "That key is not written in hex.") }
+        return k
+    }
+    while clean.ends_with("=") { clean = clean[0..clean.len() - 1].clone() }
+    let body = clean.replace("-", "+").replace("_", "/")
+    let .Ok(k) = try std.enc.base64_decode_vec(body, .StandardNoPad) else { fail bad(field, "That key is not written in Base64.") }
+    k
+}
+
+priv fn mac(algorithm: str, key: [u8], data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if algorithm == "SHA-1" { for b in std.crypto.hmac_sha1(key, data) { out.push(b) } }
+    else if algorithm == "SHA-256" { for b in std.crypto.hmac_sha256(key, data) { out.push(b) } }
+    else if algorithm == "SHA-384" { for b in std.crypto.hmac_sha384(key, data) { out.push(b) } }
+    else { for b in std.crypto.hmac_sha512(key, data) { out.push(b) } }
+    out
+}
+
+priv fn hmac_text(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let key = key_bytes("key", a.get("key"), a.get("key-as"))?
+    let t = a.get("text")
+    let code = mac(a.get("algorithm"), key.view_of(), t)
+    let out = complete_blood_work.kit.text(std.enc.hex_str(code.view_of()))
+    out.row("Base64", std.enc.base64_str(code.view_of(), .Standard))
+    out
+}
+
+priv fn no_random() -> complete_blood_work.kit.Problem { complete_blood_work.kit.problem("macOS could not make a random number. Please try again.") }
+
+priv fn uuids(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random, std.sys.Clock } fails { complete_blood_work.kit.Problem } {
+    let count = a.whole("count", 1, 1000)?
+    let ordered = a.get("version") != "v4 (random)"
+    let sequence = std.uuid.Sequence {}
+    let ids: Vec<str> = []
+    for _i in 0..count {
+        let made = if ordered { try sequence.next() } else { try std.Uuid.v4() }
+        let .Ok(id) = made else { fail no_random() }
+        ids.push(if a.on("upper") { std.text.upper(id.text()) } else { id.text() })
+    }
+    complete_blood_work.kit.text(std.text.join(ids, "\n"))
+}
+
+priv fn uuid_inspect(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let s = std.text.lower(a.get("id-text").trim()).replace("urn:uuid:", "").replace("{", "").replace("}", "")
+    let hex = s.replace("-", "")
+    let ok = hex.len() == 32
+    if ok { for i in 0..32 { if hex_digit(hex.byte(i)).is_none() { ok = false } } }
+    if !ok { fail bad("id-text", "A UUID has 32 hex characters, usually written in five groups.") }
+    let version = hex_digit(hex.byte(12)) ?? 0
+    let variant = hex_digit(hex.byte(16)) ?? 0
+    let kinds = ["", "time and network card", "DCE security", "made from a name (MD5)", "random", "made from a name (SHA-1)", "time, reordered", "time ordered", "custom"]
+    let out = complete_blood_work.kit.Out {}
+    if hex == "00000000000000000000000000000000" { out.answer = "The empty (nil) UUID" }
+    else if variant < 8 || variant > 11 || version < 1 || version > 8 { out.answer = "Not a standard kind of UUID" }
+    else {
+        out.answer = "Version $version: ${kinds[version.to_u64()]}"
+        if version == 7 {
+            let ms: u64 = 0
+            for i in 0..12 { ms = ms * 16 + (hex_digit(hex.byte(i)) ?? 0).to_u64() }
+            if ms < 9000000000000 {
+                let at = std.time.Timestamp { ns: ms.to_i64() * 1000000 }
+                out.row("Made at (UTC)", std.time.format_rfc3339(at))
+            }
+        }
+    }
+    out.row("Standard form", "${hex[0..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}")
+    out
+}
+
+priv fn nano_id(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let size = a.whole("size", 2, 256)?
+    let count = a.whole("count", 1, 1000)?
+    let letters: Vec<u32> = []
+    for c in a.get("alphabet").chars() {
+        let code: u32 = c
+        if !letters.contains(code) { letters.push(code) }
+    }
+    if letters.len() < 2 { fail bad("alphabet", "Give at least two different letters to choose from.") }
+    let ids: Vec<str> = []
+    for _i in 0..count {
+        let id = ""
+        for _k in 0..size {
+            let .Ok(n) = try std.rand.below(std.rand.Bound(letters.len())) else { fail no_random() }
+            id.push(one(letters[n]))
+        }
+        ids.push(id)
+    }
+    complete_blood_work.kit.text(std.text.join(ids, "\n"))
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn clock_text(t: std.time.DateTime) -> str {
+    let hour = two(t.time.hour.to_u64())
+    let minute = two(t.time.minute.to_u64())
+    let second = two(t.time.second.to_u64())
+    "${std.time.format_date(t.date)} $hour:$minute:$second"
+}
+
+/// "+05:30" for seconds east of UTC.
+priv fn zone_text(offset: i64) -> str {
+    let minutes = (if offset < 0 { -offset } else { offset }).to_u64() / 60
+    "UTC${if offset < 0 { "-" } else { "+" }}${two(minutes / 60)}:${two(minutes % 60)}"
+}
+
+priv fn offset_at(t: std.time.Timestamp) -> i64 needs { std.sys.Clock } { (try std.sys.Clock.zone_offset(t)).ok() ?? 0 }
+
+/// The moment that this Mac's clocks show `civil` (seconds counted as if it were UTC).
+priv fn from_local(civil: i64) -> i64 needs { std.sys.Clock } {
+    let first = civil - offset_at(std.time.Timestamp { ns: civil * 1000000000 })
+    civil - offset_at(std.time.Timestamp { ns: first * 1000000000 })
+}
+
+priv fn date_words(d: std.time.Date) -> str {
+    "${std.time.weekday_long(std.time.weekday(d))}, ${d.day.to_u64()} ${std.time.month_long(d.month)} ${d.year}"
+}
+
+priv fn ago(seconds: i64) -> str {
+    let later = seconds > 0
+    let s = (if seconds < 0 { -seconds } else { seconds }).to_u64()
+    if s < 2 { return "now" }
+    let (n, unit) = if s < 120 { (s, "seconds") }
+        else if s < 7200 { (s / 60, "minutes") }
+        else if s < 172800 { (s / 3600, "hours") }
+        else if s < 63072000 { (s / 86400, "days") }
+        else { (s / 31557600, "years") }
+    let count = complete_blood_work.kit.pretty(n.to_f64())
+    if later { "in $count $unit" } else { "$count $unit ago" }
+}
+
+/// Seconds, milliseconds, microseconds or nanoseconds, told apart by size.
+priv fn unix_number(text: str) -> Option<i64> {
+    let .Ok(x) = try std.num.parse_f64(text) else { return .None }
+    let size = std.f64.abs(x)
+    if !(size < 9.2e18) { return .None }
+    let whole: Option<i64> = try std.num.parse_i64(text)
+    if whole is .Some(n) {
+        let scale: i64 = if size < 1.0e11 { 1000000000 } else if size < 1.0e14 { 1000000 } else if size < 1.0e17 { 1000 } else { 1 }
+        let limit: i64 = 9200000000000000000 / scale
+        if n > limit || n < -limit { return .None }
+        return .Some(n * scale)
+    }
+    if size >= 9.2e9 { return .None }
+    .Some((x * 1.0e9).to_i64())
+}
+
+/// "2026-07-04 18:30", taken as this Mac's time.
+priv fn local_date(text: str) -> Option<i64> needs { std.sys.Clock } {
+    let parts = std.text.split_whitespace(text.replace("T", " "))
+    if parts.is_empty() || parts.len() > 2 { return .None }
+    let .Ok(date) = try std.time.parse_date(parts[0]) else { return .None }
+    if date.year < 1700 || date.year > 2250 { return .None }
+    let seconds: u64 = 0
+    if parts.len() == 2 {
+        let clock = std.text.split(parts[1], ":")
+        if clock.len() < 2 || clock.len() > 3 { return .None }
+        let limits: [u64; 3] = [23, 59, 59]
+        for i in 0..3 {
+            let v: u64 = 0
+            if i < clock.len() {
+                let got: Option<u64> = try std.num.parse_u64(clock[i])
+                let .Some(n) = got else { return .None }
+                if n > limits[i] { return .None }
+                v = n
+            }
+            seconds = seconds * 60 + v
+        }
+    }
+    .Some(from_local(std.time.days_from_civil(date) * 86400 + seconds.to_i64()) * 1000000000)
+}
+
+priv fn timestamp(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Clock } fails { complete_blood_work.kit.Problem } {
+    let written = a.get("when").trim().clone()
+    let now = std.sys.Clock.wall()
+    let ns: Option<i64> = .None
+    if std.text.lower(written) == "now" { ns = .Some(now.ns) }
+    else if unix_number(written) is .Some(n) { ns = .Some(n) }
+    else {
+        match try std.time.parse_rfc3339(written) {
+            .Ok(t) => ns = .Some(t.ns)
+            .Err(_) => ns = local_date(written)
+        }
+    }
+    let .Some(at_ns) = ns else { fail bad("when", "Write \"now\", a Unix time such as 1700000000, or a date such as 2026-07-04 18:30.") }
+    let at = std.time.Timestamp { ns: at_ns }
+    let seconds = std.i64.div_floor(at_ns, 1000000000)
+    let offset = offset_at(at)
+    let here = std.time.at_offset(at, offset)
+    let utc = std.time.utc(at)
+    let out = complete_blood_work.kit.answer("$seconds")
+    out.row("Unix time (seconds)", "$seconds")
+    out.row("Milliseconds", "${std.i64.div_floor(at_ns, 1000000)}")
+    out.row("UTC", std.time.format_rfc3339(at))
+    out.row("This Mac's time", "${clock_text(here)} (${zone_text(offset)})")
+    out.row("Day", date_words(here.date))
+    out.row("UTC date", date_words(utc.date))
+    out.row("From now", ago(seconds - std.i64.div_floor(now.ns, 1000000000)))
+    out
+}
+
+/// A token part: Base64URL without padding.
+priv fn jwt_bytes(part: str) -> Option<Vec<u8>> {
+    let clean = part.clone()
+    while clean.ends_with("=") { clean = clean[0..clean.len() - 1].clone() }
+    (try std.enc.base64_decode_vec(clean, .UrlNoPad)).ok()
+}
+
+priv fn jwt_json(part: str, what: str) -> std.json.Value fails { complete_blood_work.kit.Problem } {
+    let .Some(bytes) = jwt_bytes(part) else { fail bad("token", "The $what of this token is not Base64URL.") }
+    let .Ok(value) = try std.json.Value.parse_bytes(bytes.view_of()) else { fail bad("token", "The $what of this token is not JSON.") }
+    if !value.is_object() { fail bad("token", "The $what of this token is not a JSON object.") }
+    value
+}
+
+priv fn pretty_json(v: std.json.Value) -> str { (try std.json.format_pretty(v.encode())).ok() ?? v.encode() }
+
+priv fn claim_text(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(found) = v.get_view(key) else { return .None }
+    found.as_str()
+}
+
+priv fn claim_time(v: std.json.Value, key: str) -> Option<i64> {
+    let .Some(found) = v.get_view(key) else { return .None }
+    let .Some(x) = found.as_f64() else { return .None }
+    if !(std.f64.abs(x) < 9.0e9) { return .None }
+    .Some(x.to_i64())
+}
+
+priv fn jwt_decode(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Clock } fails { complete_blood_work.kit.Problem } {
+    let token = squeezed(a.get("token"))
+    if token.starts_with("Bearer") { token = token[6..token.len()].clone() }
+    let parts = std.text.split(token, ".")
+    if parts.len() == 5 { fail bad("token", "This token is encrypted (JWE), so it cannot be read without its private key.") }
+    if parts.len() != 3 { fail bad("token", "A token has three parts with dots between them.") }
+    let header = jwt_json(parts[0], "header")?
+    let payload = jwt_json(parts[1], "payload")?
+    let algorithm = claim_text(header, "alg") ?? ""
+    let out = complete_blood_work.kit.text("Header\n${pretty_json(header)}\n\nPayload\n${pretty_json(payload)}")
+    let secret = a.get("secret")
+    let method = if algorithm == "HS256" { "SHA-256" } else if algorithm == "HS384" { "SHA-384" } else if algorithm == "HS512" { "SHA-512" } else { "" }
+    if std.text.lower(algorithm) == "none" {
+        out.answer = "Unsigned token: do not trust it"
+    } else if method.is_empty() {
+        out.answer = "Signature NOT checked"
+        out.note = "This tool can only check HS256, HS384 and HS512. This token says \"$algorithm\"."
+    } else if secret.is_empty() {
+        out.answer = "Signature NOT checked"
+        out.note = "Anyone can write a token. Type the secret to check this one really was signed with it."
+    } else {
+        let key = key_bytes("secret", secret, if a.on("base64") { "Base64" } else { "Text" })?
+        let signed = "${parts[0]}.${parts[1]}"
+        let expected = mac(method, key.view_of(), signed)
+        let given = jwt_bytes(parts[2]) ?? []
+        out.answer = if std.crypto.ct_eq(expected.view_of(), given.view_of()) { "Signature is correct" } else { "Signature is WRONG" }
+    }
+    out.row("Algorithm", algorithm)
+    let now = std.i64.div_floor(std.sys.Clock.wall().ns, 1000000000)
+    let claims: [(str, str); 3] = [("iat", "Issued"), ("nbf", "Valid from"), ("exp", "Expires")]
+    for c in claims {
+        if claim_time(payload, c.0) is .Some(t) {
+            let at = std.time.Timestamp { ns: t * 1000000000 }
+            let offset = offset_at(at)
+            out.row(c.1, "${clock_text(std.time.at_offset(at, offset))} ${zone_text(offset)}, ${ago(t - now)}")
+        }
+    }
+    if claim_time(payload, "exp") is .Some(t) && t <= now { out.row("Status", "Expired") }
+    if claim_time(payload, "nbf") is .Some(t) && t > now { out.row("Status", "Not valid yet") }
+    out
+}
+
+priv fn jwt_sign(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Clock } fails { complete_blood_work.kit.Problem } {
+    let .Ok(payload) = try std.json.Value.parse(a.get("payload")) else { fail bad("payload", "The payload is not valid JSON.") }
+    if !payload.is_object() { fail bad("payload", "The payload has to be a JSON object, in { }.") }
+    let body = payload.encode()
+    if !a.get("minutes").trim().is_empty() {
+        let minutes = a.whole("minutes", 1, 52560000)?
+        if payload.get_view("exp").is_some() || payload.get_view("iat").is_some() { fail bad("minutes", "The payload already has iat or exp. Remove them, or leave this empty.") }
+        let now = std.i64.div_floor(std.sys.Clock.wall().ns, 1000000000)
+        let inside = body[1..body.len() - 1].clone()
+        let comma = if inside.is_empty() { "" } else { "," }
+        body = "{$inside$comma\"iat\":$now,\"exp\":${now + minutes * 60}}"
+    }
+    let key = key_bytes("secret", a.get("secret"), if a.on("base64") { "Base64" } else { "Text" })?
+    let head = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}"
+    let signed = "${std.enc.base64_str(head, .UrlNoPad)}.${std.enc.base64_str(body, .UrlNoPad)}"
+    let code = mac("SHA-256", key.view_of(), signed)
+    let out = complete_blood_work.kit.text("$signed.${std.enc.base64_str(code.view_of(), .UrlNoPad)}")
+    out.secret = true
+    if key.len() < 32 { out.note = "Your secret is short. HS256 should use at least 32 random characters." }
+    out
+}
