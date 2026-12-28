@@ -16,7 +16,7 @@ priv fn read_input() -> str needs { std.sys.Stdio } {
     match bytes { .Ok(b) => std.text.from_utf8_lossy(b.view_of()), .Err(_) => "" }
 }
 
-pub fn main(args: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy, complete_blood_work.native.Shell } {
+pub fn main(args: [str]) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy, complete_blood_work.native.Shell } {
     complete_blood_work.native.Kit.start()
     let all = complete_blood_work.registry.all()
     let first = args[0].clone()
@@ -144,7 +144,7 @@ pub fn show(s: complete_blood_work.kit.Spec) -> str {
     out
 }
 
-priv fn run_command(s: complete_blood_work.kit.Spec, rest: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
+priv fn run_command(s: complete_blood_work.kit.Spec, rest: [str]) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let given: Vec<(str, str)> = []
     let loose: Vec<str> = []
     let json = false
@@ -216,9 +216,11 @@ priv fn first_open(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> Opti
 }
 
 /// Tools get whole paths, whatever folder the command was given in.
-pub fn whole_paths(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> Vec<(str, str)> needs { std.sys.Host } {
+pub fn whole_paths(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> Vec<(str, str)> needs { std.sys.Host, std.sys.FsSys } {
     let home = std.sys.Env.var("HOME") ?? ""
-    let here = std.sys.Env.var("PWD") ?? home.clone()
+    // Not $PWD: programs that change folder before they start this one leave it as it was.
+    let found: Option<str> = try std.sys.cwd()
+    let here = found ?? home.clone()
     let out: Vec<(str, str)> = []
     for g in given {
         let value = g.1.clone()
@@ -239,7 +241,7 @@ priv fn whole(path: str, home: str, here: str) -> str {
     else { "$here/$path" }
 }
 
-priv fn run_json(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
+priv fn run_json(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let _ = try complete_blood_work.native.kit("helper", "{}")
     let asked = try std.json.decode<Request>(read_input())
     let .Ok(r) = asked else { say(std.json.encode(Failed { error: "That request could not be read." })); return 0 }
@@ -282,7 +284,7 @@ priv fn entries(v: std.json.Value) -> Vec<(str, str)> {
 @derive(std.Json)
 priv struct Use { tool: str, settings: std.json.Value = .Null }
 
-priv fn call(all: [complete_blood_work.kit.Spec], name: str, raw: str) -> mcp.Tool.Result needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
+priv fn call(all: [complete_blood_work.kit.Spec], name: str, raw: str) -> mcp.Tool.Result needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     match name {
         "find_tools" => {
             let .Ok(q) = try std.json.decode<Find>(raw) else { return mcp.Tool.Result.error("Give a query, a category, or both.") }
@@ -314,7 +316,7 @@ priv fn about(name: str, words: str, schema: str, reads: bool) -> mcp.Tool fails
     })
 }
 
-priv fn serve(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
+priv fn serve(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let groups = std.text.join([g.key() for g in complete_blood_work.kit.GROUPS], ", ")
     try {
         let tools: Vec<mcp.Tool> = [

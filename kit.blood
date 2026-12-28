@@ -212,7 +212,17 @@ pub fn Args.files(a: Args, key: str) -> Vec<str> {
 /// The text's lines, without the line endings of other systems.
 pub fn Args.lines(a: Args, key: str) -> Vec<str> { [l.clone() for l in std.text.split(a.get(key).replace("\r\n", "\n"), "\n")] }
 
-priv fn tidy_number(text: str) -> str { text.replace(",", "").replace("$", "").replace("%", "").trim().clone() }
+/// "" for what is not a number. A comma may only stand before three digits: "8,5" would otherwise become 85.
+priv fn tidy_number(text: str) -> str {
+    let clean = text.replace("$", "").replace("%", "").trim().clone()
+    let parts = std.text.split(clean, ",")
+    for i in 1..parts.len() {
+        let digits: u64 = 0
+        while digits < parts[i].len() && parts[i].byte(digits) >= '0' && parts[i].byte(digits) <= '9' { digits += 1 }
+        if digits != 3 || (i + 1 < parts.len() && parts[i].len() != 3) { return "" }
+    }
+    clean.replace(",", "")
+}
 
 /// Fills in what was left out, and checks the rest. The same rules for people, commands and agents.
 pub fn prepare(s: Spec, given: [(str, str)]) -> Args fails { Problem } {
@@ -228,11 +238,11 @@ pub fn prepare(s: Spec, given: [(str, str)]) -> Args fails { Problem } {
         if value.trim().is_empty() && !f.optional && f.kind != .Switch { fail wrong(f.key, "${f.label} is still empty.") }
         match f.kind {
             .Number => {
-                value = tidy_number(value)
-                if !value.is_empty() {
+                if !value.trim().is_empty() {
+                    value = tidy_number(value)
                     let n = (try std.num.parse_f64(value)).ok() ?? 1.0 / 0.0
-                    if !(n > -1.0e300 && n < 1.0e300) { fail wrong(f.key, "${f.label} has to be a number.") }
-                }
+                    if !(n > -1.0e300 && n < 1.0e300) { fail wrong(f.key, "${f.label} has to be a number, such as 1,250 or 8.5.") }
+                } else { value = "" }
             }
             .Switch => {
                 let said = std.text.lower(value.trim())

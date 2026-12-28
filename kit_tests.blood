@@ -76,7 +76,7 @@ test "a tool gets the same number that was checked" {
     let s = Spec { id: "x", name: "X", group: .Numbers, icon: "x", summary: "x", keywords: "", fields: [number("n", "Number", "1")] }
     let .Ok(a) = try prepare(s, [("n", " 1,234.5 ")]) else { assert false; return }
     assert a.get("n") == "1234.5"
-    for odd in ["nan", "inf", "-infinity", "1e999"] {
+    for odd in ["nan", "inf", "-infinity", "1e999", "8,5", "1,23,456", "1,2345", ",5"] {
         let bad = try prepare(s, [("n", odd.clone())])
         assert bad.is_err()
     }
