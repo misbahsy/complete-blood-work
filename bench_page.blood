@@ -257,7 +257,7 @@ priv fn bench_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
                             let f = tool.fields[big[n]]
                             v.col("area$n", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
                                 v.text("label", if f.optional { "${f.label} (optional)" } else { f.label }, ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM))
-                                v.col("box", ui.Box { h: .Fill, style: boxed(t, false, mut v) }) { _v => }
+                                v.col("box", ui.Box { h: .Fill, min_h: 56.0, style: boxed(t, false, mut v) }) { _v => }
                             }
                         }
                     }
@@ -277,7 +277,7 @@ priv fn fields(s: State, tool: complete_blood_work.kit.Spec, t: ui.Theme, mut v:
     let rows = (small.len() + 1) / 2
     // Long forms scroll, so that the answer always keeps some room.
     let tall = rows.to_f32() * 72.0
-    let room = std.num.max<f32>(150.0, s.window.h - if shown.is_empty() || has_tabs(tool) { 300.0 } else { 420.0 })
+    let room = if shown.is_empty() || has_tabs(tool) { std.num.max<f32>(150.0, s.window.h - 300.0) } else { std.num.max<f32>(84.0, s.window.h - 500.0) }
     v.scroll("fields", ui.Box { h: .Fixed(std.num.min<f32>(tall, room)) }) { mut v =>
         v.grid("grid", ui.Box { gap: 12.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
             for i in small { field(s, tool.fields[i], i, t, mut v) }
@@ -365,7 +365,13 @@ priv fn bench_result(s: State, alone: bool, t: ui.Theme, mut v: ui.View<Msg>) {
         return
     }
     let long = !o.text.is_empty()
-    v.col("result", ui.Box { h: if long || alone { .Fill } else { .Hug }, gap: 10.0 }) { mut v =>
+    // The typed text gives way first, so that a warning under a long answer is never pushed out of the window.
+    let need: f32 = 134.0
+    if !o.colors.is_empty() { need += 60.0 }
+    if !o.files.is_empty() { need += 82.0 }
+    if !o.rows.is_empty() { need += rows_room(s, o.rows.len()) + 10.0 }
+    if !o.note.is_empty() { need += if o.note.len() > 95 { 46.0 } else { 28.0 } }
+    v.col("result", ui.Box { h: if long || alone { .Fill } else { .Hug }, min_h: if long { need } else { 0.0 }, gap: 10.0 }) { mut v =>
         v.row("head", ui.Box { gap: 12.0, align: .Center }) { mut v =>
             if o.answer.is_empty() { v.text_box("title", if o.files.is_empty() { "Result" } else { "Done" }, .Fill, .Hug, ink(mut v, t.muted, 12.0, ui.FACE_MEDIUM)) }
             else { v.text_box("answer", o.answer, .Fill, .Hug, ink(mut v, t.text, if o.answer.len() > 40 { 17.0 } else { 28.0 }, ui.FACE_SEMIBOLD)) }
@@ -375,20 +381,25 @@ priv fn bench_result(s: State, alone: bool, t: ui.Theme, mut v: ui.View<Msg>) {
                 ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Bench(.Copy))
             }
         }
-        if long { v.col("text", ui.Box { h: .Fill, style: boxed(t, false, mut v) }) { _v => } }
+        if long { v.col("text", ui.Box { h: .Fill, min_h: 90.0, style: boxed(t, false, mut v) }) { _v => } }
         if !o.colors.is_empty() { swatches(o.colors, t, mut v) }
         if !o.files.is_empty() { made(s, o.files, t, mut v) }
-        if !o.rows.is_empty() { rows(o.rows, long, t, mut v) }
+        if !o.rows.is_empty() { rows(s, o.rows, long, t, mut v) }
         if !o.note.is_empty() { v.text("note", o.note, muted) }
         if !long && alone && o.rows.is_empty() { v.spacer("rest", .Fill, .Fill) }
     }
 }
 
-priv fn rows(list: [complete_blood_work.kit.Row], long: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+/// Beside a long answer, rows only get what a tall window has to spare.
+priv fn rows_room(s: State, n: u64) -> f32 {
+    std.num.min<f32>(n.to_f32() * 30.0, if s.window.h < 580.0 { 30.0 } else if s.window.h < 720.0 { 60.0 } else { 120.0 })
+}
+
+priv fn rows(s: State, list: [complete_blood_work.kit.Row], long: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let name = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
     let value = ink(mut v, t.text, 13.0, ui.FACE_MEDIUM)
     let line = v.style(ui.Style { hover_bg: .Some(t.surface), bg: .Some(ui.Color.clear()), radius: 7.0, pad: ui.Insets.xy(10.0, 6.0) })
-    v.scroll("rows", ui.Box { h: if long { .Fixed(std.num.min<f32>(list.len().to_f32() * 30.0, 120.0)) } else { .Fill } }) { mut v =>
+    v.scroll("rows", ui.Box { h: if long { .Fixed(rows_room(s, list.len())) } else { .Fill } }) { mut v =>
         for i in 0..list.len() {
             v.row("row$i", ui.Box { gap: 12.0, style: line }) { mut v =>
                 v.on_click(.Bench(.CopyText(list[i].value.clone())))
