@@ -1,9 +1,290 @@
 namespace complete_blood_work.tools.audio
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+const SOUNDS: str = "mp3 m4a wav aiff aif flac caf aac"
+const HEARABLE: str = "mp3 m4a wav aiff aif flac caf aac mp4 mov m4v"
+
+priv fn tool(id: str, name: str, icon: str, summary: str, keywords: str, go: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    complete_blood_work.kit.Spec {
+        id: id.clone(), name: name.clone(), group: .Audio, icon: icon.clone(), summary: summary.clone(), keywords: keywords.clone(), go: go.clone()
+        fields: move fields
+    }
+}
+
+priv fn sound() -> complete_blood_work.kit.Field { complete_blood_work.kit.file("file", "Sound file", HEARABLE) }
+priv fn save_as() -> complete_blood_work.kit.Field { complete_blood_work.kit.choice("format", "Save as", ["Same as before", "M4A", "WAV", "WAV 24-bit", "AIFF", "FLAC", "CAF"]) }
+priv fn new_as() -> complete_blood_work.kit.Field { complete_blood_work.kit.choice("format", "Save as", ["WAV", "M4A", "WAV 24-bit", "AIFF", "FLAC", "CAF"]) }
+priv fn where_to() -> complete_blood_work.kit.Field { complete_blood_work.kit.folder("folder", "Save in").maybe().hinted("Your Downloads folder if empty") }
+priv fn seconds_long(start: str) -> complete_blood_work.kit.Field { complete_blood_work.kit.number("seconds", "Seconds long", start) }
+priv fn loudness() -> complete_blood_work.kit.Field { complete_blood_work.kit.number("level", "Loudness in dB", "-12").hinted("0 is the loudest, -30 is quiet") }
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let volume = tool("change-volume", "Change the volume", "speaker.wave.3.fill", "Make a recording louder or quieter, with fades if you like", "gain boost amplify decibel", "Change it", [
+        sound()
+        complete_blood_work.kit.number("gain", "Louder by (dB)", "6").hinted("A minus number makes it quieter. 6 is about twice the strength")
+        complete_blood_work.kit.number("fade_in", "Fade in, seconds", "0")
+        complete_blood_work.kit.number("fade_out", "Fade out, seconds", "0")
+        save_as()
+    ])
+    let pitch = tool("change-pitch", "Change the pitch", "tuningfork", "Make sound higher or lower without changing how long it is", "key semitone transpose voice deeper", "Change the pitch", [
+        sound()
+        complete_blood_work.kit.number("semitones", "Semitones up", "2").hinted("12 is an octave. A minus number goes lower")
+        save_as()
+    ])
+    let channels = tool("audio-channels", "Mono, stereo and channels", "arrow.left.arrow.right", "Mix to mono, make stereo, swap the sides or keep just one", "left right split downmix", "Change it", [
+        sound()
+        complete_blood_work.kit.choice("how", "What to do", ["Mono (mix both sides)", "Stereo (same on both sides)", "Swap left and right", "Left side only", "Right side only"])
+        save_as()
+    ])
+    let convert = tool("convert-audio", "Convert a sound file", "arrow.triangle.swap", "Change sound to WAV, M4A, AIFF, FLAC or CAF (macOS cannot write MP3)", "mp3 wav m4a aac flac aiff format change type sample rate", "Convert", [
+        sound()
+        new_as()
+        complete_blood_work.kit.choice("rate", "Sample rate", ["Same as before", "44100", "48000", "96000", "22050", "16000"])
+    ])
+    let extract = tool("extract-audio", "Take the sound out of a video", "waveform.badge.plus", "Save a video's soundtrack as its own sound file", "extract rip audio from video soundtrack", "Save the sound", [
+        complete_blood_work.kit.file("file", "Video", "mp4 mov m4v")
+        complete_blood_work.kit.choice("format", "Save as", ["M4A", "WAV", "WAV 24-bit", "AIFF", "FLAC", "CAF"])
+        complete_blood_work.kit.line("from", "Start at", "0:00")
+        complete_blood_work.kit.line("to", "End at").maybe().hinted("Leave empty to go to the end")
+        complete_blood_work.kit.number("fade_in", "Fade in, seconds", "0")
+        complete_blood_work.kit.number("fade_out", "Fade out, seconds", "0")
+        complete_blood_work.kit.number("track", "Sound track number").maybe().hinted("Leave empty to mix all of them")
+    ]).shown_in(.Video)
+    let joined = tool("join-audio", "Join sound files", "link", "Put several recordings one after another into one file", "merge combine concatenate", "Join", [
+        complete_blood_work.kit.files("files", "Sound files, in order", HEARABLE)
+        complete_blood_work.kit.number("gap", "Quiet between them, seconds", "0")
+        complete_blood_work.kit.number("crossfade", "Crossfade, seconds", "0").hinted("Each one melts into the next")
+        save_as()
+    ])
+    let noise = tool("noise", "Noise maker", "aqi.medium", "Make white, pink or brown noise for focus, sleep or testing", "static sleep focus hiss rain", "Make the noise", [
+        complete_blood_work.kit.choice("color", "Kind", ["White", "Pink", "Brown"])
+        seconds_long("60")
+        loudness()
+        new_as()
+        where_to()
+    ])
+    [
+        tool("sound-details", "Sound file details", "info.circle.fill", "See a recording's length, format, loudness and tags", "audio inspector metadata sample rate bits channels", "Show details", [sound()])
+        tool("trim-audio", "Trim a recording", "scissors", "Keep only the part you want, from one moment to another", "cut clip shorten ringtone audio", "Trim", [
+            sound()
+            complete_blood_work.kit.line("from", "Start at", "0:00").hinted("Minutes and seconds, such as 1:23.5")
+            complete_blood_work.kit.line("to", "End at").maybe().hinted("Leave empty to go to the end")
+            save_as()
+        ])
+        volume.clone()
+        volume.variant("make-audio-louder", "Make a recording louder", "Turn up a recording that is too quiet", [("gain", "6")])
+        volume.variant("make-audio-quieter", "Make a recording quieter", "Turn down a recording that is too loud", [("gain", "-6")])
+        tool("fade-audio", "Fade in and out", "chart.line.uptrend.xyaxis", "Start a recording softly and end it softly", "fade smooth intro outro", "Add the fades", [
+            sound()
+            complete_blood_work.kit.number("fade_in", "Fade in, seconds", "3")
+            complete_blood_work.kit.number("fade_out", "Fade out, seconds", "3")
+            save_as()
+        ])
+        tool("audio-speed", "Speed up sound like a tape", "forward.fill", "Play faster and higher, or slower and lower, like a record", "nightcore slowed chipmunk playback rate", "Change the speed", [
+            sound()
+            complete_blood_work.kit.choice("speed", "Speed", ["1.25", "1.5", "2", "1.1", "0.9", "0.75", "0.5"])
+            save_as()
+        ])
+        tool("change-tempo", "Change tempo, keep the pitch", "metronome", "Make speech or music faster or slower without changing its pitch", "time stretch speed podcast slow down", "Change the tempo", [
+            sound()
+            complete_blood_work.kit.choice("speed", "Speed", ["1.25", "1.5", "2", "1.1", "0.9", "0.75", "0.5"])
+            save_as()
+        ])
+        pitch.clone()
+        pitch.variant("raise-pitch", "Make a voice or song higher", "Move the pitch up two semitones, keeping the length", [("semitones", "2")])
+        pitch.variant("lower-pitch", "Make a voice or song lower", "Move the pitch down two semitones, keeping the length", [("semitones", "-2")])
+        tool("reverse-audio", "Play a recording backwards", "backward.fill", "Make a copy of a recording that plays from the end", "reverse backmask", "Reverse it", [sound(), save_as()])
+        tool("normalize-audio", "Make sound as loud as possible", "dial.high.fill", "Raise the level until the loudest moment reaches your target", "normalize normalise peak level", "Raise the level", [
+            sound()
+            complete_blood_work.kit.number("peak", "Loudest point in dB", "-1").hinted("0 is the most there is")
+            save_as()
+        ])
+        tool("remove-silence", "Cut out the long pauses", "arrow.right.and.line.vertical.and.arrow.left", "Shorten quiet gaps and trim silence from the start and end", "silence truncate podcast dead air", "Remove the quiet", [
+            sound()
+            complete_blood_work.kit.number("level", "Quiet means below (dB)", "-40")
+            complete_blood_work.kit.number("pause", "Cut pauses longer than (s)", "0.5")
+            save_as()
+        ])
+        channels.clone()
+        channels.variant("stereo-to-mono", "Stereo to mono", "Mix both sides into one channel", [("how", "Mono (mix both sides)")])
+        channels.variant("mono-to-stereo", "Mono to stereo", "Put a one-sided recording in both ears", [("how", "Stereo (same on both sides)")])
+        channels.variant("swap-channels", "Swap left and right", "Move the left side to the right and the right to the left", [("how", "Swap left and right")])
+        convert.clone()
+        convert.variant("audio-to-wav", "Sound to WAV", "Turn any sound file into an uncompressed WAV", [("format", "WAV")])
+        convert.variant("audio-to-m4a", "Sound to M4A", "Make a small M4A that plays on phones and computers", [("format", "M4A")])
+        convert.variant("audio-to-flac", "Sound to FLAC", "Compress sound without losing anything", [("format", "FLAC")])
+        convert.variant("audio-to-aiff", "Sound to AIFF", "Turn a sound file into Apple's uncompressed format", [("format", "AIFF")])
+        extract.clone()
+        extract.variant("video-to-m4a", "Video to M4A", "Save just the sound of a video as a small file", [("format", "M4A")])
+        extract.variant("video-to-wav", "Video to WAV", "Save just the sound of a video as uncompressed audio", [("format", "WAV")])
+        joined.clone()
+        joined.variant("crossfade-audio", "Crossfade songs", "Join recordings so that each melts into the next", [("gap", "0"), ("crossfade", "3")])
+        tool("waveform-image", "Picture of a waveform", "waveform.path", "Draw the shape of a recording as a picture", "wave visualize plot png", "Draw it", [sound()])
+        tool("audio-spectrogram", "Picture of the frequencies", "chart.bar.fill", "Draw which pitches sound when, and find the strongest one", "spectrogram spectrum fft pitch detect note tuner", "Draw it", [sound()])
+        tool("tone-generator", "Tone maker", "wave.3.right", "Make a steady beep at any pitch", "sine square saw triangle frequency test hz", "Make the tone", [
+            complete_blood_work.kit.number("hz", "Pitch in Hz", "440")
+            complete_blood_work.kit.choice("wave", "Wave", ["Sine", "Square", "Saw", "Triangle"])
+            seconds_long("5")
+            loudness()
+            new_as()
+            where_to()
+        ])
+        noise.clone()
+        noise.variant("white-noise", "White noise", "A steady hiss with every pitch equally", [("color", "White")])
+        noise.variant("pink-noise", "Pink noise", "A softer hiss, like steady rain", [("color", "Pink")])
+        noise.variant("brown-noise", "Brown noise", "A deep rumble, like a waterfall far away", [("color", "Brown")])
+        tool("frequency-sweep", "Frequency sweep", "waveform.path.ecg", "A tone that glides from low to high, to test speakers and ears", "chirp hearing test speaker", "Make the sweep", [
+            complete_blood_work.kit.number("from", "From (Hz)", "20")
+            complete_blood_work.kit.number("to", "To (Hz)", "20000")
+            seconds_long("10")
+            loudness()
+            new_as()
+            where_to()
+        ])
+        tool("binaural-beats", "Binaural beats", "headphones", "A slightly different tone in each ear, for headphones", "focus relax meditation brainwave", "Make it", [
+            complete_blood_work.kit.number("hz", "Tone in Hz", "200")
+            complete_blood_work.kit.number("beat", "Difference in Hz", "10")
+            seconds_long("60")
+            loudness()
+            new_as()
+            where_to()
+        ])
+        tool("keypad-tones", "Phone keypad tones", "circle.grid.3x3.fill", "Make the beeps of dialling any number", "dtmf dial touch tone telephone", "Make the tones", [
+            complete_blood_work.kit.line("number", "Number", "555-0123")
+            complete_blood_work.kit.number("ms", "Each beep (ms)", "150")
+            complete_blood_work.kit.number("pause", "Pause between (ms)", "80")
+            new_as()
+            where_to()
+        ])
+        tool("metronome-track", "Metronome track", "music.note", "A file of steady clicks to practise music with", "bpm beat click tempo practice", "Make the track", [
+            complete_blood_work.kit.number("bpm", "Beats a minute", "120")
+            complete_blood_work.kit.number("beats", "Beats in a bar", "4")
+            complete_blood_work.kit.number("bars", "Bars", "16")
+            new_as()
+            where_to()
+        ])
+        tool("silent-audio", "Silent sound file", "speaker.slash", "A file with nothing but quiet, as long as you need", "silence blank empty pad", "Make it", [
+            seconds_long("5")
+            new_as()
+            where_to()
+        ])
+        tool("text-to-speech", "Text to speech file", "text.bubble.fill", "Have your Mac read text aloud into a sound file", "say voice narrate tts speak voiceover", "Make the recording", [
+            complete_blood_work.kit.area("text", "Text")
+            complete_blood_work.kit.line("voice", "Voice").maybe().hinted("A name such as Samantha, or a language such as en-GB")
+            complete_blood_work.kit.choice("speed", "Speed", ["Normal", "Slow", "Fast"])
+            complete_blood_work.kit.choice("format", "Save as", ["M4A", "WAV", "AIFF", "CAF"])
+            where_to()
+        ])
+        tool("transcribe", "Turn speech into text", "captions.bubble.fill", "Write down the words in a recording, without leaving this Mac", "transcribe transcript dictation subtitles", "Transcribe", [
+            sound()
+            complete_blood_work.kit.choice("language", "Language spoken", ["en-US", "en-GB", "es-ES", "fr-FR", "de-DE", "it-IT", "pt-BR", "ja-JP", "zh-CN"])
+        ])
+    ]
+}
+
+priv fn within(a: complete_blood_work.kit.Args, key: str, low: f64, high: f64) fails { complete_blood_work.kit.Problem } {
+    let x = a.num(key)
+    if x < low || x > high { fail complete_blood_work.kit.wrong(key, "Please use a number from ${complete_blood_work.kit.pretty(low)} to ${complete_blood_work.kit.pretty(high)}.") }
+}
+
+priv fn send(job: str, a: complete_blood_work.kit.Args, changed: [(str, str)]) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    complete_blood_work.tools.video.send(job, a, changed)?
+}
+
+priv fn times(a: complete_blood_work.kit.Args) -> Vec<(str, str)> fails { complete_blood_work.kit.Problem } {
+    [("from", complete_blood_work.tools.video.time_at(a, "from")?), ("to", complete_blood_work.tools.video.time_at(a, "to")?)]
+}
+
+priv fn fades(a: complete_blood_work.kit.Args) fails { complete_blood_work.kit.Problem } {
+    within(a, "fade_in", 0.0, 3600.0)?
+    within(a, "fade_out", 0.0, 3600.0)?
+}
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     match id {
+        "sound-details" => send("audio.details", a, [])?
+        "trim-audio" => send("audio.trim", a, times(a)?.view_of())?
+        "change-volume" => {
+            within(a, "gain", -60.0, 40.0)?
+            fades(a)?
+            send("audio.volume", a, [])?
+        }
+        "fade-audio" => {
+            fades(a)?
+            send("audio.fade", a, [])?
+        }
+        "audio-speed" => send("audio.speed", a, [])?
+        "change-tempo" => send("audio.tempo", a, [])?
+        "change-pitch" => {
+            within(a, "semitones", -24.0, 24.0)?
+            send("audio.pitch", a, [])?
+        }
+        "reverse-audio" => send("audio.reverse", a, [])?
+        "normalize-audio" => {
+            within(a, "peak", -40.0, 0.0)?
+            send("audio.normalize", a, [])?
+        }
+        "remove-silence" => {
+            within(a, "level", -90.0, -5.0)?
+            within(a, "pause", 0.1, 60.0)?
+            send("audio.silence-cut", a, [])?
+        }
+        "audio-channels" => send("audio.channels", a, [])?
+        "convert-audio" => send("audio.convert", a, [])?
+        "extract-audio" => {
+            fades(a)?
+            if !a.get("track").trim().is_empty() { let _ = a.whole("track", 1, 100)? }
+            send("audio.convert", a, times(a)?.view_of())?
+        }
+        "join-audio" => {
+            within(a, "gap", 0.0, 600.0)?
+            within(a, "crossfade", 0.0, 60.0)?
+            send("audio.join", a, [])?
+        }
+        "waveform-image" => send("audio.waveform", a, [])?
+        "audio-spectrogram" => send("audio.spectrogram", a, [])?
+        "tone-generator" => {
+            within(a, "hz", 1.0, 22000.0)?
+            made_sound(a)?
+            send("audio.tone", a, [])?
+        }
+        "noise" => {
+            made_sound(a)?
+            send("audio.noise", a, [])?
+        }
+        "frequency-sweep" => {
+            within(a, "from", 1.0, 22000.0)?
+            within(a, "to", 1.0, 22000.0)?
+            made_sound(a)?
+            send("audio.sweep", a, [])?
+        }
+        "binaural-beats" => {
+            within(a, "hz", 40.0, 1500.0)?
+            within(a, "beat", 0.5, 40.0)?
+            made_sound(a)?
+            send("audio.binaural", a, [])?
+        }
+        "keypad-tones" => {
+            within(a, "ms", 40.0, 2000.0)?
+            within(a, "pause", 0.0, 2000.0)?
+            send("audio.keypad", a, [])?
+        }
+        "metronome-track" => {
+            within(a, "bpm", 30.0, 260.0)?
+            let _ = a.whole("beats", 1, 16)?
+            let _ = a.whole("bars", 1, 2000)?
+            send("audio.metronome", a, [])?
+        }
+        "silent-audio" => {
+            within(a, "seconds", 0.1, 14400.0)?
+            send("audio.silence", a, [])?
+        }
+        "text-to-speech" => send("audio.speak", a, [])?
+        "transcribe" => send("audio.transcribe", a, [])?
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
+}
+
+priv fn made_sound(a: complete_blood_work.kit.Args) fails { complete_blood_work.kit.Problem } {
+    within(a, "seconds", 0.1, 14400.0)?
+    within(a, "level", -60.0, 0.0)?
 }
