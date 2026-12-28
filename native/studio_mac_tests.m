@@ -1152,7 +1152,9 @@ static void test_play_and_scrub(void) {
     CHECK(!cbw_studio_frame() && !next_result(0.1));
     dispatch_source_cancel(memory);
     printf("peak memory while playing and scrubbing %.0f MB\n", g_peak / 1e6);
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer) // Their own bookkeeping counts too
     CHECK(g_peak < 700e6);
+#endif
 }
 
 static void test_crash_repair(void) {
