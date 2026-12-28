@@ -1,0 +1,342 @@
+/// One table describes every tool. The window, the command line and AI agents all read it, so a tool
+/// is written once and shows up in all three.
+namespace complete_blood_work.kit
+
+@derive(Copy, Eq, Show)
+pub enum Group { Images, Pdf, Video, Audio, Text, Data, Code, Design, Files, Numbers, Everyday, Money, Social, Privacy }
+
+pub const GROUPS: [Group; 14] = [.Images, .Pdf, .Video, .Audio, .Text, .Data, .Code, .Design, .Files, .Numbers, .Everyday, .Money, .Social, .Privacy]
+
+pub fn Group.label(g: Group) -> str {
+    match g {
+        .Images => "Pictures"
+        .Pdf => "PDF"
+        .Video => "Video"
+        .Audio => "Sound"
+        .Text => "Text"
+        .Data => "Tables and data"
+        .Code => "Code"
+        .Design => "Design"
+        .Files => "Files"
+        .Numbers => "Calculators"
+        .Everyday => "Everyday"
+        .Money => "Business"
+        .Social => "Social media"
+        .Privacy => "Privacy"
+    }
+}
+
+/// The name used on the command line.
+pub fn Group.key(g: Group) -> str {
+    match g {
+        .Images => "images"
+        .Pdf => "pdf"
+        .Video => "video"
+        .Audio => "audio"
+        .Text => "text"
+        .Data => "data"
+        .Code => "code"
+        .Design => "design"
+        .Files => "files"
+        .Numbers => "calculators"
+        .Everyday => "everyday"
+        .Money => "business"
+        .Social => "social"
+        .Privacy => "privacy"
+    }
+}
+
+pub fn Group.symbol(g: Group) -> str {
+    match g {
+        .Images => "photo"
+        .Pdf => "doc.richtext"
+        .Video => "film"
+        .Audio => "waveform"
+        .Text => "textformat"
+        .Data => "tablecells"
+        .Code => "chevron.left.forwardslash.chevron.right"
+        .Design => "paintpalette.fill"
+        .Files => "folder.fill"
+        .Numbers => "plus.forwardslash.minus"
+        .Everyday => "sun.max.fill"
+        .Money => "briefcase.fill"
+        .Social => "bubble.left.and.bubble.right.fill"
+        .Privacy => "lock.fill"
+    }
+}
+
+pub fn Group.color(g: Group) -> u32 {
+    match g {
+        .Images => 0xd6336c
+        .Pdf => 0xe8590c
+        .Video => 0xe03131
+        .Audio => 0x9c36b5
+        .Text => 0x1c7ed6
+        .Data => 0x2b8a3e
+        .Code => 0x495057
+        .Design => 0x7c3aed
+        .Files => 0x0c8599
+        .Numbers => 0xf08c00
+        .Everyday => 0x1098ad
+        .Money => 0x2f9e44
+        .Social => 0x4263eb
+        .Privacy => 0x5856d6
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Line, Area, Number, Choice, Switch, File, Files, Folder, Secret }
+
+/// One thing a tool asks for. `start` is what it holds before anyone changes it.
+pub struct Field {
+    pub key: str
+    pub label: str
+    pub kind: Kind = .Line
+    pub hint: str = ""
+    pub start: str = ""
+    pub choices: Vec<str> = []
+    /// File endings it takes, such as "jpg png". Empty takes any file.
+    pub takes: str = ""
+    pub optional: bool = false
+}
+
+pub fn line(key: str, label: str, start: str = "") -> Field { Field { key: key.clone(), label: label.clone(), start: start.clone() } }
+pub fn area(key: str, label: str, start: str = "") -> Field { Field { key: key.clone(), label: label.clone(), kind: .Area, start: start.clone() } }
+pub fn number(key: str, label: str, start: str = "") -> Field { Field { key: key.clone(), label: label.clone(), kind: .Number, start: start.clone() } }
+pub fn secret(key: str, label: str) -> Field { Field { key: key.clone(), label: label.clone(), kind: .Secret } }
+pub fn switch(key: str, label: str, on: bool = false) -> Field { Field { key: key.clone(), label: label.clone(), kind: .Switch, start: if on { "yes" } else { "no" } } }
+/// Starts on the first choice.
+pub fn choice(key: str, label: str, choices: [str]) -> Field {
+    Field { key: key.clone(), label: label.clone(), kind: .Choice, start: choices[0].clone(), choices: [c.clone() for c in choices] }
+}
+pub fn file(key: str, label: str, takes: str = "") -> Field { Field { key: key.clone(), label: label.clone(), kind: .File, takes: takes.clone() } }
+pub fn files(key: str, label: str, takes: str = "") -> Field { Field { key: key.clone(), label: label.clone(), kind: .Files, takes: takes.clone() } }
+pub fn folder(key: str, label: str) -> Field { Field { key: key.clone(), label: label.clone(), kind: .Folder } }
+
+pub fn Field.maybe(move f: Field) -> Field { f.optional = true; f }
+pub fn Field.hinted(move f: Field, hint: str) -> Field { f.hint = hint.clone(); f }
+
+pub struct Spec {
+    /// Lowercase words joined by dashes. Also the command, so it never changes.
+    pub id: str
+    pub name: str
+    pub group: Group
+    /// One short sentence that a first-time Mac user understands.
+    pub summary: str
+    pub keywords: str = ""
+    /// An SF Symbol.
+    pub icon: str
+    pub fields: Vec<Field> = []
+    /// The button that starts it. Without one, the answer follows every change.
+    pub go: str = ""
+    /// For a variation such as "HEIC to JPG": the tool that does the work, and the fields it settles.
+    pub of: str = ""
+    pub preset: Vec<(str, str)> = []
+    /// Whose code runs it, when that is not the category it is shown in.
+    pub made_in: Option<Group> = .None
+    /// Has its own page in the window, and cannot run without it.
+    pub opens: Option<complete_blood_work.catalog.ToolId> = .None
+}
+
+/// A ready-made variation of another tool. Its settled fields are not asked for again.
+pub fn Spec.variant(s: Spec, id: str, name: str, summary: str, preset: [(str, str)]) -> Spec {
+    let v = s.clone()
+    v.id = id.clone()
+    v.name = name.clone()
+    v.summary = summary.clone()
+    v.of = if s.of.is_empty() { s.id.clone() } else { s.of.clone() }
+    for p in preset { v.preset.push((p.0.clone(), p.1.clone())) }
+    let left: Vec<Field> = []
+    for f in s.fields { if !settled(preset, f.key) { left.push(f.clone()) } }
+    v.fields = left
+    v
+}
+
+/// The same tool, shown in another category.
+pub fn Spec.shown_in(move s: Spec, group: Group) -> Spec {
+    if s.made_in.is_none() { s.made_in = .Some(s.group) }
+    s.group = group
+    s
+}
+
+priv fn settled(preset: [(str, str)], key: str) -> bool {
+    for p in preset { if p.0 == key { return true } }
+    false
+}
+
+/// What went wrong, in words for the person using it. `field` is the one to fix, if there is one.
+pub struct Problem {
+    pub field: str = ""
+    pub message: str
+}
+
+pub fn problem(message: str) -> Problem { Problem { message: message.clone() } }
+pub fn wrong(field: str, message: str) -> Problem { Problem { field: field.clone(), message: message.clone() } }
+
+/// Checked answers to a tool's fields, all as text. Every field of the tool is in here.
+pub struct Args { pub values: Vec<(str, str)> = [] }
+
+pub fn Args.get(a: Args, key: str) -> str {
+    for v in a.values { if v.0 == key { return v.1.clone() } }
+    ""
+}
+
+pub fn Args.on(a: Args, key: str) -> bool { a.get(key) == "yes" }
+
+/// A number that `prepare` has already checked. An empty optional one is 0.
+pub fn Args.num(a: Args, key: str) -> f64 { (try std.num.parse_f64(tidy_number(a.get(key)))).ok() ?? 0.0 }
+
+/// A whole number in a range, or the problem to show.
+pub fn Args.whole(a: Args, key: str, low: i64, high: i64) -> i64 fails { Problem } {
+    let x = a.num(key)
+    if x != std.f64.floor(x) || x < low.to_f64() || x > high.to_f64() {
+        fail wrong(key, "Please use a whole number from $low to $high.")
+    }
+    x.to_i64()
+}
+
+pub fn Args.files(a: Args, key: str) -> Vec<str> {
+    [path.clone() for path in std.text.split(a.get(key), "\n") if !path.is_empty()]
+}
+
+/// The text's lines, without the line endings of other systems.
+pub fn Args.lines(a: Args, key: str) -> Vec<str> { [l.clone() for l in std.text.split(a.get(key).replace("\r\n", "\n"), "\n")] }
+
+priv fn tidy_number(text: str) -> str { text.replace(",", "").replace("$", "").replace("%", "").trim().clone() }
+
+/// Fills in what was left out, and checks the rest. The same rules for people, commands and agents.
+pub fn prepare(s: Spec, given: [(str, str)]) -> Args fails { Problem } {
+    let out = Args {}
+    for g in given {
+        let known = false
+        for f in s.fields { if f.key == g.0 { known = true } }
+        if !known { fail wrong(g.0, "${s.name} has no setting called \"${g.0}\".") }
+    }
+    for f in s.fields {
+        let value = f.start.clone()
+        for g in given { if g.0 == f.key { value = g.1.clone() } }
+        if value.trim().is_empty() && !f.optional && f.kind != .Switch { fail wrong(f.key, "${f.label} is still empty.") }
+        match f.kind {
+            .Number => if !value.trim().is_empty() && (try std.num.parse_f64(tidy_number(value))).ok().is_none() {
+                fail wrong(f.key, "${f.label} has to be a number.")
+            }
+            .Switch => {
+                let said = std.text.lower(value.trim())
+                value = if said == "yes" || said == "true" || said == "on" || said == "1" { "yes" } else { "no" }
+            }
+            .Choice => {
+                let found: Option<str> = .None
+                for c in f.choices { if std.text.lower(c) == std.text.lower(value.trim()) { found = .Some(c.clone()) } }
+                let .Some(exact) = found else { fail wrong(f.key, "${f.label} can be ${std.text.join(f.choices, ", ")}.") }
+                value = exact
+            }
+            _ => {}
+        }
+        out.values.push((f.key.clone(), value))
+    }
+    for p in s.preset { out.values.push((p.0.clone(), p.1.clone())) }
+    out
+}
+
+@derive(std.Json)
+pub struct Row {
+    pub label: str
+    pub value: str
+}
+
+/// What a tool gives back. Fill in what fits; the window and the agents both know how to show it.
+@derive(std.Json)
+pub struct Out {
+    /// The answer in a few words, shown large.
+    pub answer: str = ""
+    /// Longer text to read or copy.
+    pub text: str = ""
+    pub rows: Vec<Row> = []
+    /// Full paths of the files it made.
+    pub files: Vec<str> = []
+    /// Colors such as "#ff8800", shown as swatches.
+    pub colors: Vec<str> = []
+    /// Something worth knowing about the answer.
+    pub note: str = ""
+    /// Copied without landing in clipboard history apps.
+    pub secret: bool = false
+}
+
+pub fn answer(text: str) -> Out { Out { answer: text.clone() } }
+pub fn text(words: str) -> Out { Out { text: words.clone() } }
+pub fn Out.row(mut o: Out, label: str, value: str) { o.rows.push(Row { label: label.clone(), value: value.clone() }) }
+pub fn Out.noted(move o: Out, note: str) -> Out { o.note = note.clone(); o }
+
+/// All of it as plain text, for the clipboard and the command line.
+pub fn Out.plain(o: Out) -> str {
+    let parts: Vec<str> = []
+    if !o.answer.is_empty() { parts.push(o.answer.clone()) }
+    if !o.text.is_empty() { parts.push(o.text.clone()) }
+    for r in o.rows { parts.push("${r.label}: ${r.value}") }
+    for c in o.colors { parts.push(c.clone()) }
+    for f in o.files { parts.push(f.clone()) }
+    std.text.join(parts, "\n")
+}
+
+/// A number the way people write it: grouped thousands, and no more than `places` decimals.
+pub fn pretty(x: f64, places: u64 = 2) -> str {
+    if !std.f64.is_finite(x) { return "too large to show" }
+    let scale: f64 = 1.0
+    for _i in 0..places { scale *= 10.0 }
+    let whole = std.f64.abs(x)
+    if whole >= 1.0e15 { return "$x" }
+    let units = std.f64.round(whole * scale).to_u64()
+    let head = units / scale.to_u64()
+    let tail = units % scale.to_u64()
+    let digits = "$head"
+    let grouped = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { grouped.push(",") }
+        grouped.push(digits[i..i + 1])
+    }
+    if tail > 0 {
+        let rest = "$tail"
+        while rest.len() < places { rest = "0$rest" }
+        while rest.ends_with("0") { rest = rest[0..rest.len() - 1].clone() }
+        grouped = "${grouped}.${rest}"
+    }
+    if x < 0.0 && units > 0 { "-$grouped" } else { grouped }
+}
+
+/// Always two decimals, for money.
+pub fn money(x: f64) -> str {
+    let shown = pretty(x)
+    let dot: Option<u64> = .None
+    for i in 0..shown.len() { if shown[i..i + 1] == "." { dot = .Some(i) } }
+    match dot {
+        .None => "${shown}.00"
+        .Some(i) => if shown.len() - i == 2 { "${shown}0" } else { shown }
+    }
+}
+
+/// Best match first. Every word of `query` has to match somewhere.
+pub fn search(all: [Spec], query: str) -> Vec<u64> {
+    let words = std.text.split_whitespace(std.text.lower(query))
+    let hits: Vec<(u64, u64)> = []
+    for i in 0..all.len() { if score(all[i], words) is .Some(s) { hits.push((s, i)) } }
+    hits.sort_by { a, b => a.0.cmp(b.0) }
+    [hit.1 for hit in hits]
+}
+
+priv fn score(s: Spec, words: [str]) -> Option<u64> {
+    let name = std.text.lower(s.name)
+    let keywords = std.text.lower(s.keywords)
+    let summary = std.text.lower(s.summary)
+    let group = std.text.lower(s.group.label())
+    let total: u64 = 0
+    for word in words {
+        if name.starts_with(word) { total += 0 }
+        else if name.contains(" $word") { total += 1 }
+        else if name.contains(word) || s.id.contains(word) { total += 2 }
+        else if keywords.contains(word) { total += 3 }
+        else if summary.contains(word) { total += 5 }
+        else if group.contains(word) { total += 6 }
+        else { return .None }
+    }
+    .Some(total * 100 + name.len())
+}

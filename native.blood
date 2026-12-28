@@ -181,3 +181,55 @@ pub fn take_pdfs_result() -> str needs { Pdfs } {
     let _ = Pdfs.take_result(mut bytes)
     std.text.from_utf8(bytes) ?? ""
 }
+
+/// Mac jobs for the tools in `kit`: each takes and returns JSON, on the calling thread.
+pub extern service Kit {
+    fn call(op: [u8], args: [u8]) -> u64 = "cbw_kit_call"
+    fn take(mut out: [u8]) -> u64 = "cbw_kit_take"
+}
+
+@derive(std.Json)
+priv struct KitProblem { error: str = "" }
+
+/// Asks a Mac framework to do something. The reply is JSON for `std.json.decode`.
+pub fn kit(op: str, args: str) -> str needs { Kit } fails { complete_blood_work.kit.Problem } {
+    let bytes = Vec.filled<u8>(Kit.call(std.bytes.of_str(op), std.bytes.of_str(args)), 0)
+    let _ = Kit.take(mut bytes)
+    let reply = std.text.from_utf8_lossy(bytes)
+    let decoded = try std.json.decode<KitProblem>(reply)
+    if decoded is .Ok(p) && !p.error.is_empty() { fail complete_blood_work.kit.problem(p.error) }
+    reply
+}
+
+/// One tool at a time in a second copy of the app.
+pub extern service Task {
+    fn start(token: u64, request: [u8]) = "cbw_task_start"
+    fn cancel() = "cbw_task_cancel"
+    fn progress() -> f64 = "cbw_task_progress"
+    fn result_len() -> u64 = "cbw_task_result_len"
+    fn take_result(mut out: [u8]) -> u64 = "cbw_task_take_result"
+}
+
+/// The Mac's own text boxes.
+pub extern service Box {
+    fn show(at: u32, x: f64, y: f64, w: f64, h: f64, can_edit: u32, dark: u32) = "cbw_box_show"
+    fn hide(at: u32) = "cbw_box_hide"
+    fn set(at: u32, text: [u8]) = "cbw_box_set"
+    fn len(at: u32) -> u64 = "cbw_box_len"
+    fn take(at: u32, mut out: [u8]) -> u64 = "cbw_box_take"
+}
+
+pub const TASK: u32 = 'K'
+pub const BOX: u32 = 'E'
+
+pub fn take_task_result() -> str needs { Task } {
+    let bytes = Vec.filled<u8>(Task.result_len(), 0)
+    let _ = Task.take_result(mut bytes)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+pub fn box_text(at: u32) -> str needs { Box } {
+    let bytes = Vec.filled<u8>(Box.len(at), 0)
+    let _ = Box.take(at, mut bytes)
+    std.text.from_utf8(bytes) ?? ""
+}

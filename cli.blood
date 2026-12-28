@@ -1,0 +1,333 @@
+/// The same tools without the window: as commands, and for AI agents over MCP.
+namespace complete_blood_work.cli
+
+@derive(std.Json)
+priv struct Failed { error: str, field: str = "" }
+
+/// What the window hands to the second copy of the app.
+@derive(std.Json)
+pub struct Request { pub tool: str, pub args: std.json.Value = .Null }
+
+priv fn say(words: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$words\n") }
+priv fn complain(words: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(words) }
+
+priv fn read_input() -> str needs { std.sys.Stdio } {
+    let bytes = try std.sys.Stdio.read_all_bytes(268_435_456)
+    match bytes { .Ok(b) => std.text.from_utf8_lossy(b.view_of()), .Err(_) => "" }
+}
+
+pub fn main(args: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit } {
+    let all = complete_blood_work.registry.all()
+    let first = args[0].clone()
+    match first {
+        "help" | "--help" | "-h" => { say(help(all)); 0 }
+        "--version" | "version" => { say(VERSION); 0 }
+        "list" => {
+            say(list(all, if args.len() > 1 { args[1].clone() } else { "" }))
+            0
+        }
+        "find" => {
+            let hits = found(all, std.text.join(args[1..].to_vec(), " "))
+            say(if hits.is_empty() { "No tool matches that." } else { hits })
+            if hits.is_empty() { 1 } else { 0 }
+        }
+        "show" => {
+            if args.len() < 2 { complain("Say which tool, such as: cbw show tip"); return 2 }
+            let .Some(i) = complete_blood_work.registry.find(all, args[1]) else { complain(unknown(all, args[1])); return 2 }
+            say(show(all[i]))
+            0
+        }
+        "mcp" => serve(all)
+        "run-json" => run_json(all)
+        _ => {
+            let name = if first == "run" && args.len() > 1 { args[1].clone() } else { first }
+            let rest = args[if first == "run" && args.len() > 1 { 2 } else { 1 }..]
+            let .Some(i) = complete_blood_work.registry.find(all, name) else { complain(unknown(all, name)); return 2 }
+            run_command(all[i], rest)
+        }
+    }
+}
+
+pub const VERSION: str = "0.1.0"
+
+priv fn help(all: [complete_blood_work.kit.Spec]) -> str {
+    let out = "Complete Blood Work: ${usable(all)} everyday tools that run on this Mac. Nothing is uploaded.\n\n"
+    out.push("  cbw find WORDS            look for a tool\n")
+    out.push("  cbw list [CATEGORY]       every tool\n")
+    out.push("  cbw show TOOL             what a tool needs\n")
+    out.push("  cbw TOOL [TEXT] [--setting VALUE]... [--json]\n")
+    out.push("  cbw mcp                   serve the tools to an AI agent\n\n")
+    out.push("Use - for TEXT to read it from another command. Files are always new; originals are never changed.\n\nCategories:")
+    for g in complete_blood_work.kit.GROUPS { out.push(" ${g.key()}") }
+    out
+}
+
+/// The tools that work without the window.
+pub fn usable(all: [complete_blood_work.kit.Spec]) -> u64 {
+    let n: u64 = 0
+    for s in all { if s.opens.is_none() { n += 1 } }
+    n
+}
+
+priv fn unknown(all: [complete_blood_work.kit.Spec], name: str) -> str {
+    let near = found(all, name.replace("-", " "))
+    if near.is_empty() { "There is no tool called \"$name\". Try: cbw find WORDS" } else { "There is no tool called \"$name\". Did you mean:\n$near" }
+}
+
+priv fn entry(s: complete_blood_work.kit.Spec) -> str { "${s.id}  ${s.summary}" }
+
+priv fn list(all: [complete_blood_work.kit.Spec], group: str) -> str {
+    let out: Vec<str> = []
+    for g in complete_blood_work.kit.GROUPS {
+        if !group.is_empty() && g.key() != group { continue }
+        let any = false
+        for s in all {
+            if s.group != g || s.opens.is_some() { continue }
+            if !any { out.push("${g.key()}:") }
+            any = true
+            out.push("  ${entry(s)}")
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+/// Up to 15 matches. People and agents rarely phrase it the way a tool is named, so when not every
+/// word fits, any word may.
+pub fn found(all: [complete_blood_work.kit.Spec], query: str) -> str {
+    let out: Vec<str> = []
+    for i in complete_blood_work.kit.search(all, query) { if all[i].opens.is_none() && out.len() < 15 { out.push(entry(all[i])) } }
+    if out.is_empty() {
+        for word in std.text.split_whitespace(query) {
+            if word.len() < 3 { continue }
+            for i in complete_blood_work.kit.search(all, word) {
+                let line = entry(all[i])
+                if all[i].opens.is_none() && out.len() < 15 && !out.contains(line) { out.push(line) }
+            }
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn kind_words(f: complete_blood_work.kit.Field) -> str {
+    match f.kind {
+        .Line => "text"
+        .Area => "text, any length"
+        .Secret => "text, kept private"
+        .Number => "number"
+        .Choice => "one of: ${std.text.join(f.choices, ", ")}"
+        .Switch => "yes or no"
+        .File => if f.takes.is_empty() { "path of a file" } else { "path of a file (${f.takes})" }
+        .Files => if f.takes.is_empty() { "paths of files" } else { "paths of files (${f.takes})" }
+        .Folder => "path of a folder"
+    }
+}
+
+pub fn show(s: complete_blood_work.kit.Spec) -> str {
+    let out = "${s.id}: ${s.name}. ${s.summary}"
+    if s.fields.is_empty() { out.push("\nNeeds nothing.") } else { out.push("\nSettings:") }
+    for f in s.fields {
+        out.push("\n  ${f.key}: ${f.label}. ${kind_words(f)}")
+        if !f.hint.is_empty() { out.push(". ${f.hint}") }
+        if !f.start.is_empty() { out.push(". Starts as ${f.start}") } else if f.optional { out.push(". Optional") } else { out.push(". Required") }
+    }
+    out
+}
+
+priv fn run_command(s: complete_blood_work.kit.Spec, rest: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit } {
+    let given: Vec<(str, str)> = []
+    let loose: Vec<str> = []
+    let json = false
+    let i: u64 = 0
+    while i < rest.len() {
+        let word = rest[i].clone()
+        i += 1
+        if word == "--json" { json = true; continue }
+        if word == "--help" { say(show(s)); return 0 }
+        if !word.starts_with("--") || word.len() == 2 { loose.push(word); continue }
+        let key = word[2..].clone()
+        let value: Option<str> = .None
+        let parts = std.text.split(key, "=")
+        if parts.len() > 1 {
+            value = .Some(std.text.join(parts[1..].to_vec(), "="))
+            key = parts[0].clone()
+        }
+        if value.is_none() && is_switch(s, key) { value = .Some("yes") }
+        if value.is_none() {
+            if i >= rest.len() { complain("--$key needs a value."); return 2 }
+            value = .Some(rest[i].clone())
+            i += 1
+        }
+        if value is .Some(v) { add(mut given, s, key, v) }
+    }
+    if !loose.is_empty() {
+        let .Some(f) = first_open(s, given) else { complain("${s.name} does not take \"${loose[0]}\". See: cbw show ${s.id}"); return 2 }
+        let many = f.kind == .Files
+        let text = std.text.join(loose, if many { "\n" } else { " " })
+        given.push((f.key.clone(), if text == "-" { read_input() } else { text }))
+    }
+    let done = try complete_blood_work.registry.run(s, whole_paths(s, given))
+    match done {
+        .Ok(o) => { say(if json { std.json.encode(o) } else { with_note(o) }); 0 }
+        .Err(e) => {
+            if json { say(std.json.encode(Failed { error: e.message.clone(), field: e.field.clone() })) } else { complain(e.message) }
+            1
+        }
+    }
+}
+
+priv fn with_note(o: complete_blood_work.kit.Out) -> str { if o.note.is_empty() { o.plain() } else { "${o.plain()}\n(${o.note})" } }
+
+priv fn is_switch(s: complete_blood_work.kit.Spec, key: str) -> bool {
+    for f in s.fields { if f.key == key { return f.kind == .Switch } }
+    false
+}
+
+/// Several files are given one --files at a time.
+priv fn add(mut given: Vec<(str, str)>, s: complete_blood_work.kit.Spec, key: str, value: str) {
+    for f in s.fields {
+        if f.key != key || f.kind != .Files { continue }
+        for i in 0..given.len() {
+            if given[i].0 == key { given[i].1 = "${given[i].1}\n$value"; return }
+        }
+    }
+    given.push((key.clone(), value.clone()))
+}
+
+/// Where words without a setting's name go: the first thing the tool needs that was not given.
+priv fn first_open(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> Option<complete_blood_work.kit.Field> {
+    for f in s.fields {
+        if f.kind == .Choice || f.kind == .Switch || f.kind == .Folder { continue }
+        let taken = false
+        for g in given { if g.0 == f.key { taken = true } }
+        if !taken { return .Some(f.clone()) }
+    }
+    .None
+}
+
+/// Tools get whole paths, whatever folder the command was given in.
+pub fn whole_paths(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> Vec<(str, str)> needs { std.sys.Host } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let here = std.sys.Env.var("PWD") ?? home.clone()
+    let out: Vec<(str, str)> = []
+    for g in given {
+        let value = g.1.clone()
+        for f in s.fields {
+            if f.key != g.0 || !(f.kind == .File || f.kind == .Files || f.kind == .Folder) { continue }
+            let paths = [whole(p, home, here) for p in std.text.split(g.1, "\n") if !p.is_empty()]
+            value = std.text.join(paths, "\n")
+        }
+        out.push((g.0.clone(), value))
+    }
+    out
+}
+
+priv fn whole(path: str, home: str, here: str) -> str {
+    if path.starts_with("/") { path.clone() }
+    else if path == "~" { home.clone() }
+    else if path.starts_with("~/") { "$home/${path[2..]}" }
+    else { "$here/$path" }
+}
+
+priv fn run_json(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit } {
+    let _ = try complete_blood_work.native.kit("helper", "{}")
+    let asked = try std.json.decode<Request>(read_input())
+    let .Ok(r) = asked else { say(std.json.encode(Failed { error: "That request could not be read." })); return 0 }
+    let .Some(i) = complete_blood_work.registry.find(all, r.tool) else { say(std.json.encode(Failed { error: "This tool is missing." })); return 0 }
+    match try complete_blood_work.registry.run(all[i], entries(r.args)) {
+        .Ok(o) => say(std.json.encode(o))
+        .Err(e) => say(std.json.encode(Failed { error: e.message.clone(), field: e.field.clone() }))
+    }
+    0
+}
+
+// Hundreds of tools would fill an agent's memory, so it gets three: look, read, use.
+
+@derive(std.Json)
+priv struct Find { query: str = "", category: str = "" }
+@derive(std.Json)
+priv struct Describe { tool: str }
+
+priv fn text_of(v: std.json.Value) -> str {
+    match v {
+        .Str { value } => value.clone()
+        .Bool { value } => if value { "yes" } else { "no" }
+        .Null => ""
+        .List { items } => {
+            let parts: Vec<str> = []
+            for i in 0..items.len() { parts.push(text_of(items[i])) }
+            std.text.join(parts, "\n")
+        }
+        _ => v.encode()
+    }
+}
+
+/// An object's settings as the text that `kit.prepare` checks.
+priv fn entries(v: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if v is .Object { keys, values } { for i in 0..keys.len() { out.push((keys[i].clone(), text_of(values[i]))) } }
+    out
+}
+
+@derive(std.Json)
+priv struct Use { tool: str, settings: std.json.Value = .Null }
+
+priv fn call(all: [complete_blood_work.kit.Spec], name: str, raw: str) -> mcp.Tool.Result needs { std.sys.Host, complete_blood_work.native.Kit } {
+    match name {
+        "find_tools" => {
+            let .Ok(q) = try std.json.decode<Find>(raw) else { return mcp.Tool.Result.error("Give a query, a category, or both.") }
+            let text = if q.query.is_empty() { list(all, q.category) } else { found(all, q.query) }
+            mcp.Tool.Result.text(if text.is_empty() { "No tool matches that. Try fewer or simpler words." } else { text })
+        }
+        "describe_tool" => {
+            let .Ok(q) = try std.json.decode<Describe>(raw) else { return mcp.Tool.Result.error("Give the tool's name.") }
+            match complete_blood_work.registry.find(all, q.tool) {
+                .Some(i) => mcp.Tool.Result.text(show(all[i]))
+                .None => mcp.Tool.Result.error(unknown(all, q.tool))
+            }
+        }
+        "run_tool" => {
+            let .Ok(q) = try std.json.decode<Use>(raw) else { return mcp.Tool.Result.error("Give the tool's name, and its settings as an object.") }
+            let .Some(i) = complete_blood_work.registry.find(all, q.tool) else { return mcp.Tool.Result.error(unknown(all, q.tool)) }
+            match try complete_blood_work.registry.run(all[i], whole_paths(all[i], entries(q.settings))) {
+                .Ok(o) => mcp.Tool.Result.text(with_note(o))
+                .Err(e) => mcp.Tool.Result.error("${e.message}\n\n${show(all[i])}")
+            }
+        }
+        _ => mcp.Tool.Result.error("There is no such tool.")
+    }
+}
+
+priv fn about(name: str, words: str, schema: str, reads: bool) -> mcp.Tool fails { mcp.Error } {
+    mcp.Tool.new(name.clone(), words.clone(), mcp.Schema.parse(schema)?).with_annotations(mcp.Tool.Annotations {
+        read_only_hint: .Some(reads), destructive_hint: .Some(false), open_world_hint: .Some(false)
+    })
+}
+
+priv fn serve(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit } {
+    let groups = std.text.join([g.key() for g in complete_blood_work.kit.GROUPS], ", ")
+    try {
+        let tools: Vec<mcp.Tool> = [
+            about("find_tools", "Search ${usable(all)} small tools that run on this Mac: pictures, PDF, video, sound, text, CSV and JSON, code, design, files, calculators, invoices, privacy. Everything stays on the Mac. Start here.",
+                "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"What you want to do, in a few words\"},\"category\":{\"type\":\"string\",\"description\":\"List a whole category: $groups\"}}}", true)?,
+            about("describe_tool", "Show what a tool does and the settings it takes. Read this before using a tool for the first time.",
+                "{\"type\":\"object\",\"properties\":{\"tool\":{\"type\":\"string\"}},\"required\":[\"tool\"]}", true)?,
+            about("run_tool", "Use a tool. Files it makes are always new, next to the original; originals are never changed. Give file paths in full.",
+                "{\"type\":\"object\",\"properties\":{\"tool\":{\"type\":\"string\"},\"settings\":{\"type\":\"object\",\"description\":\"The settings from describe_tool, by name\"}},\"required\":[\"tool\"]}", false)?,
+        ]
+        let session = mcp.Session.new(mcp.Session.Config.new("complete-blood-work", VERSION.clone()), mcp.Catalog.new(tools: tools)?)?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            match move event {
+                .CallTool(asked) => {
+                    let out = call(all, asked.name, asked.arguments_raw)
+                    let _ = session.reply_tool(asked.id, move out)
+                }
+                _ => ()
+            }
+        }
+        0
+    } catch {
+        mcp.Error { message, .. } => { complain(message); 1 }
+        mcp.stdio.Error { message, .. } => { complain(message); 1 }
+    }
+}

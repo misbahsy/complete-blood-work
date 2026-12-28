@@ -1,0 +1,68 @@
+/// Every tool there is, and the one place that runs them.
+namespace complete_blood_work.registry
+
+pub fn all() -> Vec<complete_blood_work.kit.Spec> {
+    let out = studios()
+    for s in complete_blood_work.tools.images.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.pdf.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.video.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.audio.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.text.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.data.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.code.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.design.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.files.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.numbers.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.everyday.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.money.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.social.specs() { out.push(s.clone()) }
+    for s in complete_blood_work.tools.privacy.specs() { out.push(s.clone()) }
+    out
+}
+
+/// The tools with a page of their own in the window.
+priv fn studios() -> Vec<complete_blood_work.kit.Spec> {
+    [
+        studio("screenshot-studio", "Screenshot studio", .Images, "camera.viewfinder", .Screenshot, "Take a picture of your screen and add arrows, text or blur", "snip capture print screen annotate markup"),
+        studio("copy-text-from-screen", "Copy text from screen", .Text, "text.viewfinder", .CopyText, "Copy words you can see on screen, even inside a picture or video", "ocr scan recognize extract"),
+        studio("recording-studio", "Recording studio", .Video, "record.circle", .ScreenRecorder, "Record your screen with smooth zooms, a webcam and captions", "screen recorder capture demo tutorial webcam"),
+        studio("image-studio", "Image studio", .Images, "photo", .Images, "Make many pictures smaller, resize them or change their type", "batch compress convert resize heic background"),
+        studio("pdf-studio", "PDF studio", .Pdf, "doc.richtext", .Pdf, "Join, reorder, split, sign and protect PDF files", "merge combine compress signature split password"),
+        studio("keep-awake", "Keep awake", .Everyday, "cup.and.saucer.fill", .KeepAwake, "Stop your Mac from going to sleep for a while", "caffeine sleep timer insomnia display"),
+        studio("password-maker", "Password maker", .Privacy, "key.fill", .Passwords, "Make a strong new password that is hard to guess", "generator random secure login"),
+        studio("qr-code-maker", "QR code maker", .Everyday, "qrcode", .QrCode, "Turn a link or some text into a code that phones can scan", "barcode share url"),
+        studio("unit-converter", "Unit converter", .Numbers, "ruler.fill", .Units, "Change between units, like miles and kilometers", "measure length weight temperature"),
+    ]
+}
+
+priv fn studio(id: str, name: str, group: complete_blood_work.kit.Group, icon: str, opens: complete_blood_work.catalog.ToolId, summary: str, keywords: str) -> complete_blood_work.kit.Spec {
+    complete_blood_work.kit.Spec { id: id.clone(), name: name.clone(), group, icon: icon.clone(), summary: summary.clone(), keywords: keywords.clone(), opens: .Some(opens) }
+}
+
+pub fn find(all: [complete_blood_work.kit.Spec], id: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Checks the answers, then does the work.
+pub fn run(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    if s.opens.is_some() { fail complete_blood_work.kit.problem("${s.name} works in its own window. Open Complete Blood Work to use it.") }
+    let a = complete_blood_work.kit.prepare(s, given)?
+    let id = if s.of.is_empty() { s.id.clone() } else { s.of.clone() }
+    match s.made_in ?? s.group {
+        .Images => complete_blood_work.tools.images.run(id, a)?
+        .Pdf => complete_blood_work.tools.pdf.run(id, a)?
+        .Video => complete_blood_work.tools.video.run(id, a)?
+        .Audio => complete_blood_work.tools.audio.run(id, a)?
+        .Text => complete_blood_work.tools.text.run(id, a)?
+        .Data => complete_blood_work.tools.data.run(id, a)?
+        .Code => complete_blood_work.tools.code.run(id, a)?
+        .Design => complete_blood_work.tools.design.run(id, a)?
+        .Files => complete_blood_work.tools.files.run(id, a)?
+        .Numbers => complete_blood_work.tools.numbers.run(id, a)?
+        .Everyday => complete_blood_work.tools.everyday.run(id, a)?
+        .Money => complete_blood_work.tools.money.run(id, a)?
+        .Social => complete_blood_work.tools.social.run(id, a)?
+        .Privacy => complete_blood_work.tools.privacy.run(id, a)?
+    }
+}

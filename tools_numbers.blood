@@ -1,0 +1,53 @@
+namespace complete_blood_work.tools.numbers
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    [
+        complete_blood_work.kit.Spec {
+            id: "tip", name: "Tip calculator", group: .Numbers, icon: "fork.knife"
+            summary: "Work out the tip and what each person pays", keywords: "restaurant bill split share gratuity"
+            fields: [
+                complete_blood_work.kit.number("bill", "Bill", "50")
+                complete_blood_work.kit.number("percent", "Tip percent", "18")
+                complete_blood_work.kit.number("people", "People", "2")
+            ]
+        }
+        complete_blood_work.kit.Spec {
+            id: "dice", name: "Roll dice", group: .Numbers, icon: "dice.fill"
+            summary: "Roll one or more dice", keywords: "random game d6 d20", go: "Roll"
+            fields: [complete_blood_work.kit.number("count", "Dice", "2"), complete_blood_work.kit.number("sides", "Sides", "6")]
+        }
+    ]
+}
+
+pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    match id {
+        "tip" => tip(a)?
+        "dice" => dice(a)?
+        _ => fail complete_blood_work.kit.problem("This tool is missing.")
+    }
+}
+
+priv fn tip(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let people = a.whole("people", 1, 1000)?
+    let extra = a.num("bill") * a.num("percent") / 100.0
+    let total = a.num("bill") + extra
+    let out = complete_blood_work.kit.answer("${complete_blood_work.kit.money(total / people.to_f64())} each")
+    out.row("Tip", complete_blood_work.kit.money(extra))
+    out.row("Total", complete_blood_work.kit.money(total))
+    out
+}
+
+priv fn dice(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let count = a.whole("count", 1, 100)?
+    let sides = a.whole("sides", 2, 1000)?
+    let total: u64 = 0
+    let rolls: Vec<str> = []
+    for _i in 0..count {
+        let .Ok(n) = try std.rand.below(std.rand.Bound(sides.to_u64())) else { fail complete_blood_work.kit.problem("macOS could not make a random number. Please try again.") }
+        total += n + 1
+        rolls.push("${n + 1}")
+    }
+    let out = complete_blood_work.kit.answer("$total")
+    if count > 1 { out.row("Dice", std.text.join(rolls, " + ")) }
+    out
+}

@@ -1,0 +1,27 @@
+namespace complete_blood_work.tools.files
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    [
+        complete_blood_work.kit.Spec {
+            id: "zip-files", name: "Make a ZIP", group: .Files, icon: "doc.zipper"
+            summary: "Pack files and folders into one file that is easy to send", keywords: "compress archive bundle email", go: "Make the ZIP"
+            fields: [complete_blood_work.kit.files("files", "Files and folders"), complete_blood_work.kit.line("name", "Name", "Archive")]
+        }
+    ]
+}
+
+@derive(std.Json)
+priv struct ZipJob { files: Vec<str>, name: str }
+@derive(std.Json)
+priv struct Made { files: Vec<str> }
+
+pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    match id {
+        "zip-files" => {
+            let reply = complete_blood_work.native.kit("files.zip", std.json.encode(ZipJob { files: a.files("files"), name: a.get("name") }))?
+            let .Ok(made) = try std.json.decode<Made>(reply) else { fail complete_blood_work.kit.problem("The ZIP could not be made.") }
+            complete_blood_work.kit.Out { files: made.files }
+        }
+        _ => fail complete_blood_work.kit.problem("This tool is missing.")
+    }
+}

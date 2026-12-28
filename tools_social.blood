@@ -1,0 +1,9 @@
+namespace complete_blood_work.tools.social
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+
+pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    match id {
+        _ => fail complete_blood_work.kit.problem("This tool is missing.")
+    }
+}

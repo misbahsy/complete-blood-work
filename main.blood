@@ -125,7 +125,10 @@ priv fn render_wanted(jobs: [complete_blood_work.app.ShotJob]) -> bool {
 priv const QR_SCALE: u64 = 12
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.MacUnsafeHost, complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio, complete_blood_work.native.Captions, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
+    provide { ui.WindowHost, ui.MacUnsafeHost, complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio, complete_blood_work.native.Captions, complete_blood_work.native.Kit, complete_blood_work.native.Task, complete_blood_work.native.Box, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
+        // With words after its name it is the command line tool, and shows no window.
+        let words = std.os.args()
+        if !words.is_empty() && !words[0].starts_with("-psn") { return complete_blood_work.cli.main(words) }
         let file = complete_blood_work.settings.path(std.sys.Env.var("HOME") ?? "")
         let s = complete_blood_work.app.State.new(complete_blood_work.settings.load(file))
         s.visible = true

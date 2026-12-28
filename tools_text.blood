@@ -1,0 +1,21 @@
+namespace complete_blood_work.tools.text
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let cases = complete_blood_work.kit.Spec {
+        id: "change-case", name: "Change case", group: .Text, icon: "textformat"
+        summary: "Switch text between capitals, small letters and titles", keywords: "uppercase lowercase capitalize"
+        fields: [complete_blood_work.kit.area("text", "Text"), complete_blood_work.kit.choice("to", "Change to", ["UPPERCASE", "lowercase"])]
+    }
+    [
+        cases.clone()
+        cases.variant("uppercase", "UPPERCASE", "Turn every letter into a capital", [("to", "UPPERCASE")])
+        cases.variant("lowercase", "lowercase", "Turn every letter into a small one", [("to", "lowercase")])
+    ]
+}
+
+pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    match id {
+        "change-case" => complete_blood_work.kit.text(if a.get("to") == "UPPERCASE" { std.text.upper(a.get("text")) } else { std.text.lower(a.get("text")) })
+        _ => fail complete_blood_work.kit.problem("This tool is missing.")
+    }
+}
