@@ -969,6 +969,9 @@ priv struct Saved { files: Vec<str> = [], skipped: u64 = 0 }
 /// The Mac's PDF encryption reads no more than the first 32 bytes of a password.
 priv fn short_enough(p: str, field: str) -> () fails { complete_blood_work.kit.Problem } {
     if p.len() > 32 { fail complete_blood_work.kit.wrong(field, "Use a password of at most 32 letters.") }
+    for c in p.chars() {
+        if c < ' ' || c > '~' { fail complete_blood_work.kit.wrong(field, "A PDF password can only use plain English letters, digits and signs.") }
+    }
 }
 
 priv fn twice(a: complete_blood_work.kit.Args, key: str) -> str fails { complete_blood_work.kit.Problem } {
@@ -1059,9 +1062,9 @@ priv fn redact(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out n
         out.row(words[i], "$n on the pages")
         if n == 0 { missing.push(words[i].clone()) }
     }
-    if r.elsewhere > 0 { out.row("In notes, bookmarks or details", "${r.elsewhere}") }
+    if r.elsewhere > 0 { out.row("In notes, bookmarks, details or attachments", "${r.elsewhere}") }
     let note = if r.pages.is_empty() { "" } else { "${if r.pages.len() == 1 { "Page" } else { "Pages" }} ${std.text.join(["$p" for p in r.pages], ", ")} became ${if r.pages.len() == 1 { "a picture" } else { "pictures" }}, so text there can no longer be selected. " }
-    note.push("Hidden details and attached files were removed. Words inside pictures or scans are not found, so look through the result.")
+    note.push("Notes, hidden details and attached files were removed, form answers are now fixed text, and only web and page links were kept. Words inside pictures, scans or drawn shapes, or in fonts that hide their letters, are not found, so look through the result.")
     if !missing.is_empty() { note.push(" Not seen on any page: ${std.text.join(missing, ", ")}.") }
     out.noted(note)
 }

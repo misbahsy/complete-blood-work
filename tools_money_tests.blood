@@ -1,0 +1,71 @@
+namespace complete_blood_work.tools.money
+
+// Expected values come from python3's Decimal with ROUND_HALF_UP.
+
+priv fn lines_of(id: str, text: str) -> Vec<Line> {
+    let .Ok(lines) = try read_lines(id, text, "$", 8000) else { assert false; return [] }
+    lines
+}
+
+priv fn refused(id: str, text: str) -> str {
+    match try read_lines(id, text, "$", 8000) { .Ok(_) => "accepted", .Err(e) => e.message.clone() }
+}
+
+test "line amounts and totals are exact to the cent" {
+    let lines = lines_of("invoice", "a, 3, 19.99\nb, 0.333, 100.00\nc, 2.5, 0.01\nd, 1.005, 1.00\n\ne, 7, \"1,234.57\"\nf, -2, $14.00\ng, 12.125, 8.80")
+    let cents: Vec<i64> = [l.cents for l in lines]
+    // 1.005 x 1.00 is 1.01: with binary fractions it would come out as 1.00.
+    let expected: Vec<i64> = [5997, 3330, 3, 101, 864199, -2800, 10670]
+    assert cents == expected
+    let t = totals(lines, 7500, 8875)
+    assert t.subtotal == 881500 && t.discount == 66113 && t.tax == 72366 && t.total == 887753
+}
+
+test "percentages do not overflow and round halves away from zero" {
+    assert percent_of(999999999999999, 8875) == 88750000000000
+    assert percent_of(-12345, 8875) == -1096
+    assert percent_of(200, 250) == 1 && percent_of(-200, 250) == -1
+    assert percent_of(100000000000000000, 100000) == 100000000000000000
+    assert percent_of(1, 50000) == 1
+}
+
+test "money is written with two decimals, groups and a sign" {
+    assert cash(123450, "$") == "$1,234.50" && cash(-5, "€") == "-€0.05" && cash(100000000, "CHF") == "CHF 1,000,000.00"
+    assert cash(0, "") == "0.00" && cash(1200, "kr") == "kr 12.00"
+}
+
+test "numbers that could be read two ways are refused" {
+    assert scaled("1,234.5", 2) == .Some(123450) && scaled("-.5", 2) == .Some(-50) && scaled("2.500", 2) == .Some(250)
+    assert scaled("1,5", 2) == .None && scaled("12,34", 2) == .None && scaled("1.234", 2) == .None
+    assert scaled("", 2) == .None && scaled("-", 2) == .None && scaled("1e3", 2) == .None && scaled("12 0", 2) == .None
+}
+
+test "hours can be written as decimals or as a clock" {
+    let lines = lines_of("timesheet-to-invoice", "a, 0:45\nb, 1:20, 72.50\nc, 0:01, 0.01\nd, 10:59, 99.99")
+    let cents: Vec<i64> = [l.cents for l in lines]
+    let expected: Vec<i64> = [6000, 9667, 0, 109822]
+    assert cents == expected
+    assert hours(lines) == "13:05"
+    assert hours(lines_of("timesheet-to-invoice", "a, 2.5\nb, 0:45")) == "3.25"
+    assert refused("timesheet-to-invoice", "a, 1:75").contains("Line 1")
+}
+
+test "commas inside quotes stay in the description, and bad lines are named" {
+    let quoted: Vec<str> = ["Design, logo and \"mark\"", "2", "40"]
+    assert parts("\"Design, logo and \"\"mark\"\"\", 2, 40") == quoted
+    let ruler: Vec<str> = ["12\" ruler", "1", "2"]
+    assert parts("12\" ruler, 1, 2") == ruler
+    let tabbed: Vec<str> = ["Boards, oak", "3", "1,200.00"]
+    assert parts("Boards, oak\t3\t1,200.00") == tabbed
+    assert refused("invoice", "ok, 1, 2\nDesign, logo, 2, 40").contains("Line 2")
+    assert refused("invoice", "a, two, 4").contains("not a quantity")
+    assert refused("invoice", "a, 1, abc").contains("not a price")
+    assert refused("invoice", ", 1, 2").contains("description is missing")
+    assert refused("invoice", "  \n ").contains("at least one")
+    assert refused("invoice", "a, 9999999, 2").contains("not a quantity")
+}
+
+test "each of the ten documents has a sample that reads" {
+    assert specs().len() == 10
+    for k in kinds() { assert lines_of(k.id, k.items).len() > 0 }
+}

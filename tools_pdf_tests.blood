@@ -1,0 +1,242 @@
+namespace complete_blood_work.tools.pdf
+
+// The files here are written by hand, and results are read back with poppler where it is installed.
+// Redaction, offline HTML, attachments and odd sizes are in native/kit_pdf_mac_tests.m.
+
+priv fn pages(text: str, count: u64) -> Vec<u64> {
+    match try parse_pages(text, count) { .Ok(p) => p, .Err(_) => [] }
+}
+
+priv fn refused(text: str, count: u64) -> str {
+    match try parse_pages(text, count) { .Ok(_) => "accepted", .Err(e) => e.message.clone() }
+}
+
+test "pages are counted from 1 and written in many ways" {
+    let a: Vec<u64> = [1, 2, 3, 8]
+    assert pages("2-4, 9", 10) == a && pages("2 - 4;9", 10) == a && pages("2\u{2013}4 9", 10) == a
+    let b: Vec<u64> = [0, 2, 4]
+    assert pages("odd", 5) == b
+    let c: Vec<u64> = [1, 3]
+    assert pages("even", 5) == c
+    let d: Vec<u64> = [3, 4]
+    assert pages("4-", 5) == d && pages("4-last", 5) == d
+    let e: Vec<u64> = [2, 1, 0]
+    assert pages("3-1", 5) == e && pages("-3", 5).len() == 3
+    assert pages("", 3).len() == 3 && pages("all", 3).len() == 3
+}
+
+test "page numbers that cannot be right say why" {
+    assert refused("0", 5).contains("counted from 1")
+    assert refused("6", 5).contains("no page 6")
+    assert refused("1-9", 5).contains("no page 9")
+    assert refused("x", 5).contains("not a page number")
+    assert refused("-", 5).contains("not a page number")
+    assert refused("1-2-3", 5).contains("not a page number")
+    assert refused("2", 1).contains("1 page.")
+    assert refused("even", 1).contains("no pages")
+}
+
+test "a folded booklet reads in order" {
+    let eight: Vec<(i64, i64)> = [(7, 0), (1, 6), (5, 2), (3, 4)]
+    assert booklet_order(8) == eight
+    let five: Vec<(i64, i64)> = [(-1, 0), (1, -1), (-1, 2), (3, 4)]
+    assert booklet_order(5) == five
+}
+
+test "scans weave front to back, and sheets hold pages left to right" {
+    let w = woven(3, 2, true)
+    let order: Vec<(u64, u64)> = [(x[0], x[1]) for x in w]
+    let expected: Vec<(u64, u64)> = [(0, 0), (1, 1), (0, 1), (1, 0), (0, 2)]
+    assert order == expected
+    let sheets = grid_sheets(5, 4, (595.0, 842.0), false)
+    assert sheets.len() == 2 && sheets[1].cells.len() == 1
+    assert sheets[0].cells[1][1] > sheets[0].cells[0][1] && sheets[0].cells[2][2] < sheets[0].cells[0][2]
+    assert grid_sheets(2, 2, (595.0, 842.0), false)[0].w == 842.0 && grid_sheets(2, 2, (595.0, 842.0), true)[0].w == 595.0
+}
+
+test "text helpers" {
+    assert stem("/a/b.c/report.final.pdf") == "report.final" && stem("/a/.hidden") == ".hidden"
+    assert paper_name(841.9, 595.3) == "A4" && paper_name(612.0, 792.0) == "US Letter" && paper_name(100.0, 100.0) == "custom"
+    let c = counts("Zwei Wörter\nhier")
+    assert c.0 == 3 && c.1 == 15 && c.2 == 14
+    let p: Vec<str> = ["The first paragraph runs over two lines of the page.", "Then another one."]
+    assert paragraphs("The first paragraph runs over\ntwo lines of the page.\n\nThen another one.") == p
+}
+
+// --- Whole files ---
+
+/// A small PDF written by hand: three pages (the second turned), a link from page 1 to page 3,
+/// a bookmark, a comment, a title, and `secret` in the text of page 2 and in all of those.
+priv fn fixture(secret: str) -> str {
+    let objects: Vec<str> = [
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R >>"
+        "<< /Type /Pages /Count 3 /Kids [6 0 R 7 0 R 8 0 R] >>"
+        "<< /Type /Outlines /First 4 0 R /Last 4 0 R /Count 1 >>"
+        "<< /Title (The $secret chapter) /Parent 3 0 R /Dest [7 0 R /Fit] >>"
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 9 0 R /Annots [12 0 R] >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 /Resources << /Font << /F1 5 0 R >> >> /Contents 10 0 R /Annots [13 0 R] >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 11 0 R >>"
+        content("Opening page")
+        content("The code name is $secret today")
+        content("Closing page")
+        "<< /Type /Annot /Subtype /Link /Rect [72 600 200 620] /Dest [8 0 R /Fit] >>"
+        "<< /Type /Annot /Subtype /Text /Rect [400 700 420 720] /Contents (About $secret) >>"
+        "<< /Title (Plan $secret) >>"
+    ]
+    let out = "%PDF-1.6\n"
+    let offsets: Vec<u64> = []
+    for i in 0..objects.len() {
+        offsets.push(out.len())
+        out.push("${i + 1} 0 obj\n${objects[i]}\nendobj\n")
+    }
+    let table = out.len()
+    out.push("xref\n0 ${objects.len() + 1}\n0000000000 65535 f \n")
+    for at in offsets {
+        let n = "$at"
+        while n.len() < 10 { n = "0$n" }
+        out.push("$n 00000 n \n")
+    }
+    out.push("trailer\n<< /Size ${objects.len() + 1} /Root 1 0 R /Info 14 0 R >>\nstartxref\n$table\n%%EOF\n")
+    out
+}
+
+priv fn content(words: str) -> str {
+    let stream = "BT /F1 24 Tf 72 720 Td ($words) Tj ET"
+    "<< /Length ${stream.len()} >>\nstream\n$stream\nendstream"
+}
+
+priv fn call(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } {
+    let all = complete_blood_work.registry.all()
+    let .Some(i) = complete_blood_work.registry.find(all, id) else { assert false; return complete_blood_work.kit.answer("") }
+    match try complete_blood_work.registry.run(all[i], given) {
+        .Ok(o) => o
+        .Err(e) => complete_blood_work.kit.answer("error: ${e.message}")
+    }
+}
+
+/// What another program reads in the file. Falls back to our own reader where poppler is missing.
+priv fn read_back(path: str) -> str needs { std.sys.Host, complete_blood_work.native.Kit } {
+    let tool = "/opt/homebrew/bin/pdftotext"
+    if (try std.sys.Fs.exists(tool)).ok() ?? false {
+        let cmd = std.sys.command(tool)
+        std.sys.arg(mut cmd, path)
+        std.sys.arg(mut cmd, "-")
+        match try std.sys.Process.run_status(cmd) { .Ok(o) => return o.stdout.clone(), .Err(_) => return "unreadable" }
+    }
+    call("pdf-to-text", [("file", path.clone())]).text.clone()
+}
+
+priv fn holds(path: str, word: str) -> bool needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read(path) else { assert false; return true }
+    std.text.from_utf8_lossy(bytes).contains(word)
+}
+
+priv fn made(o: complete_blood_work.kit.Out) -> str { o.files.get_cloned(0) ?? o.answer.clone() }
+
+test "merging, choosing and turning keep the text and leave the original alone" {
+    provide { std.sys.Host, complete_blood_work.native.Kit } {
+        let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-pdf") else { assert false; return }
+        let path = "${tmp.path()}/in.pdf"
+        let .Ok(_) = try std.sys.write_text(path, fixture("Zebrafish")) else { assert false; return }
+
+        let merged = made(call("merge-pdf", [("files", "$path\n$path")]))
+        assert merged.ends_with("in merged.pdf")
+        assert std.text.split(read_back(merged), "Closing page").len() == 3
+
+        let picked = read_back(made(call("extract-pdf-pages", [("file", path.clone()), ("pages", "3, 1")])))
+        assert std.text.split(picked, "Closing page")[0].trim().is_empty() && picked.contains("Opening page")
+        assert !picked.contains("code name")
+
+        let split = call("split-pdf", [("file", path.clone()), ("ranges", "1, 2-")])
+        assert split.files.len() == 2 && read_back(split.files[1]).contains("Closing page")
+
+        let turned = made(call("rotate-pdf", [("file", path.clone())]))
+        let sizes = call("pdf-page-sizes", [("file", turned.clone())])
+        assert sizes.rows[0].value.contains("landscape") && sizes.rows[1].value.contains("portrait")
+
+        assert call("delete-pdf-pages", [("file", path.clone()), ("pages", "all")]).answer.contains("every page")
+        assert call("extract-pdf-pages", [("file", path.clone()), ("pages", "4")]).answer.contains("no page 4")
+        // The same result again gets a new name rather than replacing the first.
+        assert made(call("merge-pdf", [("files", "$path\n$path")])).ends_with("in merged 2.pdf")
+        assert holds(path, "(The code name is Zebrafish today)")
+        let .Ok(_) = try std.r#test.TempDir.close(move tmp) else { return }
+    }
+}
+
+test "redacted words cannot be read back from the file in any way" {
+    provide { std.sys.Host, complete_blood_work.native.Kit } {
+        let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-redact") else { assert false; return }
+        let path = "${tmp.path()}/secret.pdf"
+        let .Ok(_) = try std.sys.write_text(path, fixture("Zebrafish")) else { assert false; return }
+        assert read_back(path).contains("Zebrafish") && holds(path, "Zebrafish")
+
+        let out = call("redact-pdf", [("file", path.clone()), ("words", "zebrafish")])
+        let clean = made(out)
+        assert clean.ends_with("secret redacted.pdf")
+        // Text as PDFKit reads it, as poppler reads it, and the bytes themselves.
+        let ours = call("pdf-to-text", [("file", clean.clone())])
+        assert ours.text.contains("Opening page") && !std.text.lower(ours.text).contains("zebrafish")
+        let theirs = std.text.lower(read_back(clean))
+        assert theirs.contains("closing page") && !theirs.contains("zebrafish")
+        assert !holds(clean, "Zebrafish") && !holds(clean, "zebrafish") && !holds(clean, "Z\u{0}e\u{0}b\u{0}r\u{0}a")
+        assert out.note.contains("Page 2 became a picture")
+
+        assert call("redact-pdf", [("file", path.clone()), ("words", "nowhere")]).answer.contains("None of those words")
+        assert call("redact-pdf", [("file", path.clone()), ("words", "a")]).answer.contains("too short")
+        let .Ok(_) = try std.r#test.TempDir.close(move tmp) else { return }
+    }
+}
+
+test "a password is needed afterwards, is never guessed, and unlocking removes it" {
+    provide { std.sys.Host, complete_blood_work.native.Kit } {
+        let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-lock") else { assert false; return }
+        let path = "${tmp.path()}/open.pdf"
+        let .Ok(_) = try std.sys.write_text(path, fixture("Zebrafish")) else { assert false; return }
+
+        assert call("protect-pdf", [("file", path.clone()), ("password", "one"), ("again", "two")]).answer.contains("not the same")
+        assert call("protect-pdf", [("file", path.clone()), ("password", "pässwörd"), ("again", "pässwörd")]).answer.contains("plain English")
+        let locked = made(call("protect-pdf", [("file", path.clone()), ("password", "pass word #9"), ("again", "pass word #9")]))
+        assert holds(locked, "/Encrypt") && !holds(locked, "Zebrafish")
+        assert call("merge-pdf", [("files", "$locked\n$path")]).answer.contains("Use Unlock PDF first")
+        assert call("unlock-pdf", [("file", locked.clone()), ("password", "wrong")]).answer.contains("not right")
+        let unlocked = made(call("unlock-pdf", [("file", locked.clone()), ("password", "pass word #9")]))
+        assert !holds(unlocked, "/Encrypt") && read_back(unlocked).contains("Zebrafish")
+
+        let limited = made(call("restrict-pdf", [("file", path.clone()), ("owner", "boss")]))
+        assert call("extract-pdf-pages", [("file", limited.clone())]).answer.contains("limited")
+        assert call("pdf-to-text", [("file", limited.clone())]).answer.contains("locked against copying")
+        assert call("unlock-pdf", [("file", limited.clone()), ("password", "guess")]).answer.contains("not right")
+        assert !holds(made(call("unlock-pdf", [("file", limited.clone()), ("password", "boss")])), "/Encrypt")
+        let .Ok(_) = try std.r#test.TempDir.close(move tmp) else { return }
+    }
+}
+
+test "a damaged or missing file is named, and nothing is left behind" {
+    provide { std.sys.Host, complete_blood_work.native.Kit } {
+        let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-bad") else { assert false; return }
+        let path = "${tmp.path()}/bad.pdf"
+        let .Ok(_) = try std.sys.write_text(path, "not a pdf") else { assert false; return }
+        assert call("reverse-pdf", [("file", path.clone())]).answer.contains("damaged")
+        assert call("reverse-pdf", [("file", "${tmp.path()}/gone.pdf")]).answer.contains("could not be opened")
+        let .Ok(entries) = try std.sys.Fs.list(tmp.path()) else { assert false; return }
+        assert entries.len() == 1
+        let .Ok(_) = try std.r#test.TempDir.close(move tmp) else { return }
+    }
+}
+
+test "an invoice file holds its sums, and text flows over pages" {
+    provide { std.sys.Host, complete_blood_work.native.Kit } {
+        let .Ok(tmp) = try std.r#test.TempDir.with_prefix("cbw-doc") else { assert false; return }
+        let folder = "${tmp.path()}"
+        let out = call("invoice", [("folder", folder.clone()), ("items", "\"Boards, oak\", 3, 19.99"), ("tax", "8.875"), ("number", "T-1"), ("paper", "A4")])
+        assert out.answer == "$65.29"
+        let words = read_back(made(out))
+        assert words.contains("Boards, oak") && words.contains("$59.97") && words.contains("$65.29") && words.contains("Page 1 of 1")
+
+        let long: Vec<str> = ["Line $i of a long text" for i in 1..=200]
+        let read = read_back(made(call("text-to-pdf", [("text", std.text.join(long, "\n")), ("name", "Long"), ("folder", folder.clone()), ("paper", "A4")])))
+        assert read.contains("Line 1 of") && read.contains("Line 200 of")
+        let .Ok(_) = try std.r#test.TempDir.close(move tmp) else { return }
+    }
+}
