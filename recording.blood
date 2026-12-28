@@ -130,6 +130,8 @@ pub struct Edit {
     pub pointer: PointerLook = PointerLook {}
     pub camera: CameraLook = CameraLook {}
     pub sound: Sound = Sound {}
+    pub captions: Vec<Caption> = []
+    pub caption_look: CaptionLook = CaptionLook {}
 }
 
 pub const BACKGROUNDS: [(u32, u32); 8] = [
@@ -192,6 +194,19 @@ pub fn load(move info: Info, move pointer: Pointer, json: str) -> Project fails 
         }
     }
     edit.zooms = zooms
+    let captions: Vec<Caption> = []
+    let after = 0.0
+    for saved in edit.captions {
+        let c = saved.clone()
+        c.from = max64(after, c.from)
+        c.to = min64(end, c.to)
+        if c.to - c.from > 0.001 {
+            after = c.to
+            captions.push(c)
+        }
+    }
+    edit.captions = captions
+    edit.caption_look.size = std.num.min<u64>(edit.caption_look.size, CAPTION_SIZES.len() - 1)
     edit.look.background = std.num.min<u64>(edit.look.background, BACKGROUNDS.len() - 1)
     edit.pointer.click_color = std.num.min<u64>(edit.pointer.click_color, CLICK_COLORS.len() - 1)
     Project { info, pointer, edit }
@@ -503,6 +518,10 @@ priv struct LookJson {
     mic: f32
     system: f32
     cuts: Vec<Vec<f64>>
+    captions: Vec<Caption>
+    caption_size: f32
+    caption_top: bool
+    caption_back: bool
 }
 
 /// What `cbw_studio_set` takes besides the rows.
@@ -512,11 +531,14 @@ pub fn Project.look_json(p: Project, w: u64, h: u64, fps: u64) -> str {
     let cuts: Vec<Vec<f64>> = []
     for s in p.edit.parts { cuts.push([s.from, s.to]) }
     let c = l.crop
+    let words = p.edit.caption_look
+    let captions = if words.show { p.shown_captions() } else { [] }
     std.json.encode(LookJson {
         w, h, fps, back: [a, b], wallpaper: l.wallpaper.clone(), pad: l.padding, corner: l.corners, shadow: l.shadow
         crop: [c.left, c.top, 1.0 - c.left - c.right, 1.0 - c.top - c.bottom]
         click_color: CLICK_COLORS[p.edit.pointer.click_color], mirror_camera: p.edit.camera.mirror
         mic: p.edit.sound.mic, system: p.edit.sound.system, cuts
+        captions, caption_size: CAPTION_SIZES[words.size], caption_top: words.top, caption_back: words.back
     })
 }
 
