@@ -1,5 +1,5 @@
 // The parts every tool shares. Run from the project folder:
-// clang -fobjc-arc -Wall -Wextra -fsanitize=address,undefined -Inative native/kit_mac_tests.m native/kit*_mac.m -framework AppKit -framework PDFKit -framework Quartz -framework AVFoundation -framework ImageIO -framework UniformTypeIdentifiers -framework CoreImage -framework Vision -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework QuartzCore -o build/kit_tests && build/kit_tests
+// clang -fobjc-arc -Wall -Wextra -fsanitize=address,undefined -Inative native/kit_mac_tests.m native/kit*_mac.m -framework AppKit -framework PDFKit -framework Quartz -framework AVFoundation -framework ImageIO -framework UniformTypeIdentifiers -framework CoreImage -framework Vision -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework QuartzCore -framework AudioToolbox -framework Accelerate -framework CoreText -framework Speech -o build/kit_tests && build/kit_tests
 #include "kit_mac.h"
 #include "shell_mac.h"
 #include <arpa/inet.h>
