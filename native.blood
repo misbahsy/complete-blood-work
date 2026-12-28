@@ -187,6 +187,7 @@ pub fn take_pdfs_result() -> str needs { Pdfs } {
 pub extern service Kit {
     fn call(op: [u8], args: [u8]) -> u64 = "cbw_kit_call"
     fn take(mut out: [u8]) -> u64 = "cbw_kit_take"
+    fn offline() -> u32 = "cbw_kit_offline"
 }
 
 @derive(std.Json)

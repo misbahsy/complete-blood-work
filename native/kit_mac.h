@@ -25,6 +25,10 @@ NSString *cbw_kit_place(NSString *temp, NSString *folder, NSString *name, NSStri
 // How far along a slow job is, from 0 to 1.
 void cbw_kit_progress(double done);
 
+// Has macOS refuse this process any internet connection, for good. 0 when it could not, which is normal
+// when an agent already runs this program in a sandbox.
+uint32_t cbw_kit_offline(void);
+
 // From Blood. The reply's length, then the reply.
 uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args, uint64_t args_len);
 uint64_t cbw_kit_take(uint8_t *out, uint64_t cap);

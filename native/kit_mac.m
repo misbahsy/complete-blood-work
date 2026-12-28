@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#include <sandbox.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include "kit_mac.h"
@@ -95,6 +96,19 @@ uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args,
         g_reply = [NSJSONSerialization dataWithJSONObject:answer options:0 error:nil];
         return g_reply.length;
     }
+}
+
+extern int sandbox_check(pid_t pid, const char *operation, int type, ...);
+
+uint32_t cbw_kit_offline(void) {
+    if (sandbox_check(getpid(), NULL, 0)) return 0; // A second sandbox is refused, with a complaint on stderr.
+    char *why = NULL;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    int failed = sandbox_init("no-internet", SANDBOX_NAMED, &why);
+    if (why) sandbox_free_error(why);
+#pragma clang diagnostic pop
+    return !failed;
 }
 
 uint64_t cbw_kit_take(uint8_t *out, uint64_t cap) {
