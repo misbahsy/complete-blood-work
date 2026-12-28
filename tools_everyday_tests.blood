@@ -150,8 +150,6 @@ test "random things stay in range and fair lists keep every name" {
         kept.sort()
         assert std.text.join(kept, "") == "abc"
     }
-    assert color_codes(255, 0, 0) == ("#ff0000", "rgb(255, 0, 0)", "hsl(0, 100%, 50%)")
-    assert color_codes(0, 128, 128).2 == "hsl(180, 100%, 25%)"
 }
 
 priv fn says(id: str, given: [(str, str)]) -> str {

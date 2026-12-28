@@ -18,7 +18,6 @@ pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.
         "random-number" => random_number(a)?
         "dice" => dice(a)?
         "coin-flip" => coin(a)?
-        "random-color" => random_color(a)?
         "random-name" => random_name(a)?
         "pick-winner" => pick_winner(a)?
         "make-teams" => make_teams(a)?
@@ -760,8 +759,6 @@ priv fn chance_specs() -> Vec<complete_blood_work.kit.Spec> {
             [num("count", "Dice", "2"), num("sides", "Sides", "6")])
         maker("coin-flip", "Flip a coin", "centsign.circle", "Heads or tails, once or many times", "toss random decide", "Flip",
             [num("count", "Flips", "1")])
-        maker("random-color", "Random colors", "swatchpalette", "Make random colors with their HEX, RGB and HSL codes", "colour palette", "Make colors",
-            [num("count", "How many", "5")])
         maker("random-name", "Random names", "person.crop.circle.badge.questionmark", "Made-up names and usernames for testing", "fake username people", "Make names",
             [pick("kind", "Make", ["full names", "first names", "usernames"]), num("count", "How many", "10")])
         pick_one.clone()
@@ -830,36 +827,6 @@ priv fn coin(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out nee
     if count == 1 { return say(flips[0]) }
     let out = say("$heads heads, ${count - heads} tails")
     out.text = std.text.join(flips, ", ")
-    out
-}
-
-/// "#rrggbb", "rgb(...)" and "hsl(...)" for one color.
-pub fn color_codes(r: u64, g: u64, b: u64) -> (str, str, str) {
-    let digits = "0123456789abcdef"
-    let hex = "#"
-    for v in [r, g, b] { hex.push(digits[v / 16..v / 16 + 1]); hex.push(digits[v % 16..v % 16 + 1]) }
-    let (x, y, z) = (r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0)
-    let high = std.f64.max(x, std.f64.max(y, z))
-    let low = std.f64.min(x, std.f64.min(y, z))
-    let light = (high + low) / 2.0
-    let gap = high - low
-    let sat = if gap == 0.0 { 0.0 } else { gap / (1.0 - std.f64.abs(2.0 * light - 1.0)) }
-    let hue = if gap == 0.0 { 0.0 }
-        else if high == x { std.f64.rem_euclid((y - z) / gap, 6.0) }
-        else if high == y { (z - x) / gap + 2.0 }
-        else { (x - y) / gap + 4.0 }
-    (hex, "rgb($r, $g, $b)", "hsl(${std.f64.round(hue * 60.0).to_i64() % 360}, ${std.f64.round(sat * 100.0).to_i64()}%, ${std.f64.round(light * 100.0).to_i64()}%)")
-}
-
-priv fn random_color(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
-    let count = a.whole("count", 1, 100)?
-    let out = complete_blood_work.kit.Out {}
-    for _i in 0..count {
-        let n = below(16777216)?
-        let (hex, rgb, hsl) = color_codes(n / 65536, n / 256 % 256, n % 256)
-        out.row(hex, "$rgb  $hsl")
-        out.colors.push(hex)
-    }
     out
 }
 

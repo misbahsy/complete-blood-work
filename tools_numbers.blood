@@ -20,7 +20,7 @@ priv fn compute(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work
         "simplify-ratio" => simplify_ratio(a)?
         "proportion" => proportion(a)?
         "aspect-ratio" => aspect_ratio(a)?
-        "average" | "standard-deviation" => average(id, a)?
+        "average" => average(a)?
         "weighted-average" => weighted_average(a)?
         "prime-number" => prime(a)?
         "gcd-lcm" => gcd_lcm(a)?
@@ -184,8 +184,6 @@ priv fn math_specs() -> Vec<complete_blood_work.kit.Spec> {
         tool("aspect-ratio", "Aspect ratio", "aspectratio", "Find a picture or screen shape, and resize it without stretching", "16:9 4:3 width height scale video",
             [num("width", "Width", "1920"), num("height", "Height", "1080"), num("new-width", "New width", "1280").maybe(), num("new-height", "New height", "").maybe()])
         tool("average", "Average", "sum", "Mean, middle value, total and more for a list of numbers", "mean median mode sum count min max",
-            [complete_blood_work.kit.area("numbers", "Numbers", "12 15 11 19 15")])
-        tool("standard-deviation", "Standard deviation", "waveform.path.ecg", "See how spread out a list of numbers is", "variance statistics spread",
             [complete_blood_work.kit.area("numbers", "Numbers", "12 15 11 19 15")])
         tool("weighted-average", "Weighted average", "scalemass", "Average where some values count more than others", "grade marks gpa weights",
             [complete_blood_work.kit.area("lines", "Value and weight, one pair per line", "90 3\n80 2\n70 1")])
@@ -737,7 +735,7 @@ priv fn aspect_ratio(a: complete_blood_work.kit.Args) -> complete_blood_work.kit
     out
 }
 
-priv fn average(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+priv fn average(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
     let xs = reals(a.get("numbers"), "numbers")?
     let n = xs.len()
     let total: f64 = 0.0
@@ -761,8 +759,7 @@ priv fn average(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work
             run = 0
         }
     }
-    let spread = id == "standard-deviation"
-    let out = say(if spread { sample.clone() } else { sig(mean) })
+    let out = say(sig(mean))
     out.row("Mean (average)", sig(mean))
     out.row("Median (middle)", sig(median))
     out.row("Most common", if modes.is_empty() { "no number repeats" } else if modes.len() > 10 { "more than ten tie" } else { std.text.join(modes, "  ") })
@@ -772,7 +769,6 @@ priv fn average(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work
     out.row("Largest", sig(sorted[n - 1]))
     out.row("Standard deviation (sample)", sample)
     out.row("Standard deviation (whole group)", sig(population))
-    if spread { out.note = "The large number is the sample standard deviation." }
     out
 }
 

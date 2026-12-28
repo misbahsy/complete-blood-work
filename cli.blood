@@ -17,7 +17,7 @@ priv fn read_input() -> str needs { std.sys.Stdio } {
 }
 
 pub fn main(args: [str]) -> u8 needs { std.sys.Host, complete_blood_work.native.Kit, complete_blood_work.native.Tidy, complete_blood_work.native.Shell } {
-    let _ = complete_blood_work.native.Kit.offline()
+    complete_blood_work.native.Kit.start()
     let all = complete_blood_work.registry.all()
     let first = args[0].clone()
     match first {

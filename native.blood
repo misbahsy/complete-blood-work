@@ -192,7 +192,7 @@ pub extern service Tidy {
 pub extern service Kit {
     fn call(op: [u8], args: [u8]) -> u64 = "cbw_kit_call"
     fn take(mut out: [u8]) -> u64 = "cbw_kit_take"
-    fn offline() -> u32 = "cbw_kit_offline"
+    fn start() = "cbw_kit_start"
 }
 
 @derive(std.Json)

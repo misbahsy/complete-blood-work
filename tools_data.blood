@@ -146,7 +146,7 @@ priv fn number_specs() -> Vec<complete_blood_work.kit.Spec> {
         ])
     [
         stats.clone()
-        stats.variant("standard-deviation", "Standard deviation", "How spread out your numbers are, for a sample or everything", [("show", "Standard deviation"), ("percentile", "")])
+        stats.variant("standard-deviation", "Standard deviation", "How spread out your numbers are, for a sample or everything", [("show", "Standard deviation"), ("percentile", "")]).shown_in(.Numbers)
         stats.variant("percentiles", "Percentiles and quartiles", "Quartiles and the values that cut your list at 10% to 99%", [("show", "Percentiles")])
     ]
 }

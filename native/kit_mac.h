@@ -32,6 +32,9 @@ void cbw_kit_progress(double done);
 // when an agent already runs this program in a sandbox.
 uint32_t cbw_kit_offline(void);
 
+// The first thing every command does: no internet, and no half-made files if it is stopped.
+void cbw_kit_start(void);
+
 // From Blood. The reply's length, then the reply.
 uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args, uint64_t args_len);
 uint64_t cbw_kit_take(uint8_t *out, uint64_t cap);
