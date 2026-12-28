@@ -234,7 +234,7 @@ priv fn boxed(t: ui.Theme, wrong: bool, mut v: ui.View<Msg>) -> ui.StyleId {
 priv fn bench_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let tool = spec(s)
     v.row("top", ui.Box { gap: 14.0, align: .Center }) { mut v =>
-        tile(tool.icon, tool.color(), 44.0, mut v)
+        tile(tool.icon, paint(tool), 44.0, mut v)
         let big = ink(mut v, t.text, 22.0, ui.FACE_BOLD)
         let small = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
         v.col("words", ui.Box { gap: 3.0, w: .Fill }) { mut v =>
@@ -452,7 +452,7 @@ priv fn icon(tool: complete_blood_work.kit.Spec, i: u64, t: ui.Theme, mut v: ui.
     v.col(tool.id, ui.Box { h: .Fixed(92.0), gap: 7.0, align: .Center, style: st }) { mut v =>
         v.on_click(.Bench(.Open(i)))
         v.describe(0, tool.name)
-        tile(tool.icon, tool.color(), 40.0, mut v)
+        tile(tool.icon, paint(tool), 40.0, mut v)
         v.text("name", tool.name, name)
     }
 }

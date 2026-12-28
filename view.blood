@@ -332,10 +332,13 @@ priv fn tool_row(tool: complete_blood_work.kit.Spec, at: u64, selected: bool, t:
     let summary = ink(mut v, t.muted, 12.0, ui.FACE_REGULAR)
     v.row(tool.id, ui.Box { h: .Fixed(50.0), style: row, gap: 14.0, align: .Center }) { mut v =>
         v.on_click(.Bench(.Open(at)))
-        tile(tool.icon, tool.color(), 30.0, mut v)
+        tile(tool.icon, paint(tool), 30.0, mut v)
         v.col("words", ui.Box { gap: 1.0 }) { mut v =>
             v.text("name", tool.name, name)
             v.text("summary", tool.summary, summary)
         }
     }
 }
+
+/// A studio looks the same in the gallery as in the sidebar.
+priv fn paint(tool: complete_blood_work.kit.Spec) -> u32 { if tool.opens is .Some(id) { color(id) } else { tool.color() } }
