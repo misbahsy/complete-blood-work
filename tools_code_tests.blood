@@ -396,3 +396,13 @@ test "exponent numbers stay numbers for older YAML readers" {
         assert said("json-to-yaml", [("text", "[1e3,1.5E-2,7]")]) == "- 1.0e+3\n- 1.5e-2\n- 7"
     }
 }
+
+test "unusual characters are refused or kept, never a crash" {
+    provide { std.sys.Host } {
+        assert said("chmod", [("mode", "👋1.2.3@")]) == "error: mode"
+        assert enc("hex-decode", "a€") == "error: text" && enc("binary-to-text", "0101010👋") == "error: text"
+        assert said("text-bytes", [("direction", "Decode"), ("text", "9👋=")]) == "error: text"
+        assert enc("css-minify", "\u{feff}a{}") == "\u{feff}a{}" && enc("css-format", "\u{feff}[x\n").contains("[x")
+        assert enc("css-format", "a{b:URL(é;{)}") == "a {\n  b: URL(é;{);\n}" && enc("css-format", "uré").contains("uré")
+    }
+}

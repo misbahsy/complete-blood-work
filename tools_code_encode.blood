@@ -298,6 +298,7 @@ priv fn text_bytes(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.O
     let bytes: Vec<u8> = []
     for word in std.text.split_whitespace(clean) {
         let w = std.text.lower(word)
+        for i in 0..w.len() { if w.byte(i) >= 128 { fail bad("text", "\"$word\" is not a ${std.text.lower(kind)} number.") } }
         if base == 16 && w.starts_with("0x") { w = w[2..w.len()].clone() }
         if base == 2 && w.starts_with("0b") { w = w[2..w.len()].clone() }
         if base == 8 && w.starts_with("0o") { w = w[2..w.len()].clone() }

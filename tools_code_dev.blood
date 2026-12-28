@@ -86,6 +86,7 @@ priv fn symbolic(mode: u64) -> str {
 /// 755, rwxr-xr-x (with or without the file type letter), or u=rwx,go+x.
 priv fn mode_of(written: str) -> Option<u64> {
     let s = written.trim().clone()
+    for i in 0..s.len() { if s.byte(i) >= 128 { return .None } }
     if s.len() >= 3 && s.len() <= 4 {
         if number_in(s, 8) is .Some(n) { return .Some(n.to_u64()) }
     }
