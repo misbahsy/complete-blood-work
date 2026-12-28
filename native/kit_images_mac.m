@@ -1944,28 +1944,6 @@ static NSDictionary *ascii(NSDictionary *a, NSString **why) {
     return r;
 }
 
-static NSDictionary *read_codes(NSDictionary *a, NSString **why) {
-    NSString *path = str(a, @"file"), *problem = nil;
-    CbwImage *p = load(path, 3000, &problem);
-    if (!p) { *why = about(path, problem); return nil; }
-    VNDetectBarcodesRequest *request = [VNDetectBarcodesRequest new];
-    NSError *error = nil;
-    if (![[[VNImageRequestHandler alloc] initWithCGImage:p->image options:@{}] performRequests:@[request] error:&error]) {
-        *why = @"This Mac could not look for codes in that picture.";
-        return nil;
-    }
-    NSMutableArray<NSString *> *found = [NSMutableArray array];
-    for (VNBarcodeObservation *code in request.results) {
-        if (code.payloadStringValue && ![found containsObject:code.payloadStringValue]) [found addObject:code.payloadStringValue];
-    }
-    if (!found.count) { *why = @"No QR code or barcode was found. Try a sharper picture with the whole code in it."; return nil; }
-    NSMutableDictionary *r = reply();
-    r[@"answer"] = found.count == 1 ? @"1 code found" : [NSString stringWithFormat:@"%lu codes found", (unsigned long)found.count];
-    r[@"text"] = [found componentsJoinedByString:@"\n"];
-    r[@"note"] = @"Only open a link from a code if you trust where the code came from.";
-    return r;
-}
-
 // Blurs or pixelates an oval around each place a face was found. The places are fractions of the
 // picture, counted from its bottom left corner.
 static CGImageRef hidden_at(CGImageRef image, NSArray<NSValue *> *places, BOOL blocks) CF_RETURNS_RETAINED {
@@ -2288,7 +2266,6 @@ NSDictionary *cbw_kit_images(NSString *job, NSDictionary *args, NSString **why) 
         : [job isEqualToString:@"palette"] ? palette
         : [job isEqualToString:@"base64"] ? base64
         : [job isEqualToString:@"ascii"] ? ascii
-        : [job isEqualToString:@"codes"] ? read_codes
         : [job isEqualToString:@"faces"] ? faces
         : [job isEqualToString:@"transparent"] ? transparent
         : [job isEqualToString:@"placeholder"] ? placeholder

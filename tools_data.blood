@@ -124,6 +124,10 @@ priv fn json_specs() -> Vec<complete_blood_work.kit.Spec> {
             [json_area()])
         going(spec("json-to-csv", "JSON to CSV", "tablecells", "Turn a list of JSON objects into a spreadsheet table", "convert excel flatten",
             [json_area("text", "JSON", "[{\"name\": \"Ana\", \"address\": {\"city\": \"Lisbon\"}}, {\"name\": \"Ben\", \"age\": 30}]"), pick_file("json txt"), complete_blood_work.kit.choice("to", "Separated by", MADE)]), "Convert")
+        spec("json-escape", "Escape text for JSON", "quote.opening", "Make text safe to paste between quotes in JSON or code", "string encode backslash quote",
+            [complete_blood_work.kit.area("text", "Text", "She said \"hi\"\nand left")])
+        spec("json-unescape", "Unescape JSON text", "quote.closing", "Turn \\n and \\\" in copied JSON text back into plain text", "string decode backslash quote",
+            [complete_blood_work.kit.area("text", "Escaped text", "She said \\\"hi\\\"\\nand left")])
         spec("json-to-lines", "JSON to JSON Lines", "list.dash", "Put each item of a JSON list on its own line", "jsonl ndjson convert",
             [json_area("text", "JSON list", "[{\"a\": 1}, {\"a\": 2}]")])
         spec("lines-to-json", "JSON Lines to JSON", "list.bullet.rectangle", "Join lines of JSON into one neat list", "jsonl ndjson convert log",
@@ -243,6 +247,12 @@ pub fn pure(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit
         "json-query" => query(a)?
         "json-to-typescript" => typescript(a)?
         "json-schema" => schema(a)?
+        "json-escape" => {
+            let quoted = std.json.encode<str>(a.get("text"))
+            let inner = quoted[1..quoted.len() - 1].clone()
+            complete_blood_work.kit.text(inner)
+        }
+        "json-unescape" => unescape(a.get("text"))?
         "json-to-lines" => to_lines(a)?
         "lines-to-json" => from_lines(a)?
         "yaml-to-json" => yaml_to_json(a)?
@@ -1822,6 +1832,16 @@ priv fn row_of(v: std.json.Value, path: str, mut out: std.json.ObjectBuilder) {
         }
         _ => out.push(path, v)
     }
+}
+
+priv fn unescape(typed: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let body = typed.trim().clone()
+    if body.len() < 2 || !body.starts_with("\"") || !body.ends_with("\"") { body = "\"$body\"" }
+    // Text copied over several lines still has its real line breaks.
+    let .Ok(plain) = try std.json.decode<str>(body.replace("\r", "").replace("\n", "\\n").replace("\t", "\\t")) else {
+        fail complete_blood_work.kit.wrong("text", "This is not escaped text. A backslash or a quote in it is not written the JSON way.")
+    }
+    complete_blood_work.kit.text(plain)
 }
 
 priv fn to_lines(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {

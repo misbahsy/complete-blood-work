@@ -1,4 +1,4 @@
-// clang -fobjc-arc -Wall -Wextra -framework AppKit -framework CoreImage -framework ImageIO -framework Vision
+// clang -fobjc-arc -Wall -Wextra -framework AppKit -framework CoreImage -framework ImageIO -framework UniformTypeIdentifiers -framework Vision
 //     -I native native/kit_images_mac_tests.m -o build/kit_images_tests && build/kit_images_tests SCRATCH_DIR
 #include "kit_images_mac.m"
 #include <stdio.h>

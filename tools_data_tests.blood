@@ -149,3 +149,13 @@ test "commas in a list of numbers are read sensibly" {
     assert grouped.thousands && grouped.values.len() == 3 && grouped.values[0] == 1200.0
     assert read_numbers("4 x 5").skipped.len() == 1
 }
+
+test "text survives being escaped for JSON and back" {
+    let words = "a \"b\" \\ c\n\tZoë 👋"
+    let quoted = std.json.encode<str>(words.clone())
+    let .Ok(back) = try unescape(quoted[1..quoted.len() - 1]) else { assert false; return }
+    assert back.text == words
+    let .Ok(whole) = try unescape(quoted) else { assert false; return }
+    assert whole.text == words
+    assert (try unescape("a \\x b")).is_err() && (try unescape("a \" b")).is_err()
+}

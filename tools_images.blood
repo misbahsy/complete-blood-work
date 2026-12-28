@@ -447,11 +447,6 @@ priv fn looking(mut out: Vec<complete_blood_work.kit.Spec>) {
         ]
     })
     out.push(complete_blood_work.kit.Spec {
-        id: "read-qr", name: "Read a QR code", group: .Images, icon: "qrcode.viewfinder"
-        summary: "Read what a QR code or barcode in a picture says", keywords: "scan decode barcode link", go: "Read"
-        fields: [picture("file", "Picture")]
-    })
-    out.push(complete_blood_work.kit.Spec {
         id: "compare-images", name: "Spot the differences", group: .Images, icon: "square.on.square.intersection.dashed"
         summary: "Mark in red what changed between two pictures", keywords: "compare diff pixels visual", go: "Compare"
         fields: [picture("file", "First picture"), picture("other", "Second picture")]
@@ -482,7 +477,6 @@ priv fn job_of(id: str) -> str {
         "image-colors" => "palette"
         "image-base64" => "base64"
         "image-ascii" => "ascii"
-        "read-qr" => "codes"
         "compare-images" => "difference"
         _ => ""
     }
