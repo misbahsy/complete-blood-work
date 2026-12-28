@@ -1,9 +1,1170 @@
+/// The PDF tools. The sums about pages happen here; `native/kit_pdf_mac.m` opens, draws and writes.
 namespace complete_blood_work.tools.pdf
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+const PICTURES: str = "jpg jpeg png heic heif tif tiff gif bmp webp"
+const PLACES: [str; 6] = ["Bottom center", "Bottom right", "Bottom left", "Top center", "Top right", "Top left"]
+const PAPERS: [str; 3] = ["Automatic", "A4", "US Letter"]
+
+priv fn tool(id: str, name: str, icon: str, summary: str, keywords: str, go: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    complete_blood_work.kit.Spec {
+        id: id.clone(), name: name.clone(), group: .Pdf, icon: icon.clone(), summary: summary.clone(), keywords: keywords.clone(), go: go.clone(), fields
+    }
+}
+
+priv fn pdf(label: str = "PDF file") -> complete_blood_work.kit.Field { complete_blood_work.kit.file("file", label, "pdf") }
+
+priv fn pages_field(label: str, start: str = "all") -> complete_blood_work.kit.Field {
+    complete_blood_work.kit.line("pages", label, start).maybe().hinted("Such as 1, 3-5 or 8-. Also all, odd, even or last")
+}
+
+priv fn variant(s: complete_blood_work.kit.Spec, id: str, name: str, icon: str, summary: str, preset: [(str, str)]) -> complete_blood_work.kit.Spec {
+    let v = s.variant(id, name, summary, preset)
+    v.icon = icon.clone()
+    v
+}
+
+priv fn sized(start: str) -> complete_blood_work.kit.Field { complete_blood_work.kit.number("size", "Letter size in points", start) }
+
+priv fn page_tools(mut out: Vec<complete_blood_work.kit.Spec>) {
+    out.push(tool("merge-pdf", "Merge PDFs", "doc.on.doc", "Join several PDF files into one, in the order you pick them", "combine join append concatenate", "Join them", [
+        complete_blood_work.kit.files("files", "PDF files", "pdf")
+    ]))
+    let split = tool("split-pdf", "Split a PDF", "scissors", "Cut one PDF into several smaller ones", "separate divide break apart ranges", "Split it", [
+        pdf()
+        complete_blood_work.kit.choice("mode", "Cut it", ["Page ranges", "Every few pages", "Every page"])
+        complete_blood_work.kit.line("ranges", "Ranges, one file each", "1-2, 3-").maybe().hinted("Used with Page ranges, such as 1-3, 4, 5-")
+        complete_blood_work.kit.number("every", "Pages in each file", "2").maybe().hinted("Used with Every few pages")
+    ])
+    out.push(split.clone())
+    out.push(variant(split, "split-pdf-every-page", "Split into single pages", "square.split.2x2", "Save every page of a PDF as its own file", [("mode", "Every page"), ("ranges", ""), ("every", "1")]))
+    out.push(variant(split, "split-pdf-every-n", "Split every few pages", "rectangle.split.3x1", "Cut a PDF into files with the same number of pages", [("mode", "Every few pages"), ("ranges", "")]))
+    out.push(tool("extract-pdf-pages", "Extract pages", "doc.badge.arrow.up", "Save just the pages you pick as a new PDF", "pick select copy range", "Extract them", [pdf(), pages_field("Pages to keep", "1")]))
+    out.push(tool("delete-pdf-pages", "Delete pages", "doc.badge.minus", "Make a copy of a PDF without the pages you pick", "remove drop range", "Remove them", [pdf(), pages_field("Pages to remove", "1")]))
+    out.push(tool("reorder-pdf-pages", "Reorder pages", "arrow.up.arrow.down.square", "Put pages in the order you type", "move rearrange sort organize", "Reorder them", [
+        pdf()
+        complete_blood_work.kit.line("order", "New order", "2, 1").hinted("Pages you leave out follow in their old order")
+    ]))
+    out.push(tool("insert-pdf", "Insert a PDF into another", "text.insert", "Put all the pages of one PDF inside another", "add pages between", "Insert them", [
+        pdf("PDF to add to")
+        complete_blood_work.kit.file("other", "PDF to put in", "pdf")
+        complete_blood_work.kit.number("after", "After page", "1").hinted("0 puts it at the very start")
+    ]))
+    let odd = tool("pdf-odd-even", "Odd or even pages", "square.grid.3x3.middle.filled", "Keep only the odd or even pages, or make one file of each", "duplex scan sides", "Make the file", [
+        pdf()
+        complete_blood_work.kit.choice("which", "Which pages", ["Both, as two files", "Odd pages", "Even pages"])
+    ])
+    out.push(odd.clone())
+    out.push(variant(odd, "pdf-odd-pages", "Keep odd pages", "1.square", "Save pages 1, 3, 5 and so on as a new PDF", [("which", "Odd pages")]))
+    out.push(variant(odd, "pdf-even-pages", "Keep even pages", "2.square", "Save pages 2, 4, 6 and so on as a new PDF", [("which", "Even pages")]))
+    let rotate = tool("rotate-pdf", "Rotate pages", "rotate.right", "Turn all pages, or just some, the right way up", "turn sideways landscape portrait", "Turn them", [
+        pdf()
+        complete_blood_work.kit.choice("turn", "Turn", ["Right", "Left", "Upside down"])
+        pages_field("Pages to turn")
+    ])
+    out.push(rotate.clone())
+    out.push(variant(rotate, "rotate-pdf-left", "Rotate pages left", "rotate.left", "Turn pages a quarter turn to the left", [("turn", "Left")]))
+    out.push(variant(rotate, "flip-pdf-upside-down", "Turn pages upside down", "arrow.triangle.2.circlepath", "Turn pages half way round, for scans that went in head first", [("turn", "Upside down")]))
+    out.push(tool("reverse-pdf", "Reverse page order", "arrow.uturn.down", "Put the last page first and the first page last", "backwards flip order", "Reverse it", [pdf()]))
+    out.push(tool("duplicate-pdf-pages", "Duplicate pages", "plus.square.on.square", "Repeat chosen pages right after themselves", "copy repeat double", "Copy them", [
+        pdf(), pages_field("Pages to repeat", "1"), complete_blood_work.kit.number("copies", "Extra copies of each", "1")
+    ]))
+    out.push(tool("merge-scans", "Merge front and back scans", "rectangle.on.rectangle.angled", "Weave a PDF of fronts and a PDF of backs into one", "interleave duplex two sided", "Weave them", [
+        pdf("Front sides")
+        complete_blood_work.kit.file("backs", "Back sides", "pdf")
+        complete_blood_work.kit.switch("reversed", "Backs were scanned last page first", true)
+    ]))
+}
+
+priv fn stamp_tools(mut out: Vec<complete_blood_work.kit.Spec>) {
+    out.push(tool("number-pdf-pages", "Add page numbers", "number.square", "Print a page number on every page", "pagination numbering", "Number the pages", [
+        pdf()
+        complete_blood_work.kit.choice("style", "Looks like", ["1", "Page 1", "1 / 10", "Page 1 of 10", "- 1 -"])
+        complete_blood_work.kit.choice("position", "Where", PLACES)
+        complete_blood_work.kit.number("start", "First number", "1")
+        pages_field("Pages to number")
+        sized("10")
+    ]))
+    out.push(tool("pdf-header-footer", "Add header and footer", "rectangle.topthird.inset.filled", "Print your own words at the top and bottom of pages", "running head title file name", "Add them", [
+        pdf()
+        complete_blood_work.kit.line("header-left", "Top left").maybe().hinted("{page}, {pages}, {date} and {file} are filled in for you")
+        complete_blood_work.kit.line("header", "Top center", "{file}").maybe()
+        complete_blood_work.kit.line("header-right", "Top right").maybe()
+        complete_blood_work.kit.line("footer-left", "Bottom left").maybe()
+        complete_blood_work.kit.line("footer", "Bottom center", "Page {page} of {pages}").maybe()
+        complete_blood_work.kit.line("footer-right", "Bottom right").maybe()
+        pages_field("Pages")
+        sized("10")
+    ]))
+    out.push(tool("date-pdf", "Add a date to pages", "calendar.badge.plus", "Stamp today's date, or any date, on every page", "dated stamp received", "Add the date", [
+        pdf()
+        complete_blood_work.kit.line("date", "Date").maybe().hinted("Leave empty for today. Any words work, such as Received 3 May")
+        complete_blood_work.kit.choice("position", "Where", ["Top right", "Top left", "Top center", "Bottom right", "Bottom left", "Bottom center"])
+        pages_field("Pages")
+        sized("10")
+    ]))
+    out.push(tool("bates-number", "Bates numbering", "number.circle", "Number pages across many files, such as ACME-000001", "legal discovery exhibit stamp sequential", "Number them", [
+        complete_blood_work.kit.files("files", "PDF files", "pdf")
+        complete_blood_work.kit.line("prefix", "Before the number", "ACME-").maybe()
+        complete_blood_work.kit.line("suffix", "After the number").maybe()
+        complete_blood_work.kit.number("start", "First number", "1")
+        complete_blood_work.kit.number("digits", "Digits", "6")
+        complete_blood_work.kit.choice("position", "Where", ["Bottom right", "Bottom left", "Bottom center", "Top right", "Top left", "Top center"])
+        sized("10")
+    ]))
+    let mark = tool("watermark-pdf", "Add a watermark", "drop.halffull", "Write large faint words across pages, such as DRAFT", "stamp confidential copy diagonal", "Add the watermark", [
+        pdf()
+        complete_blood_work.kit.line("text", "Words", "DRAFT")
+        complete_blood_work.kit.choice("color", "Color", ["Grey", "Red", "Blue", "Black"])
+        complete_blood_work.kit.number("opacity", "How strong, in percent", "20")
+        sized("96")
+        pages_field("Pages")
+    ])
+    out.push(mark.clone())
+    out.push(variant(mark, "draft-watermark-pdf", "Mark a PDF as a draft", "pencil.and.scribble", "Write DRAFT across every page", [("text", "DRAFT")]))
+    out.push(variant(mark, "confidential-watermark-pdf", "Mark a PDF confidential", "eye.slash", "Write CONFIDENTIAL across every page", [("text", "CONFIDENTIAL")]))
+}
+
+priv fn layout_tools(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let nup = tool("n-up-pdf", "Several pages per sheet", "rectangle.grid.2x2", "Put 2, 4 or more pages on each sheet to save paper", "n-up handout multiple print save paper", "Lay them out", [
+        pdf()
+        complete_blood_work.kit.choice("per", "Pages on each sheet", ["2", "4", "6", "9", "16"])
+        complete_blood_work.kit.choice("paper", "Paper", PAPERS)
+        complete_blood_work.kit.switch("border", "Line around each page", true)
+    ])
+    out.push(nup.clone())
+    out.push(variant(nup, "2-pages-per-sheet", "2 pages per sheet", "rectangle.split.2x1", "Print two pages side by side on one sheet", [("per", "2")]))
+    out.push(variant(nup, "4-pages-per-sheet", "4 pages per sheet", "square.grid.2x2", "Fit four pages on one sheet", [("per", "4")]))
+    out.push(tool("pdf-booklet", "Make a booklet", "book", "Arrange pages so that printed sheets fold into a small book", "imposition fold saddle stitch zine", "Make the booklet", [
+        pdf(), complete_blood_work.kit.choice("paper", "Paper", PAPERS)
+    ]))
+    out.push(tool("crop-pdf", "Crop pages", "crop", "Trim the edges off pages by the amounts you type", "cut margins edges", "Crop them", [
+        pdf()
+        complete_blood_work.kit.number("left", "From the left, in mm", "10")
+        complete_blood_work.kit.number("top", "From the top, in mm", "10")
+        complete_blood_work.kit.number("right", "From the right, in mm", "10")
+        complete_blood_work.kit.number("bottom", "From the bottom, in mm", "10")
+        pages_field("Pages")
+    ]))
+    out.push(tool("trim-pdf-whitespace", "Trim white edges", "rectangle.dashed", "Cut away the empty white border around each page", "auto crop whitespace margins ereader", "Trim them", [
+        pdf(), complete_blood_work.kit.number("keep", "White left around, in mm", "5"), pages_field("Pages")
+    ]))
+    out.push(tool("pdf-margins", "Add margins", "square.dashed", "Add white space around pages for binding or notes", "border gutter padding binder holes", "Add the margins", [
+        pdf()
+        complete_blood_work.kit.number("margin", "All sides, in mm", "10")
+        complete_blood_work.kit.number("binding", "Extra for binding, in mm", "0")
+        complete_blood_work.kit.switch("mirror", "Binding swaps sides for two-sided printing", true)
+    ]))
+    let resize = tool("resize-pdf", "Change paper size", "arrow.up.left.and.arrow.down.right", "Fit every page onto A4, US Letter or another size", "scale a4 letter a3 a5 legal", "Resize them", [
+        pdf(), complete_blood_work.kit.choice("paper", "New size", ["A4", "US Letter", "A3", "A5", "US Legal"])
+    ])
+    out.push(resize.clone())
+    out.push(variant(resize, "pdf-to-a4", "Resize PDF to A4", "doc", "Fit every page onto A4 paper", [("paper", "A4")]))
+    out.push(variant(resize, "pdf-to-letter", "Resize PDF to US Letter", "doc.plaintext", "Fit every page onto US Letter paper", [("paper", "US Letter")]))
+}
+
+priv fn out_tools(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let pictures = tool("pdf-to-images", "PDF to pictures", "photo.on.rectangle", "Save each page as a picture", "render image export", "Make pictures", [
+        pdf()
+        complete_blood_work.kit.choice("format", "Kind of picture", ["JPEG", "PNG"])
+        complete_blood_work.kit.choice("dpi", "Sharpness, dots per inch", ["150", "72", "300"])
+        pages_field("Pages")
+    ])
+    out.push(pictures.clone())
+    out.push(variant(pictures, "pdf-to-jpg", "PDF to JPG", "photo", "Save each page as a JPG picture", [("format", "JPEG")]))
+    out.push(variant(pictures, "pdf-to-png", "PDF to PNG", "photo.artframe", "Save each page as a sharp PNG picture", [("format", "PNG")]))
+    out.push(tool("images-to-pdf", "Pictures to PDF", "photo.stack", "Put photos or scans into one PDF, a picture on each page", "jpg png heic combine scan", "Make the PDF", [
+        complete_blood_work.kit.files("files", "Pictures", PICTURES)
+        complete_blood_work.kit.choice("paper", "Page", ["Same shape as the picture", "A4", "US Letter"])
+        complete_blood_work.kit.number("margin", "White edge, in mm", "0")
+        complete_blood_work.kit.line("name", "Name", "Pictures")
+    ]))
+    out.push(tool("pdf-to-text", "PDF to text", "doc.text", "Get the words out of a PDF, ready to copy", "extract txt copy", "Get the text", [pdf()]))
+    out.push(tool("pdf-to-html", "PDF to web page", "globe", "Turn the words of a PDF into a simple web page file", "html convert", "Make the page", [pdf()]))
+    out.push(tool("pdf-word-count", "PDF word counter", "textformat.123", "Count the words and reading time of a PDF", "characters length statistics", "Count", [pdf()]))
+    let about = tool("pdf-info", "PDF inspector", "info.circle", "See what is inside a PDF: pages, sizes, fonts and more", "details properties structure", "Look inside", [
+        pdf()
+        complete_blood_work.kit.choice("show", "Show", ["Everything", "Page count", "Page sizes", "Version and security", "Fonts", "Colors and notes", "Size"])
+    ])
+    out.push(about.clone())
+    out.push(variant(about, "pdf-page-count", "PDF page counter", "number", "How many pages a PDF has", [("show", "Page count")]))
+    out.push(variant(about, "pdf-page-sizes", "PDF page sizes", "ruler", "The size and direction of every page", [("show", "Page sizes")]))
+    out.push(variant(about, "pdf-version", "PDF version and security", "checkmark.shield", "Which PDF version it is and whether it is locked", [("show", "Version and security")]))
+    out.push(variant(about, "pdf-fonts", "PDF fonts", "textformat", "Which fonts a PDF uses and whether they are inside it", [("show", "Fonts")]))
+    out.push(variant(about, "pdf-colors", "PDF colors and comments", "paintpalette", "Kinds of color in the pictures, and kinds of notes on pages", [("show", "Colors and notes")]))
+    out.push(variant(about, "pdf-size-analyzer", "Why is my PDF so big", "chart.pie", "See what takes up room in a PDF", [("show", "Size")]))
+    out.push(tool("edit-pdf-metadata", "Edit PDF details", "square.and.pencil", "Change the title, author and keywords stored in a PDF", "metadata properties info", "Save the details", [
+        pdf()
+        complete_blood_work.kit.line("title", "Title").maybe().hinted("Empty keeps what is there. A single - removes it")
+        complete_blood_work.kit.line("author", "Author").maybe()
+        complete_blood_work.kit.line("subject", "Subject").maybe()
+        complete_blood_work.kit.line("keywords", "Keywords, with commas").maybe()
+    ]))
+    out.push(tool("remove-pdf-metadata", "Remove PDF details", "eraser", "Strip the author, program and other hidden details", "metadata clean privacy xmp anonymous", "Remove them", [pdf()]))
+    out.push(tool("compress-pdf", "Compress a PDF", "arrow.down.right.and.arrow.up.left", "Make a PDF smaller by shrinking the pictures in it", "reduce size shrink smaller email", "Make it smaller", [
+        pdf(), complete_blood_work.kit.choice("level", "How much", ["Medium", "A little", "A lot"])
+    ]))
+}
+
+priv fn safety_tools(mut out: Vec<complete_blood_work.kit.Spec>) {
+    out.push(tool("protect-pdf", "Protect with a password", "lock.doc", "Make a copy that needs a password to open", "encrypt secure lock", "Protect it", [
+        pdf(), complete_blood_work.kit.secret("password", "Password"), complete_blood_work.kit.secret("again", "Password again")
+    ]))
+    out.push(tool("unlock-pdf", "Unlock a PDF", "lock.open", "Make a copy without a password you know, or without limits", "decrypt remove password restrictions", "Unlock it", [
+        pdf(), complete_blood_work.kit.secret("password", "Its password")
+    ]))
+    out.push(tool("change-pdf-password", "Change a PDF password", "key", "Replace the password of a protected PDF", "encrypt new password", "Change it", [
+        pdf()
+        complete_blood_work.kit.secret("password", "Old password")
+        complete_blood_work.kit.secret("new", "New password")
+        complete_blood_work.kit.secret("again", "New password again")
+    ]))
+    out.push(tool("restrict-pdf", "Limit printing and copying", "hand.raised", "Ask PDF readers to block printing, copying or editing", "restrict permissions owner", "Limit it", [
+        pdf()
+        complete_blood_work.kit.switch("printing", "Allow printing", true)
+        complete_blood_work.kit.switch("copying", "Allow copying text")
+        complete_blood_work.kit.switch("editing", "Allow changes")
+        complete_blood_work.kit.secret("owner", "Password to lift the limits").maybe()
+    ]))
+    out.push(tool("redact-pdf", "Redact words", "rectangle.fill", "Black out words so they are truly gone from the file", "censor black out hide secret remove text", "Redact", [
+        pdf(), complete_blood_work.kit.area("words", "Words to remove, one per line")
+    ]))
+    out.push(tool("flatten-pdf", "Flatten a filled-in form", "square.stack.3d.down.right", "Fix form answers and comments into the page", "form fields lock annotations", "Flatten it", [pdf()]))
+    out.push(tool("extract-pdf-images", "Save pictures from a PDF", "photo.badge.arrow.down", "Save the photos and pictures stored inside a PDF", "extract images export", "Save the pictures", [pdf()]))
+    out.push(tool("extract-pdf-attachments", "Save attached files", "paperclip", "Save the files tucked inside a PDF", "attachments embedded extract", "Save the files", [pdf()]))
+}
+
+priv fn paper_fields(mut fields: Vec<complete_blood_work.kit.Field>, size: str) {
+    fields.push(complete_blood_work.kit.choice("paper", "Paper", PAPERS))
+    fields.push(sized(size))
+    fields.push(complete_blood_work.kit.number("margin", "Margin, in mm", "20"))
+}
+
+/// A converter that takes a file, or words typed here when `start` is not empty.
+priv fn converter(id: str, name: str, icon: str, summary: str, keywords: str, takes: str, start: str) -> complete_blood_work.kit.Spec {
+    let fields: Vec<complete_blood_work.kit.Field> = []
+    if start.is_empty() {
+        fields.push(complete_blood_work.kit.file("file", "Document", takes))
+    } else {
+        fields.push(complete_blood_work.kit.file("file", "File", takes).maybe().hinted("Or type below"))
+        fields.push(complete_blood_work.kit.area("text", "Or type or paste here", start).maybe())
+        fields.push(complete_blood_work.kit.line("name", "Name", "Document").maybe().hinted("For typed words"))
+        fields.push(complete_blood_work.kit.folder("folder", "Save typed words in").maybe().hinted("Empty means Documents"))
+    }
+    paper_fields(mut fields, "11")
+    tool(id, name, icon, summary, keywords, "Make the PDF", fields)
+}
+
+priv fn convert_tools(mut out: Vec<complete_blood_work.kit.Spec>) {
+    let plain = converter("text-to-pdf", "Text to PDF", "text.alignleft", "Turn plain text into a neat PDF with pages", "txt print convert", "txt text log csv", "Hello!\n\nType or paste your words here.")
+    plain.fields.push(complete_blood_work.kit.switch("mono", "Fixed-width letters, for code"))
+    out.push(plain)
+    out.push(converter("markdown-to-pdf", "Markdown to PDF", "text.badge.checkmark", "Turn Markdown notes into a nicely styled PDF", "md convert notes", "md markdown txt", "# Title\n\nSome **bold** words and a list:\n\n- one\n- two\n"))
+    out.push(converter("html-to-pdf", "Web page file to PDF", "chevron.left.slash.chevron.right", "Turn a saved HTML file into a PDF, without the internet", "html convert print", "html htm", "<h1>Title</h1>\n<p>A paragraph with <b>bold</b> words.</p>"))
+    out.push(converter("word-to-pdf", "Word to PDF", "doc.richtext", "Turn a Word or OpenDocument file into a PDF", "docx doc odt convert office", "docx doc odt", ""))
+    out.push(converter("rtf-to-pdf", "Rich text to PDF", "doc.append", "Turn a TextEdit document into a PDF", "rtf rtfd textedit convert", "rtf rtfd", ""))
+}
+
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let out: Vec<complete_blood_work.kit.Spec> = []
+    page_tools(mut out)
+    stamp_tools(mut out)
+    layout_tools(mut out)
+    out_tools(mut out)
+    safety_tools(mut out)
+    convert_tools(mut out)
+    out
+}
+
+// --- Page numbers typed by people ---
+
+priv fn bad_pages(part: str, field: str) -> complete_blood_work.kit.Problem {
+    complete_blood_work.kit.wrong(field, "\"$part\" is not a page number. Write them like 1, 3-5 or 8-.")
+}
+
+priv fn page_number(word: str, count: u64, part: str, field: str) -> u64 fails { complete_blood_work.kit.Problem } {
+    if word == "last" || word == "end" { return count }
+    let n = std.num.parse_u64(word) catch {
+        std.Malformed { .. } => fail bad_pages(part, field)
+        std.Overflow { .. } => fail bad_pages(part, field)
+    }
+    if n == 0 { fail complete_blood_work.kit.wrong(field, "Pages are counted from 1, so there is no page 0.") }
+    if n > count { fail complete_blood_work.kit.wrong(field, "There is no page $n. This PDF has ${plural(count, "page")}.") }
+    n
+}
+
+/// "2-4, 9", "odd", "8-", "5-3" and the like, as page numbers from 0 in the order written.
+pub fn parse_pages(text: str, count: u64, field: str = "pages") -> Vec<u64> fails { complete_blood_work.kit.Problem } {
+    let tidy = std.text.lower(text).replace("\u{2013}", "-").replace("\u{2014}", "-").replace(";", ",").replace(" to ", "-")
+    while tidy.contains(" -") || tidy.contains("- ") { tidy = tidy.replace(" -", "-").replace("- ", "-") }
+    let out: Vec<u64> = []
+    let parts = std.text.split_whitespace(tidy.replace(",", " "))
+    if parts.is_empty() { for i in 0..count { out.push(i) } }
+    for part in parts {
+        if part == "all" { for i in 0..count { out.push(i) } }
+        else if part == "odd" { for i in 0..count { if i % 2 == 0 { out.push(i) } } }
+        else if part == "even" { for i in 0..count { if i % 2 == 1 { out.push(i) } } }
+        else if part.contains("-") {
+            let ends = std.text.split(part, "-")
+            if ends.len() != 2 || (ends[0].is_empty() && ends[1].is_empty()) { fail bad_pages(part, field) }
+            let from = if ends[0].is_empty() { 1 } else { page_number(ends[0], count, part, field)? }
+            let to = if ends[1].is_empty() { count } else { page_number(ends[1], count, part, field)? }
+            if from <= to { for n in from..=to { out.push(n - 1) } }
+            else { for i in 0..=(from - to) { out.push(from - i - 1) } }
+        } else {
+            out.push(page_number(part, count, part, field)? - 1)
+        }
+        if out.len() > 20_000 { fail complete_blood_work.kit.wrong(field, "That is too many pages at once.") }
+    }
+    if out.is_empty() { fail complete_blood_work.kit.wrong(field, "That leaves no pages.") }
+    out
+}
+
+priv fn plural(n: u64, word: str) -> str { if n == 1 { "1 $word" } else { "$n ${word}s" } }
+
+/// The file's name without its folder and ending.
+pub fn stem(path: str) -> str {
+    let parts = std.text.split(path, "/")
+    let leaf = parts[parts.len() - 1].clone()
+    let dots = std.text.split(leaf, ".")
+    if dots.len() < 2 { return leaf }
+    let out = std.text.join(dots[0..dots.len() - 1].to_vec(), ".")
+    if out.is_empty() { leaf } else { out }
+}
+
+// --- Asking the Mac ---
+
+@derive(std.Json)
+priv struct FileAsk { file: str }
+@derive(std.Json)
+priv struct Made { files: Vec<str> = [], forms: bool = false }
+
+priv fn ask<T: std.Json>(job: str, request: str) -> T needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let reply = complete_blood_work.native.kit("pdf.$job", request)?
+    let .Ok(value) = try std.json.decode<T>(reply) else { fail complete_blood_work.kit.problem("The Mac's answer could not be read.") }
+    value
+}
+
+priv fn done(job: str, request: str, note: str = "") -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let made = ask<Made>(job, request)?
+    let out = complete_blood_work.kit.Out { files: made.files, note: note.clone() }
+    out.answer = if out.files.len() == 1 { "Done" } else { "${out.files.len()} files" }
+    if made.forms {
+        let warning = "Filled-in answers still show, but may no longer be editable here."
+        out.note = if out.note.is_empty() { warning } else { "${out.note} $warning" }
+    }
+    out
+}
+
+@derive(std.Json)
+pub struct Page { pub w: f64 = 0.0, pub h: f64 = 0.0, pub turn: i64 = 0, pub mw: f64 = 0.0, pub mh: f64 = 0.0 }
+
+@derive(std.Json)
+pub struct Font { pub name: str = "", pub type: str = "", pub embedded: bool = false, pub part: bool = false }
+
+@derive(std.Json)
+pub struct Info {
+    pub name: str = ""
+    pub bytes: u64 = 0
+    pub locked: bool = false
+    pub encrypted: bool = false
+    pub cipher: str = ""
+    pub printing: bool = true
+    pub copying: bool = true
+    pub version: str = ""
+    pub fast: bool = false
+    pub tagged: bool = false
+    pub pages: Vec<Page> = []
+    pub meta: Vec<Vec<str>> = []
+    pub fonts: Vec<Font> = []
+    pub colors: Vec<str> = []
+    pub annotations: Vec<Vec<str>> = []
+    pub attachments: Vec<Vec<str>> = []
+    pub images: u64 = 0
+    pub image_bytes: u64 = 0
+}
+
+priv fn look(path: str) -> Info needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    ask<Info>("info", std.json.encode(FileAsk { file: path.clone() }))?
+}
+
+/// The pages of a file that is about to be changed.
+priv fn pages_of(path: str) -> Vec<Page> needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let info = look(path)?
+    if info.locked { fail complete_blood_work.kit.wrong("file", "\"${info.name}\" needs a password. Use Unlock PDF first.") }
+    info.pages
+}
+
+// --- Putting pages together ---
+
+@derive(std.Json)
+priv struct Output { name: str, pages: Vec<Vec<u64>> }
+@derive(std.Json)
+priv struct BuildAsk { files: Vec<str>, outputs: Vec<Output>, folder: str = "" }
+
+/// Pages of one file, each as [file, page, turn].
+priv fn take(pages: [u64], file: u64 = 0) -> Vec<Vec<u64>> { [[file, p, 0] for p in pages] }
+
+priv fn build(move files: Vec<str>, move outputs: Vec<Output>, folder: str, note: str = "") -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    done("build", std.json.encode(BuildAsk { files, outputs, folder: folder.clone() }), note)?
+}
+
+priv fn one(path: str, suffix: str, move pages: Vec<Vec<u64>>, note: str = "") -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    build([path.clone()], [Output { name: "${stem(path)} $suffix", pages }], "", note)?
+}
+
+/// The ranges typed for Split: each part between commas is one file.
+priv fn groups(mode: str, ranges: str, every: u64, count: u64) -> Vec<Vec<u64>> fails { complete_blood_work.kit.Problem } {
+    let out: Vec<Vec<u64>> = []
+    if mode == "Page ranges" {
+        for part in std.text.split(ranges.replace(";", ","), ",") {
+            if part.trim().is_empty() { continue }
+            out.push(parse_pages(part, count, "ranges")?)
+        }
+        if out.is_empty() { fail complete_blood_work.kit.wrong("ranges", "Type the ranges, such as 1-3, 4-.") }
+    } else {
+        let size = if mode == "Every page" { 1 } else { every }
+        loop (at: u64 = 0) {
+            if at >= count { break }
+            let part: Vec<u64> = []
+            for i in at..std.num.min(at + size, count) { part.push(i) }
+            out.push(part)
+            continue(at + size)
+        }
+    }
+    if out.len() > 2000 { fail complete_blood_work.kit.problem("That would make more than 2,000 files. Use more pages in each.") }
+    out
+}
+
+priv fn split(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let path = a.get("file")
+    let count = pages_of(path)?.len()
+    let mode = a.get("mode")
+    let every = if mode == "Every few pages" { a.whole("every", 1, 100_000)? } else { 1 }
+    let parts = groups(mode, a.get("ranges"), every.to_u64(), count)?
+    let outputs: Vec<Output> = []
+    let word = if mode == "Every page" { "page" } else { "part" }
+    let width = "${parts.len()}".len()
+    for i in 0..parts.len() {
+        let number = "${i + 1}"
+        while number.len() < width { number = "0$number" }
+        outputs.push(Output { name: "${stem(path)} $word $number", pages: take(parts[i]) })
+    }
+    build([path.clone()], outputs, "${stem(path)} split", "Bookmarks that pointed into another part are left out.")?
+}
+
+priv fn page_job(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let path = a.get("file")
+    let count = pages_of(path)?.len()
+    let all: Vec<u64> = [i for i in 0..count]
+    match id {
+        "extract-pdf-pages" => one(path, "pages", take(parse_pages(a.get("pages"), count)?))?
+        "delete-pdf-pages" => {
+            if a.get("pages").trim().is_empty() { fail complete_blood_work.kit.wrong("pages", "Type the pages to remove.") }
+            let gone = parse_pages(a.get("pages"), count)?
+            let left = [p for p in all if !gone.contains(p)]
+            if left.is_empty() { fail complete_blood_work.kit.wrong("pages", "That would remove every page.") }
+            one(path, "shorter", take(left))?
+        }
+        "reorder-pdf-pages" => {
+            let first = parse_pages(a.get("order"), count, "order")?
+            let order: Vec<u64> = []
+            for p in first {
+                if order.contains(p) { fail complete_blood_work.kit.wrong("order", "Page ${p + 1} is listed twice.") }
+                order.push(p)
+            }
+            for p in all { if !order.contains(p) { order.push(p) } }
+            one(path, "reordered", take(order))?
+        }
+        "reverse-pdf" => one(path, "reversed", take([count - 1 - i for i in 0..count]))?
+        "pdf-odd-even" => {
+            let odd = take([p for p in all if p % 2 == 0])
+            let even = take([p for p in all if p % 2 == 1])
+            let which = a.get("which")
+            if which != "Odd pages" && even.is_empty() { fail complete_blood_work.kit.wrong("file", "This PDF has one page, so there are no even pages.") }
+            match which {
+                "Odd pages" => one(path, "odd pages", odd)?
+                "Even pages" => one(path, "even pages", even)?
+                _ => build([path.clone()], [Output { name: "${stem(path)} odd pages", pages: odd }, Output { name: "${stem(path)} even pages", pages: even }], "${stem(path)} odd and even")?
+            }
+        }
+        "rotate-pdf" => {
+            let chosen = parse_pages(a.get("pages"), count)?
+            let by: u64 = match a.get("turn") { "Right" => 90, "Left" => 270, _ => 180 }
+            one(path, "rotated", [[0, p, if chosen.contains(p) { by } else { 0 }] for p in all])?
+        }
+        "duplicate-pdf-pages" => {
+            let chosen = parse_pages(a.get("pages"), count)?
+            let extra = a.whole("copies", 1, 100)?
+            let order: Vec<u64> = []
+            for p in all {
+                order.push(p)
+                if chosen.contains(p) { for _i in 0..extra { order.push(p) } }
+                if order.len() > 20_000 { fail complete_blood_work.kit.wrong("copies", "That is too many pages at once.") }
+            }
+            one(path, "with copies", take(order))?
+        }
+        _ => fail complete_blood_work.kit.problem("This tool is missing.")
+    }
+}
+
+/// Front 1, back 1, front 2, back 2. A side with more pages carries on alone.
+pub fn woven(fronts: u64, backs: u64, reversed: bool) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for i in 0..std.num.max(fronts, backs) {
+        if i < fronts { out.push([0, i, 0]) }
+        if i < backs { out.push([1, if reversed { backs - 1 - i } else { i }, 0]) }
+    }
+    out
+}
+
+// --- Words stamped on pages ---
+
+@derive(std.Json)
+priv struct Stamp { text: str, at: str, size: f64, color: str = "Black", opacity: f64 = 1.0 }
+@derive(std.Json)
+priv struct Stamped { file: str, name: str, stamps: Vec<Vec<Stamp>> }
+@derive(std.Json)
+priv struct StampAsk { files: Vec<Stamped> }
+
+priv fn point_size(a: complete_blood_work.kit.Args) -> f64 fails { complete_blood_work.kit.Problem } {
+    let size = a.num("size")
+    if size < 4.0 || size > 400.0 { fail complete_blood_work.kit.wrong("size", "Use a letter size from 4 to 400.") }
+    size
+}
+
+priv fn stamp(move files: Vec<Stamped>, note: str = "") -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    done("stamp", std.json.encode(StampAsk { files }), note)?
+}
+
+@derive(std.Json)
+priv struct Nothing {}
+@derive(std.Json)
+priv struct Mac { metric: bool = true, today: str = "" }
+
+priv fn this_mac() -> Mac needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } { ask<Mac>("paper", std.json.encode(Nothing {}))? }
+
+priv fn fill(words: str, page: u64, pages: u64, date: str, name: str) -> str {
+    words.replace("{page}", "$page").replace("{pages}", "$pages").replace("{date}", date).replace("{file}", name)
+}
+
+priv fn stamp_job(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let size = point_size(a)?
+    if id == "bates-number" { return bates(a, size)? }
+    let path = a.get("file")
+    let count = pages_of(path)?.len()
+    let chosen = parse_pages(a.get("pages"), count)?
+    let first: i64 = if id == "number-pdf-pages" { a.whole("start", 0, 1_000_000)? } else { 1 }
+    let total = first.to_u64() + count - 1
+    let today = this_mac()?.today
+    let marks: Vec<Vec<Stamp>> = []
+    for page in 0..count {
+        let here: Vec<Stamp> = []
+        if chosen.contains(page) {
+            match id {
+                "number-pdf-pages" => {
+                    // Counted over the chosen pages only, so that skipping the cover keeps 1 for the next one.
+                    let before = [p for p in chosen if p < page].len()
+                    let n = first.to_u64() + before
+                    let of = first.to_u64() + chosen.len() - 1
+                    let words = match a.get("style") {
+                        "1" => "$n"
+                        "Page 1" => "Page $n"
+                        "1 / 10" => "$n / $of"
+                        "Page 1 of 10" => "Page $n of $of"
+                        _ => "- $n -"
+                    }
+                    here.push(Stamp { text: words, at: std.text.lower(a.get("position")), size })
+                }
+                "pdf-header-footer" => {
+                    let slots: [(str, str); 6] = [("header-left", "top left"), ("header", "top center"), ("header-right", "top right"), ("footer-left", "bottom left"), ("footer", "bottom center"), ("footer-right", "bottom right")]
+                    for slot in slots {
+                        let words = a.get(slot.0)
+                        if !words.trim().is_empty() { here.push(Stamp { text: fill(words, page + 1, total, today, stem(path)), at: slot.1.clone(), size }) }
+                    }
+                }
+                "date-pdf" => {
+                    let words = a.get("date")
+                    here.push(Stamp { text: if words.trim().is_empty() { today.clone() } else { words }, at: std.text.lower(a.get("position")), size })
+                }
+                _ => {
+                    let opacity = a.num("opacity")
+                    if opacity < 1.0 || opacity > 100.0 { fail complete_blood_work.kit.wrong("opacity", "Use a strength from 1 to 100.") }
+                    here.push(Stamp { text: a.get("text"), at: "middle", size, color: a.get("color"), opacity: opacity / 100.0 })
+                }
+            }
+        }
+        marks.push(here)
+    }
+    if id == "pdf-header-footer" {
+        let any = false
+        for m in marks { if !m.is_empty() { any = true } }
+        if !any { fail complete_blood_work.kit.wrong("footer", "Type something for at least one of the six places.") }
+    }
+    let suffix = match id { "number-pdf-pages" => "numbered", "pdf-header-footer" => "with header", "date-pdf" => "dated", _ => "watermarked" }
+    stamp([Stamped { file: path.clone(), name: "${stem(path)} $suffix", stamps: marks }])?
+}
+
+priv fn bates(a: complete_blood_work.kit.Args, size: f64) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let number: i64 = a.whole("start", 0, 999_999_999)?
+    let next = number.to_u64()
+    let digits = a.whole("digits", 1, 12)?.to_u64()
+    let at = std.text.lower(a.get("position"))
+    let files: Vec<Stamped> = []
+    let ranges: Vec<str> = []
+    for path in a.files("files") {
+        let count = pages_of(path)?.len()
+        let marks: Vec<Vec<Stamp>> = []
+        let first = ""
+        let last = ""
+        for _page in 0..count {
+            let n = "$next"
+            while n.len() < digits { n = "0$n" }
+            last = "${a.get("prefix")}$n${a.get("suffix")}"
+            if first.is_empty() { first = last.clone() }
+            marks.push([Stamp { text: last.clone(), at: at.clone(), size }])
+            next += 1
+        }
+        ranges.push("${stem(path)}: $first to $last")
+        files.push(Stamped { file: path.clone(), name: "${stem(path)} bates", stamps: marks })
+    }
+    let out = stamp(files)?
+    out.text = std.text.join(ranges, "\n")
+    out
+}
+
+// --- Pages on sheets ---
+
+@derive(std.Json)
+pub struct Sheet { pub w: f64, pub h: f64, pub cells: Vec<Vec<f64>> }
+@derive(std.Json)
+priv struct ImposeAsk { file: str, name: str, sheets: Vec<Sheet>, turning: bool = false, border: bool = false }
+
+/// Paper in points, upright.
+priv fn paper_size(name: str) -> (f64, f64) needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let chosen = if name == "Automatic" { if this_mac()?.metric { "A4" } else { "US Letter" } } else { name.clone() }
+    match chosen {
+        "A3" => (842.0, 1191.0)
+        "A5" => (420.0, 595.0)
+        "US Letter" => (612.0, 792.0)
+        "US Legal" => (612.0, 1008.0)
+        _ => (595.0, 842.0)
+    }
+}
+
+pub fn points(mm: f64) -> f64 { mm * 72.0 / 25.4 }
+
+/// `per` pages on each sheet, read left to right, top to bottom.
+pub fn grid_sheets(count: u64, per: u64, paper: (f64, f64), wide_pages: bool) -> Vec<Sheet> {
+    // Columns and rows for upright pages; two and six go on a sheet turned on its side.
+    let shape: (u64, u64, bool) = match per { 2 => (2, 1, true), 4 => (2, 2, false), 6 => (3, 2, true), 9 => (3, 3, false), _ => (4, 4, false) }
+    let columns = if wide_pages { shape.1 } else { shape.0 }
+    let rows = if wide_pages { shape.0 } else { shape.1 }
+    let sideways = shape.2 != wide_pages
+    let w = if sideways { paper.1 } else { paper.0 }
+    let h = if sideways { paper.0 } else { paper.1 }
+    let edge = 18.0
+    let gap = 9.0
+    let cw = (w - 2.0 * edge - gap * (columns - 1).to_f64()) / columns.to_f64()
+    let ch = (h - 2.0 * edge - gap * (rows - 1).to_f64()) / rows.to_f64()
+    let out: Vec<Sheet> = []
+    loop (first: u64 = 0) {
+        if first >= count { break }
+        let cells: Vec<Vec<f64>> = []
+        for i in 0..std.num.min(per, count - first) {
+            let x = edge + (i % columns).to_f64() * (cw + gap)
+            let y = h - edge - ch - (i / columns).to_f64() * (ch + gap)
+            cells.push([(first + i).to_f64(), x, y, cw, ch])
+        }
+        out.push(Sheet { w, h, cells })
+        continue(first + per)
+    }
+    out
+}
+
+priv fn leaf(n: u64, count: u64) -> i64 { if n < count { n.to_i64() } else { -1 } }
+
+/// The page numbers (from 0, -1 for blank) on each side of a folded booklet: front left, front
+/// right, then back left, back right.
+pub fn booklet_order(count: u64) -> Vec<(i64, i64)> {
+    let total = (count + 3) / 4 * 4
+    let out: Vec<(i64, i64)> = []
+    for i in 0..total / 4 {
+        out.push((leaf(total - 1 - 2 * i, count), leaf(2 * i, count)))
+        out.push((leaf(2 * i + 1, count), leaf(total - 2 - 2 * i, count)))
+    }
+    out
+}
+
+priv fn mm(a: complete_blood_work.kit.Args, key: str) -> f64 fails { complete_blood_work.kit.Problem } {
+    let x = a.num(key)
+    if x < 0.0 || x > 500.0 { fail complete_blood_work.kit.wrong(key, "Use a number of millimeters from 0 to 500.") }
+    points(x)
+}
+
+priv fn impose(path: str, suffix: str, move sheets: Vec<Sheet>, note: str, turning: bool = false, border: bool = false) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    done("impose", std.json.encode(ImposeAsk { file: path.clone(), name: "${stem(path)} $suffix", sheets, turning, border }), note)?
+}
+
+priv fn layout_job(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let path = a.get("file")
+    let pages = pages_of(path)?
+    let count = pages.len()
+    match id {
+        "n-up-pdf" => {
+            let per = (try std.num.parse_u64(a.get("per"))).ok() ?? 2
+            let sheets = grid_sheets(count, per, paper_size(a.get("paper"))?, pages[0].w > pages[0].h)
+            impose(path, "$per per sheet", sheets, "Links, bookmarks and form fields are not kept.", true, a.on("border"))?
+        }
+        "pdf-booklet" => {
+            let size = paper_size(a.get("paper"))?
+            let w = size.1
+            let h = size.0
+            let sheets: Vec<Sheet> = []
+            for side in booklet_order(count) {
+                sheets.push(Sheet { w, h, cells: [[side.0.to_f64(), 0.0, 0.0, w / 2.0, h], [side.1.to_f64(), w / 2.0, 0.0, w / 2.0, h]] })
+            }
+            impose(path, "booklet", sheets, "Print on both sides, flipping on the short edge, then fold the stack in half. Links and bookmarks are not kept.")?
+        }
+        "pdf-margins" => {
+            let edge = mm(a, "margin")?
+            let extra = mm(a, "binding")?
+            if edge == 0.0 && extra == 0.0 { fail complete_blood_work.kit.wrong("margin", "Type how much room to add.") }
+            let sheets: Vec<Sheet> = []
+            for i in 0..count {
+                let left = if a.on("mirror") && i % 2 == 1 { edge } else { edge + extra }
+                let p = pages[i].clone()
+                sheets.push(Sheet { w: p.w + 2.0 * edge + extra, h: p.h + 2.0 * edge, cells: [[i.to_f64(), left, edge, p.w, p.h]] })
+            }
+            impose(path, "with margins", sheets, "Links, bookmarks and form fields are not kept.")?
+        }
+        "resize-pdf" => {
+            let size = paper_size(a.get("paper"))?
+            let sheets: Vec<Sheet> = []
+            for i in 0..count {
+                let wide = pages[i].w > pages[i].h
+                let w = if wide { size.1 } else { size.0 }
+                let h = if wide { size.0 } else { size.1 }
+                sheets.push(Sheet { w, h, cells: [[i.to_f64(), 0.0, 0.0, w, h]] })
+            }
+            impose(path, a.get("paper"), sheets, "Links, bookmarks and form fields are not kept.")?
+        }
+        _ => fail complete_blood_work.kit.problem("This tool is missing.")
+    }
+}
+
+@derive(std.Json)
+priv struct CropAsk { file: str, name: str, trim: Vec<f64>, auto: bool, pages: Vec<u64> }
+
+priv fn crop(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let path = a.get("file")
+    let pages = parse_pages(a.get("pages"), pages_of(path)?.len())?
+    let auto = id == "trim-pdf-whitespace"
+    let trim: Vec<f64> = []
+    if auto { trim = [mm(a, "keep")?, 0.0, 0.0, 0.0] }
+    else { trim = [mm(a, "left")?, mm(a, "top")?, mm(a, "right")?, mm(a, "bottom")?] }
+    done("crop", std.json.encode(CropAsk { file: path.clone(), name: "${stem(path)} cropped", trim, auto, pages }), "The trimmed edges are hidden, not erased: another program could show them again.")?
+}
+
+// --- Out of a PDF and into one ---
+
+@derive(std.Json)
+priv struct PictureAsk { file: str, pages: Vec<u64>, dpi: f64, format: str }
+@derive(std.Json)
+priv struct FromPictures { files: Vec<str>, w: f64, h: f64, margin: f64, name: str }
+@derive(std.Json)
+priv struct Words { pages: Vec<str> = [] }
+@derive(std.Json)
+priv struct SaveText { file: str, name: str, ending: str, text: str }
+
+priv fn words_of(path: str) -> Vec<str> needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    ask<Words>("words", std.json.encode(FileAsk { file: path.clone() }))?.pages
+}
+
+priv fn some_words(pages: [str]) -> () fails { complete_blood_work.kit.Problem } {
+    for p in pages { if !p.trim().is_empty() { return } }
+    fail complete_blood_work.kit.wrong("file", "This PDF holds no text, only pictures. To copy from a scan, use Copy text from screen.")
+}
+
+priv fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+/// Lines that end a sentence, or are short, end a paragraph; the rest are joined again.
+pub fn paragraphs(page: str) -> Vec<str> {
+    let lines = [l.trim().clone() for l in std.text.split(page.replace("\r", ""), "\n")]
+    let longest: u64 = 0
+    for l in lines { longest = std.num.max(longest, l.len()) }
+    let out: Vec<str> = []
+    let so_far = ""
+    for l in lines {
+        if !l.is_empty() {
+            if !so_far.is_empty() { so_far.push(" ") }
+            so_far.push(l)
+        }
+        let stops = l.ends_with(".") || l.ends_with("!") || l.ends_with("?") || l.ends_with(":")
+        if !so_far.is_empty() && (l.is_empty() || l.len() * 3 < longest * 2 || (stops && l.len() * 10 < longest * 9)) {
+            out.push(so_far.clone())
+            so_far = ""
+        }
+    }
+    if !so_far.is_empty() { out.push(so_far) }
+    out
+}
+
+/// Words, characters, and characters without spaces.
+pub fn counts(text: str) -> (u64, u64, u64) {
+    let characters: u64 = 0
+    let visible: u64 = 0
+    for c in text.chars() {
+        if c == '\n' || c == '\r' { continue }
+        characters += 1
+        if c != ' ' && c != '\t' { visible += 1 }
+    }
+    (std.text.split_whitespace(text).len(), characters, visible)
+}
+
+priv fn out_job(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let path = a.get("file")
+    match id {
+        "pdf-to-images" => {
+            let pages = parse_pages(a.get("pages"), pages_of(path)?.len())?
+            let format = if a.get("format") == "PNG" { "png" } else { "jpg" }
+            done("to_pictures", std.json.encode(PictureAsk { file: path, pages, dpi: a.num("dpi"), format: format.clone() }))?
+        }
+        "pdf-to-text" => {
+            let pages = words_of(path)?
+            some_words(pages)?
+            let all = std.text.join([p.trim().clone() for p in pages], "\n\n")
+            let out = done("save_text", std.json.encode(SaveText { file: path.clone(), name: stem(path), ending: "txt", text: "$all\n" }))?
+            out.answer = plural(std.text.split_whitespace(all).len(), "word")
+            out.text = all
+            out
+        }
+        "pdf-to-html" => {
+            let pages = words_of(path)?
+            some_words(pages)?
+            let html = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>${escaped(stem(path))}</title>\n<style>body{font-family:-apple-system,sans-serif;max-width:40em;margin:2em auto;padding:0 1em;line-height:1.5}</style>\n</head>\n<body>\n"
+            for i in 0..pages.len() {
+                html.push("<section>\n")
+                for p in paragraphs(pages[i]) { html.push("<p>${escaped(p)}</p>\n") }
+                html.push("</section>\n")
+                if i + 1 < pages.len() { html.push("<hr>\n") }
+            }
+            html.push("</body>\n</html>\n")
+            done("save_text", std.json.encode(SaveText { file: path.clone(), name: stem(path), ending: "html", text: html }), "Only the words are kept: no pictures, columns or styling.")?
+        }
+        _ => {
+            let pages = words_of(path)?
+            let total = counts(std.text.join(pages, "\n"))
+            let out = complete_blood_work.kit.answer(plural(total.0, "word"))
+            out.row("Pages", "${pages.len()}")
+            out.row("Characters", "${total.1}")
+            out.row("Characters without spaces", "${total.2}")
+            out.row("Reading time", "about ${plural((total.0 + 229) / 230, "minute")}")
+            for i in 0..std.num.min(pages.len(), 200) { out.row("Page ${i + 1}", plural(counts(pages[i]).0, "word")) }
+            if total.0 == 0 { out.note = "There is no text here. A scanned page is a picture of words." }
+            out
+        }
+    }
+}
+
+// --- About a file ---
+
+priv fn bytes_words(n: u64) -> str {
+    if n < 1000 { "$n bytes" }
+    else if n < 1_000_000 { "${complete_blood_work.kit.pretty(n.to_f64() / 1000.0, 0)} KB" }
+    else { "${complete_blood_work.kit.pretty(n.to_f64() / 1000000.0, 1)} MB" }
+}
+
+/// The paper's name for a size in points, if it has one.
+pub fn paper_name(w: f64, h: f64) -> str {
+    let short = std.f64.min(w, h)
+    let long = std.f64.max(w, h)
+    let known: [(str, f64, f64); 6] = [("A3", 842.0, 1191.0), ("A4", 595.0, 842.0), ("A5", 420.0, 595.0), ("US Letter", 612.0, 792.0), ("US Legal", 612.0, 1008.0), ("Tabloid", 792.0, 1224.0)]
+    for k in known { if std.f64.abs(short - k.1) < 3.0 && std.f64.abs(long - k.2) < 3.0 { return k.0.clone() } }
+    "custom"
+}
+
+priv fn size_words(p: Page) -> str {
+    let w = complete_blood_work.kit.pretty(p.w * 25.4 / 72.0, 0)
+    let h = complete_blood_work.kit.pretty(p.h * 25.4 / 72.0, 0)
+    let way = if std.f64.abs(p.w - p.h) < 1.0 { "square" } else if p.w > p.h { "landscape" } else { "portrait" }
+    let turned = if p.turn != 0 { ", turned ${p.turn}\u{b0}" } else { "" }
+    "${paper_name(p.w, p.h)}, $w \u{d7} $h mm, $way$turned"
+}
+
+priv fn yes(b: bool) -> str { if b { "Yes" } else { "No" } }
+
+priv fn about(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let i = look(a.get("file"))?
+    let show = a.get("show")
+    let all = show == "Everything"
+    let out = complete_blood_work.kit.answer(if i.locked { "Locked with a password" } else { plural(i.pages.len(), "page") })
+    if all || show == "Size" { out.row("File size", bytes_words(i.bytes)) }
+    if show == "Size" && !i.locked {
+        let attached: u64 = 0
+        for f in i.attachments { attached += (try std.num.parse_u64(f[1])).ok() ?? 0 }
+        out.answer = bytes_words(i.bytes)
+        out.row("Pictures (${i.images})", bytes_words(i.image_bytes))
+        out.row("Attached files (${i.attachments.len()}), unpacked", bytes_words(attached))
+        out.row("Text, fonts, drawings and the rest", bytes_words(if i.bytes > i.image_bytes { i.bytes - i.image_bytes } else { 0 }))
+        out.row("Per page", bytes_words(i.bytes / std.num.max(i.pages.len(), 1)))
+        out.note = if i.image_bytes * 2 > i.bytes { "Mostly pictures: Compress a PDF can help." } else { "Mostly text and fonts: compressing will not help much." }
+    }
+    if all || show == "Version and security" {
+        out.row("PDF version", i.version)
+        out.row("Password or limits", if !i.encrypted { "None" } else { "Protected with ${i.cipher}" })
+        if i.encrypted && !i.locked {
+            out.row("Printing allowed", yes(i.printing))
+            out.row("Copying allowed", yes(i.copying))
+        }
+        if !i.locked {
+            out.row("Tagged for screen readers", yes(i.tagged))
+            out.row("Fast web view", yes(i.fast))
+        }
+    }
+    if i.locked { return out.noted("Unlock it to see what is inside.") }
+    if all || show == "Page sizes" || show == "Page count" {
+        let sizes: Vec<str> = []
+        for p in i.pages { sizes.push(size_words(p)) }
+        if show == "Page sizes" {
+            for n in 0..std.num.min(sizes.len(), 500) { out.row("Page ${n + 1}", sizes[n]) }
+        } else {
+            let seen: Vec<str> = []
+            for s in sizes { if !seen.contains(s) { seen.push(s.clone()) } }
+            for s in seen { out.row(plural([x.clone() for x in sizes if x == s].len(), "page"), s.clone()) }
+        }
+    }
+    if all { for m in i.meta { out.row(m[0], m[1]) } }
+    if all || show == "Fonts" {
+        for f in i.fonts {
+            out.row(f.name, "${f.type}, ${if f.embedded { if f.part { "inside the file (only the letters used)" } else { "inside the file" } } else { "not inside: the reader's Mac fills in" }}")
+        }
+        if i.fonts.is_empty() && show == "Fonts" { out.note = "No fonts: the pages are pictures or drawings." }
+    }
+    if all || show == "Colors and notes" {
+        if !i.colors.is_empty() { out.row("Picture colors", std.text.join(i.colors, ", ")) }
+        for k in i.annotations { out.row(if k[0] == "Widget" { "Form fields" } else { "${k[0]} notes" }, k[1]) }
+        if show == "Colors and notes" && i.colors.is_empty() && i.annotations.is_empty() { out.note = "No pictures and no notes. Colors of text and drawings are not listed." }
+    }
+    if all { for f in i.attachments { out.row("Attached file", "${f[0]} (${bytes_words((try std.num.parse_u64(f[1])).ok() ?? 0)})") } }
+    out
+}
+
+// --- Details, size, passwords ---
+
+@derive(std.Json)
+priv struct DetailsAsk { file: str, name: str, remove: bool, title: str = "", author: str = "", subject: str = "", keywords: str = "" }
+@derive(std.Json)
+priv struct CompressAsk { file: str, name: str, level: u64 }
+@derive(std.Json)
+priv struct Shrunk { files: Vec<str> = [], before: u64 = 0, after: u64 = 0 }
+@derive(std.Json)
+priv struct SecurityAsk { file: str, name: str, mode: str, password: str = "", owner: str = "", printing: bool = false, copying: bool = false, editing: bool = false }
+@derive(std.Json)
+priv struct NameAsk { file: str, name: str }
+@derive(std.Json)
+priv struct Flattened { files: Vec<str> = [], fields: u64 = 0, others: u64 = 0 }
+@derive(std.Json)
+priv struct Saved { files: Vec<str> = [], skipped: u64 = 0 }
+
+/// The Mac's PDF encryption reads no more than the first 32 bytes of a password.
+priv fn short_enough(p: str, field: str) -> () fails { complete_blood_work.kit.Problem } {
+    if p.len() > 32 { fail complete_blood_work.kit.wrong(field, "Use a password of at most 32 letters.") }
+}
+
+priv fn twice(a: complete_blood_work.kit.Args, key: str) -> str fails { complete_blood_work.kit.Problem } {
+    let p = a.get(key)
+    short_enough(p, key)?
+    if p != a.get("again") { fail complete_blood_work.kit.wrong("again", "The two passwords are not the same.") }
+    p
+}
+
+priv fn secure(path: str, suffix: str, mode: str, a: complete_blood_work.kit.Args, password: str, owner: str, note: str) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    done("security", std.json.encode(SecurityAsk {
+        file: path.clone(), name: "${stem(path)} $suffix", mode: mode.clone(), password: password.clone(), owner: owner.clone(),
+        printing: a.on("printing"), copying: a.on("copying"), editing: a.on("editing")
+    }), note)?
+}
+
+priv fn file_job(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let path = a.get("file")
+    match id {
+        "edit-pdf-metadata" => {
+            let ask = DetailsAsk { file: path.clone(), name: "${stem(path)} edited", remove: false, title: a.get("title").trim().clone(), author: a.get("author").trim().clone(), subject: a.get("subject").trim().clone(), keywords: a.get("keywords").trim().clone() }
+            if ask.title.is_empty() && ask.author.is_empty() && ask.subject.is_empty() && ask.keywords.is_empty() { fail complete_blood_work.kit.wrong("title", "Type at least one detail to change.") }
+            done("details", std.json.encode(ask))?
+        }
+        "remove-pdf-metadata" => done("details", std.json.encode(DetailsAsk { file: path.clone(), name: "${stem(path)} cleaned", remove: true }), "Attached files are dropped too. The Mac still notes when and with what the copy was made. Details inside pictures stay.")?
+        "compress-pdf" => {
+            let level: u64 = match a.get("level") { "A little" => 1, "A lot" => 3, _ => 2 }
+            let r = ask<Shrunk>("compress", std.json.encode(CompressAsk { file: path.clone(), name: "${stem(path)} smaller", level }))?
+            let saved = if r.before > r.after { (r.before - r.after) * 100 / r.before } else { 0 }
+            let out = complete_blood_work.kit.Out { files: r.files, answer: "$saved% smaller" }
+            out.row("Before", bytes_words(r.before))
+            out.row("After", bytes_words(r.after))
+            out.noted("Pictures lose some detail. Your original is unchanged.")
+        }
+        "protect-pdf" => secure(path, "protected", "protect", a, twice(a, "password")?, "", "Keep the password somewhere safe: the file cannot be opened without it.")?
+        "unlock-pdf" => secure(path, "unlocked", "unlock", a, a.get("password"), "", "This copy has no password and no limits.")?
+        "change-pdf-password" => {
+            let new = twice(a, "new")?
+            secure(path, "new password", "change", a, a.get("password"), new, "The original still opens with the old password.")?
+        }
+        "restrict-pdf" => {
+            if a.on("printing") && a.on("copying") && a.on("editing") { fail complete_blood_work.kit.wrong("printing", "Everything is allowed, so there is nothing to limit.") }
+            short_enough(a.get("owner"), "owner")?
+            secure(path, "limited", "restrict", a, "", a.get("owner"), "These are polite requests: most PDF readers follow them, but some tools ignore them.")?
+        }
+        "flatten-pdf" => {
+            let r = ask<Flattened>("flatten", std.json.encode(NameAsk { file: path.clone(), name: "${stem(path)} flattened" }))?
+            let out = complete_blood_work.kit.Out { files: r.files, answer: "Done" }
+            out.row("Form fields fixed", "${r.fields}")
+            out.row("Comments and marks fixed", "${r.others}")
+            out.noted("Answers can no longer be changed in this copy.")
+        }
+        "extract-pdf-images" => {
+            let r = ask<Saved>("pictures_inside", std.json.encode(FileAsk { file: path.clone() }))?
+            let out = complete_blood_work.kit.Out { files: r.files, answer: plural(r.files.len(), "picture") }
+            if r.skipped > 0 { out.note = "${plural(r.skipped, "picture")} stored in an unusual way could not be saved." }
+            out
+        }
+        "extract-pdf-attachments" => done("files_inside", std.json.encode(FileAsk { file: path.clone() }), "Only open attached files if you trust where the PDF came from.")?
+        _ => fail complete_blood_work.kit.problem("This tool is missing.")
+    }
+}
+
+// --- Redaction ---
+
+@derive(std.Json)
+priv struct RedactAsk { file: str, name: str, words: Vec<str> }
+@derive(std.Json)
+priv struct Redacted { files: Vec<str> = [], found: Vec<u64> = [], elsewhere: u64 = 0, pages: Vec<u64> = [] }
+
+priv fn redact(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let words: Vec<str> = []
+    for line in a.lines("words") {
+        let word = std.text.join(std.text.split_whitespace(line), " ")
+        if word.is_empty() { continue }
+        if std.text.split(word, "").len() < 2 && word.len() < 2 { fail complete_blood_work.kit.wrong("words", "\"$word\" is too short: it would black out single letters everywhere.") }
+        if !words.contains(word) { words.push(word) }
+    }
+    if words.is_empty() { fail complete_blood_work.kit.wrong("words", "Type the words to remove, one per line.") }
+    let path = a.get("file")
+    let r = ask<Redacted>("redact", std.json.encode(RedactAsk { file: path.clone(), name: "${stem(path)} redacted", words: [w.clone() for w in words] }))?
+    let total = r.elsewhere
+    for n in r.found { total += n }
+    let out = complete_blood_work.kit.Out { files: r.files, answer: "${plural(total, "match")} removed".replace("matchs", "matches") }
+    let missing: Vec<str> = []
+    for i in 0..words.len() {
+        let n = r.found.get_cloned(i) ?? 0
+        out.row(words[i], "$n on the pages")
+        if n == 0 { missing.push(words[i].clone()) }
+    }
+    if r.elsewhere > 0 { out.row("In notes, bookmarks or details", "${r.elsewhere}") }
+    let note = if r.pages.is_empty() { "" } else { "${if r.pages.len() == 1 { "Page" } else { "Pages" }} ${std.text.join(["$p" for p in r.pages], ", ")} became ${if r.pages.len() == 1 { "a picture" } else { "pictures" }}, so text there can no longer be selected. " }
+    note.push("Hidden details and attached files were removed. Words inside pictures or scans are not found, so look through the result.")
+    if !missing.is_empty() { note.push(" Not seen on any page: ${std.text.join(missing, ", ")}.") }
+    out.noted(note)
+}
+
+// --- Documents to PDF ---
+
+@derive(std.Json)
+priv struct Convert { kind: str, file: str, text: str = "", folder: str = "", name: str, w: f64, h: f64, margin: f64, size: f64, mono: bool = false }
+
+const STYLE: str = "<style>body{font-family:'Helvetica Neue',Helvetica;font-size:SIZEpx;line-height:1.45}p,pre,blockquote,table{margin-top:0;margin-bottom:0.8em}ul,ol{margin-top:0.4em;margin-bottom:0.8em}h1,h2,h3{margin-top:0.6em;margin-bottom:0.4em}h1{font-size:1.9em}h2{font-size:1.45em}h3{font-size:1.2em}code,pre{font-family:Menlo;font-size:0.9em}table{border-collapse:collapse}td,th{border:1px solid #999;padding:3px 8px}blockquote{color:#555;margin-left:1.5em}</style>"
+
+/// The page a Markdown document becomes before it is laid out.
+pub fn markdown_page(text: str, size: f64) -> str {
+    "<html><head><meta charset=\"utf-8\">${STYLE.replace("SIZE", "$size")}</head><body>${md.to_html_with(text, md.Options.gfm())}</body></html>"
+}
+
+priv fn documents(a: complete_blood_work.kit.Args) -> str needs { std.sys.Env } {
+    let folder = a.get("folder")
+    if folder.is_empty() { "${std.sys.Env.var("HOME") ?? ""}/Documents" } else { folder }
+}
+
+priv fn convert(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let size = point_size(a)?
+    let paper = paper_size(a.get("paper"))?
+    let margin = mm(a, "margin")?
+    if margin * 2.0 > paper.0 * 0.7 { fail complete_blood_work.kit.wrong("margin", "That margin leaves too little room for words.") }
+    let path = a.get("file")
+    let typed = a.get("text")
+    if path.is_empty() && typed.trim().is_empty() { fail complete_blood_work.kit.wrong("file", "Choose a file, or type some words.") }
+    let name = if !path.is_empty() { stem(path) } else if a.get("name").trim().is_empty() { "Document" } else { a.get("name").trim().clone() }
+    let ask = Convert { kind: "text", file: path.clone(), text: typed, folder: documents(a), name: name.clone(), w: paper.0, h: paper.1, margin, size, mono: a.on("mono") }
+    let note = ""
+    match id {
+        "markdown-to-pdf" => {
+            if !path.is_empty() {
+                ask.text = std.sys.Fs.read_text(path) catch {
+                    std.sys.IoError { .. } => fail complete_blood_work.kit.wrong("file", "That file could not be read.")
+                    Malformed { .. } => fail complete_blood_work.kit.wrong("file", "That file is not plain text.")
+                }
+                ask.file = ""
+                // Saved next to the Markdown file.
+                let parts = std.text.split(path, "/")
+                ask.folder = std.text.join(parts[0..parts.len() - 1].to_vec(), "/")
+            }
+            if ask.text.len() > 2_000_000 { fail complete_blood_work.kit.wrong("file", "That is too big to lay out.") }
+            ask.text = markdown_page(ask.text, size)
+            ask.kind = "html"
+            note = "Pictures are left out."
+        }
+        "html-to-pdf" => { ask.kind = "html"; note = "Pictures, scripts and anything from the internet are left out." }
+        "word-to-pdf" => { ask.kind = "word"; note = "Headers, footers and some pictures or layouts may be lost. Check the result." }
+        "rtf-to-pdf" => ask.kind = if std.text.lower(path).ends_with(".rtfd") { "word" } else { "rtf" }
+        _ => {}
+    }
+    // The reader of rich text needs the file itself.
+    if ask.kind == "rtf" { ask.kind = "word" }
+    done("convert", std.json.encode(ask), note)?
+}
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     match id {
+        "merge-pdf" => {
+            let files = a.files("files")
+            if files.len() < 2 { fail complete_blood_work.kit.wrong("files", "Choose at least two PDF files.") }
+            let pages: Vec<Vec<u64>> = []
+            for f in 0..files.len() { for p in 0..pages_of(files[f])?.len() { pages.push([f, p, 0]) } }
+            let name = "${stem(files[0])} merged"
+            build(files, [Output { name, pages }], "", "If two of the files are forms with the same field names, check the answers.")?
+        }
+        "split-pdf" => split(a)?
+        "insert-pdf" => {
+            let path = a.get("file")
+            let other = a.get("other")
+            let count = pages_of(path)?.len()
+            let added = pages_of(other)?.len()
+            let after = a.whole("after", 0, 1_000_000)?.to_u64()
+            if after > count { fail complete_blood_work.kit.wrong("after", "This PDF has ${plural(count, "page")}.") }
+            let pages = take([i for i in 0..after])
+            for p in 0..added { pages.push([1, p, 0]) }
+            for p in after..count { pages.push([0, p, 0]) }
+            build([path.clone(), other], [Output { name: "${stem(path)} combined", pages }], "")?
+        }
+        "merge-scans" => {
+            let front = a.get("file")
+            let back = a.get("backs")
+            let pages = woven(pages_of(front)?.len(), pages_of(back)?.len(), a.on("reversed"))
+            build([front.clone(), back], [Output { name: "${stem(front)} both sides", pages }], "")?
+        }
+        "extract-pdf-pages" | "delete-pdf-pages" | "reorder-pdf-pages" | "reverse-pdf" | "pdf-odd-even" | "rotate-pdf" | "duplicate-pdf-pages" => page_job(id, a)?
+        "number-pdf-pages" | "pdf-header-footer" | "date-pdf" | "bates-number" | "watermark-pdf" => stamp_job(id, a)?
+        "n-up-pdf" | "pdf-booklet" | "pdf-margins" | "resize-pdf" => layout_job(id, a)?
+        "crop-pdf" | "trim-pdf-whitespace" => crop(id, a)?
+        "images-to-pdf" => {
+            let size: (f64, f64) = if a.get("paper") == "Same shape as the picture" { (0.0, 0.0) } else { paper_size(a.get("paper"))? }
+            let margin = mm(a, "margin")?
+            if margin > 200.0 { fail complete_blood_work.kit.wrong("margin", "Use a smaller white edge.") }
+            done("from_pictures", std.json.encode(FromPictures { files: a.files("files"), w: size.0, h: size.1, margin, name: a.get("name") }))?
+        }
+        "pdf-to-images" | "pdf-to-text" | "pdf-to-html" | "pdf-word-count" => out_job(id, a)?
+        "pdf-info" => about(a)?
+        "edit-pdf-metadata" | "remove-pdf-metadata" | "compress-pdf" | "protect-pdf" | "unlock-pdf" | "change-pdf-password" | "restrict-pdf" | "flatten-pdf" | "extract-pdf-images" | "extract-pdf-attachments" => file_job(id, a)?
+        "redact-pdf" => redact(a)?
+        "text-to-pdf" | "markdown-to-pdf" | "html-to-pdf" | "word-to-pdf" | "rtf-to-pdf" => convert(id, a)?
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
 }
