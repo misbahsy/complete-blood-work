@@ -1,9 +1,1324 @@
 namespace complete_blood_work.tools.everyday
 
-pub fn specs() -> Vec<complete_blood_work.kit.Spec> { [] }
+pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
+    let out = date_specs()
+    for s in time_specs() { out.push(s.clone()) }
+    for s in chance_specs() { out.push(s.clone()) }
+    for s in health_specs() { out.push(s.clone()) }
+    for s in code_specs() { out.push(s.clone()) }
+    out
+}
 
 pub fn run(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     match id {
+        "time-zones" => time_zones(a)?
+        "world-clock" => world_clock(a)?
+        "unix-timestamp" => timestamp(a)?
+        "relative-time" => relative(a)?
+        "random-number" => random_number(a)?
+        "dice" => dice(a)?
+        "coin-flip" => coin(a)?
+        "random-color" => random_color(a)?
+        "random-name" => random_name(a)?
+        "pick-winner" => pick_winner(a)?
+        "make-teams" => make_teams(a)?
+        "qr-read" => read_code(a)?
+        "barcode" => barcode(a)?
+        "qr-file" | "qr-wifi" | "qr-contact" | "qr-email" | "qr-phone" | "qr-sms" | "qr-location" | "qr-event" => make_qr(id, a)?
+        "bmi" => bmi(a)?
+        "calories" => calories(a)?
+        "running-pace" => pace(a)?
+        _ => dated(id, a, today()?)?
+    }
+}
+
+// MARK: shared
+
+priv fn say(words: str) -> complete_blood_work.kit.Out { complete_blood_work.kit.answer(words) }
+priv fn no(field: str, message: str) -> complete_blood_work.kit.Problem { complete_blood_work.kit.wrong(field, message) }
+priv fn line(key: str, label: str, start: str) -> complete_blood_work.kit.Field { complete_blood_work.kit.line(key, label, start) }
+priv fn num(key: str, label: str, start: str) -> complete_blood_work.kit.Field { complete_blood_work.kit.number(key, label, start) }
+priv fn pick(key: str, label: str, choices: [str]) -> complete_blood_work.kit.Field { complete_blood_work.kit.choice(key, label, choices) }
+priv fn flip(key: str, label: str, on: bool) -> complete_blood_work.kit.Field { complete_blood_work.kit.switch(key, label, on) }
+priv fn box(key: str, label: str, start: str) -> complete_blood_work.kit.Field { complete_blood_work.kit.area(key, label, start) }
+priv fn date(key: str, label: str, start: str) -> complete_blood_work.kit.Field { line(key, label, start).hinted("2026-12-28") }
+
+priv fn tool(id: str, name: str, icon: str, summary: str, keywords: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    complete_blood_work.kit.Spec { id: id.clone(), name: name.clone(), group: .Everyday, icon: icon.clone(), summary: summary.clone(), keywords: keywords.clone(), fields }
+}
+
+priv fn maker(id: str, name: str, icon: str, summary: str, keywords: str, go: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    let s = tool(id, name, icon, summary, keywords, move fields)
+    s.go = go.clone()
+    s
+}
+
+priv fn real(a: complete_blood_work.kit.Args, key: str) -> f64 fails { complete_blood_work.kit.Problem } {
+    let x = a.num(key)
+    if !std.f64.is_finite(x) || std.f64.abs(x) > 1.0e12 { fail no(key, "That number is too big.") }
+    x
+}
+
+priv fn within(a: complete_blood_work.kit.Args, key: str, low: f64, high: f64) -> f64 fails { complete_blood_work.kit.Problem } {
+    let x = real(a, key)?
+    if x < low || x > high { fail no(key, "Please use a number from ${complete_blood_work.kit.pretty(low)} to ${complete_blood_work.kit.pretty(high)}.") }
+    x
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// A short run of digits, and nothing else.
+priv fn small(s: str) -> Option<i64> {
+    if s.is_empty() || s.len() > 15 { return .None }
+    let n: i64 = 0
+    for i in 0..s.len() {
+        if !is_digit(s.byte(i)) { return .None }
+        n = n * 10 + (s.byte(i) - '0').to_i64()
+    }
+    .Some(n)
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+// MARK: dates
+
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+priv const DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+priv fn civil(y: i64, m: i64, d: i64) -> Option<std.time.Date> {
+    if y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    match try std.time.date(y.to_i32(), std.time.Month(m.to_u8()), std.time.Day(d.to_u8())) {
+        .Ok(made) => .Some(made)
+        .Err(_) => .None
+    }
+}
+
+priv fn day_number(d: std.time.Date) -> i64 { std.time.days_from_civil(d) }
+priv fn from_number(n: i64) -> std.time.Date requires n >= -800000 && n <= 3000000 { std.time.civil_from_days(n) }
+/// 0 is Monday.
+priv fn week_day(d: std.time.Date) -> i64 { std.f64.rem_euclid((day_number(d) + 3).to_f64(), 7.0).to_i64() }
+
+/// `d` moved by days, if that is still a year from 1 to 9999.
+priv fn moved(d: std.time.Date, days: i64, field: str) -> std.time.Date fails { complete_blood_work.kit.Problem } {
+    let n = day_number(d)
+    if days < -4000000 || days > 4000000 || n + days < -719162 || n + days > 2932896 { fail no(field, "That goes past the years this can show.") }
+    from_number(n + days)
+}
+
+priv fn months_on(d: std.time.Date, months: i64, field: str) -> std.time.Date fails { complete_blood_work.kit.Problem } {
+    let at = d.year.to_i64() * 12 + d.month.to_i64() - 1 + months
+    if at < 12 || at >= 120000 { fail no(field, "That goes past the years this can show.") }
+    std.time.add_months(d, months)
+}
+
+priv fn iso(d: std.time.Date) -> str {
+    let y = "${d.year}"
+    while y.len() < 4 { y = "0$y" }
+    "$y-${two(d.month.to_i64())}-${two(d.day.to_i64())}"
+}
+
+priv fn long_date(d: std.time.Date) -> str {
+    "${DAYS[week_day(d).to_u64()]}, ${d.day.to_u64()} ${MONTHS[d.month.to_u64() - 1]} ${d.year}"
+}
+
+priv const DATE_HELP: str = "Write the date as year-month-day, such as 2026-12-28."
+
+/// "2026-12-28", "today", or day and month written so that only one reading is possible.
+pub fn read_date(typed: str, today: std.time.Date, field: str) -> std.time.Date fails { complete_blood_work.kit.Problem } {
+    let s = std.text.lower(typed.trim())
+    if s == "today" || s == "now" { return today }
+    if s == "tomorrow" { return moved(today, 1, field)? }
+    if s == "yesterday" { return moved(today, -1, field)? }
+    let parts = std.text.split(s.replace("/", "-").replace(".", "-"), "-")
+    if parts.len() != 3 { fail no(field, DATE_HELP) }
+    let .Some(p) = small(parts[0]) else { fail no(field, DATE_HELP) }
+    let .Some(q) = small(parts[1]) else { fail no(field, DATE_HELP) }
+    let .Some(r) = small(parts[2]) else { fail no(field, DATE_HELP) }
+    if parts[0].len() == 4 {
+        let .Some(d) = civil(p, q, r) else { fail no(field, "There is no such date. $DATE_HELP") }
+        return d
+    }
+    if parts[2].len() != 4 { fail no(field, DATE_HELP) }
+    let month_first = civil(r, p, q)
+    let day_first = civil(r, q, p)
+    if month_first is .Some(x) && day_first is .Some(y) {
+        if x == y { return x }
+        fail no(field, "${typed.trim()} could be ${x.day.to_u64()} ${MONTHS[x.month.to_u64() - 1]} or ${y.day.to_u64()} ${MONTHS[y.month.to_u64() - 1]}. $DATE_HELP")
+    }
+    if month_first is .Some(x) { return x }
+    if day_first is .Some(y) { return y }
+    fail no(field, "There is no such date. $DATE_HELP")
+}
+
+priv fn today() -> std.time.Date needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let now = moment(Ask { kind: "now", to: [] })?
+    let .Some(d) = civil(now.here.y, now.here.mo, now.here.d) else { fail complete_blood_work.kit.problem("The Mac's date could not be read.") }
+    d
+}
+
+priv fn counted(n: i64, one: str) -> str { if n == 1 { "1 $one" } else { "${complete_blood_work.kit.pretty(n.to_f64())} ${one}s" } }
+
+/// Whole years, months and days from `early` to `late`. A month ends early when it has to:
+/// 31 January to 28 February is one month.
+priv fn span(early: std.time.Date, late: std.time.Date) -> (i64, i64, i64) {
+    let months = (late.year.to_i64() - early.year.to_i64()) * 12 + late.month.to_i64() - early.month.to_i64()
+    if std.time.add_months(early, months) > late { months -= 1 }
+    let days = day_number(late) - day_number(std.time.add_months(early, months))
+    (months / 12, months % 12, days)
+}
+
+priv fn spelled(y: i64, m: i64, d: i64) -> str {
+    let parts: Vec<str> = []
+    if y > 0 { parts.push(counted(y, "year")) }
+    if m > 0 { parts.push(counted(m, "month")) }
+    if d > 0 || parts.is_empty() { parts.push(counted(d, "day")) }
+    std.text.join(parts, ", ")
+}
+
+priv fn date_list(typed: str, today: std.time.Date, field: str) -> Vec<std.time.Date> fails { complete_blood_work.kit.Problem } {
+    let out: Vec<std.time.Date> = []
+    for word in std.text.split_whitespace(typed.replace(",", " ").replace(";", " ")) { out.push(read_date(word, today, field)?) }
+    if out.len() > 2000 { fail no(field, "Use up to 2,000 holidays.") }
+    out
+}
+
+priv fn off_work(d: std.time.Date, holidays: [std.time.Date]) -> bool {
+    if week_day(d) >= 5 { return true }
+    for h in holidays { if h == d { return true } }
+    false
+}
+
+/// Monday to Friday from `first` to `last`, both counted, less the holidays.
+priv fn working(first: std.time.Date, last: std.time.Date, holidays: [std.time.Date], field: str) -> i64 fails { complete_blood_work.kit.Problem } {
+    let a = day_number(first)
+    let b = day_number(last)
+    if b - a > 36600 { fail no(field, "Use dates within 100 years of each other.") }
+    let n: i64 = 0
+    for at in a..b + 1 { if !off_work(from_number(at), holidays) { n += 1 } }
+    n
+}
+
+/// The ISO 8601 week: weeks start on Monday, and week 1 holds the year's first Thursday.
+pub fn iso_week(d: std.time.Date) -> (i64, i64) {
+    let thursday = day_number(d) + 3 - week_day(d)
+    let year = std.time.civil_from_days(thursday).year.to_i64()
+    let jan1 = day_number(std.time.Date { year: year.to_i32(), month: std.time.Month(1), day: std.time.Day(1) })
+    (year, (thursday - jan1) / 7 + 1)
+}
+
+priv fn day_of_year(d: std.time.Date) -> i64 {
+    day_number(d) - day_number(std.time.Date { year: d.year, month: std.time.Month(1), day: std.time.Day(1) }) + 1
+}
+
+priv fn date_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let shift = tool("add-days", "Add days to a date", "calendar.badge.plus", "Find the date some days, weeks, months or years after another", "date calculator later from now",
+        [date("date", "Start date", "today"), num("amount", "How many", "30"), pick("unit", "Of", ["days", "weeks", "months", "years"]), pick("direction", "Which way", ["After", "Before"])])
+    [
+        tool("date-difference", "Days between dates", "calendar", "Count the days, weeks, months and work days between two dates", "date difference duration how long",
+            [date("from", "From", "2026-01-01"), date("to", "To", "today")])
+        tool("days-until", "Days until a date", "hourglass.bottomhalf.filled", "How long until a holiday or deadline, or since it passed", "countdown count down christmas",
+            [date("date", "Date", "tomorrow")])
+        shift.clone()
+        shift.variant("subtract-days", "Take days from a date", "Find the date some days, weeks or months before another", [("direction", "Before")])
+        tool("working-days", "Working days between dates", "briefcase", "Count Monday to Friday between two dates, less holidays", "business days weekdays",
+            [date("from", "From", "2027-01-01"), date("to", "To", "2027-01-31"), box("holidays", "Holidays (dates, one per line)", "2027-01-01").maybe()])
+        tool("add-working-days", "Add working days", "calendar.badge.clock", "Find the date a number of working days from now or any date", "business days deadline delivery",
+            [date("date", "Start date", "today"), num("amount", "Working days", "10"), box("holidays", "Holidays (dates, one per line)", "2027-01-01").maybe()])
+        tool("age", "Age calculator", "birthday.cake.fill", "Exact age in years, months and days, and the next birthday", "birthday born how old",
+            [date("born", "Date of birth", "1990-06-15"), date("on", "Age on", "today")])
+        tool("week-number", "Week number", "calendar.day.timeline.left", "The week number, day of the year and weekday of any date", "iso week weekday day of year",
+            [date("date", "Date", "today")])
+        tool("week-dates", "Dates in a week", "calendar.circle", "Find which dates a week number covers", "iso week range",
+            [num("year", "Year", "2026"), num("week", "Week number", "53")])
+        tool("leap-year", "Leap year checker", "arrow.clockwise.circle", "See if a year has a 29 February", "leap day",
+            [num("year", "Year", "2028")])
+    ]
+}
+
+priv fn dated(id: str, a: complete_blood_work.kit.Args, now: std.time.Date) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    match id {
+        "date-difference" => difference(a, now)?
+        "days-until" => days_until(a, now)?
+        "add-days" => shift_date(a, now)?
+        "working-days" => working_days(a, now)?
+        "add-working-days" => add_working(a, now)?
+        "age" => age(a, now)?
+        "week-number" => week_number(a, now)?
+        "week-dates" => week_dates(a)?
+        "leap-year" => leap(a)?
+        "hours-worked" => hours_worked(a)?
+        "add-time" => add_time(a)?
         _ => fail complete_blood_work.kit.problem("This tool is missing.")
     }
+}
+
+priv fn difference(a: complete_blood_work.kit.Args, now: std.time.Date) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = read_date(a.get("from"), now, "from")?
+    let y = read_date(a.get("to"), now, "to")?
+    let (early, late) = if x <= y { (x, y) } else { (y, x) }
+    let days = day_number(late) - day_number(early)
+    let out = say(counted(days, "day"))
+    let (yy, mm, dd) = span(early, late)
+    out.row("Calendar", spelled(yy, mm, dd))
+    out.row("Weeks", "${counted(days / 7, "week")}, ${counted(days % 7, "day")}")
+    // The first day is not counted, the same as for the number of days.
+    if days <= 36600 { out.row("Working days (Monday to Friday)", "${if days == 0 { 0 } else { working(moved(early, 1, "to")?, late, [], "to")? }}") }
+    out.row("From", long_date(x))
+    out.row("To", long_date(y))
+    if y < x { out.note = "The second date is before the first." }
+    out
+}
+
+priv fn days_until(a: complete_blood_work.kit.Args, now: std.time.Date) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let d = read_date(a.get("date"), now, "date")?
+    let n = day_number(d) - day_number(now)
+    let out = say(if n == 0 { "Today" } else if n > 0 { "${counted(n, "day")} to go" } else { "${counted(0 - n, "day")} ago" })
+    out.row("Date", long_date(d))
+    let (early, late) = if d >= now { (now, d) } else { (d, now) }
+    let (y, m, r) = span(early, late)
+    out.row("Calendar", spelled(y, m, r))
+    out
+}
+
+priv fn shift_date(a: complete_blood_work.kit.Args, now: std.time.Date) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let start = read_date(a.get("date"), now, "date")?
+    let amount = a.whole("amount", -1000000, 1000000)?
+    let n = if a.get("direction") == "Before" { 0 - amount } else { amount }
+    let unit = a.get("unit")
+    let made = match unit {
+        "days" => moved(start, n, "amount")?
+        "weeks" => moved(start, n * 7, "amount")?
+        "months" => months_on(start, n, "amount")?
+        _ => months_on(start, n * 12, "amount")?
+    }
+    let out = say(long_date(made))
+    out.row("Date", iso(made))
+    out.row("Start", long_date(start))
+    out.row("Days apart", complete_blood_work.kit.pretty(std.f64.abs((day_number(made) - day_number(start)).to_f64())))
+    if (unit == "months" || unit == "years") && made.day != start.day { out.note = "That month is shorter, so its last day is used." }
+    out
+}
+
+priv fn working_days(a: complete_blood_work.kit.Args, now: std.time.Date) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let x = read_date(a.get("from"), now, "from")?
+    let y = read_date(a.get("to"), now, "to")?
+    let holidays = date_list(a.get("holidays"), now, "holidays")?
+    let (early, late) = if x <= y { (x, y) } else { (y, x) }
+    let n = working(early, late, holidays, "to")?
+    let all = day_number(late) - day_number(early) + 1
+    let out = say(counted(n, "working day"))
+    out.row("Calendar days", "$all")
+    out.row("Weekends and holidays", "${all - n}")
+    out.noted("Both the first and the last date are counted${if y < x { ". The second date is before the first" } else { "" }}.")
+}
+
+priv fn add_working(a: complete_blood_work.kit.Args, now: std.time.Date) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let at = read_date(a.get("date"), now, "date")?
+    let amount = a.whole("amount", -10000, 10000)?
+    let holidays = date_list(a.get("holidays"), now, "holidays")?
+    let step: i64 = if amount < 0 { -1 } else { 1 }
+    let left = if amount < 0 { 0 - amount } else { amount }
+    while left > 0 {
+        at = moved(at, step, "amount")?
+        if !off_work(at, holidays) { left -= 1 }
+    }
+    let out = say(long_date(at))
+    out.row("Date", iso(at))
+    out.noted("Counting starts on the day after the start date. A negative number counts backwards.")
+}
+
+priv fn age(a: complete_blood_work.kit.Args, now: std.time.Date) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let born = read_date(a.get("born"), now, "born")?
+    let on = read_date(a.get("on"), now, "on")?
+    if born > on { fail no("born", "The date of birth is after the other date.") }
+    let (y, m, d) = span(born, on)
+    let days = day_number(on) - day_number(born)
+    let out = say(spelled(y, m, d))
+    out.row("Age in years", "$y")
+    out.row("Total months", "${y * 12 + m}")
+    out.row("Total weeks", complete_blood_work.kit.pretty((days / 7).to_f64()))
+    out.row("Total days", complete_blood_work.kit.pretty(days.to_f64()))
+    out.row("Born on", long_date(born))
+    let birthday_today = m == 0 && d == 0 && y > 0
+    let next = months_on(born, 12 * (if birthday_today { y } else { y + 1 }), "born")?
+    out.row("Next birthday", if birthday_today { "today, turning $y" } else { "${long_date(next)}, in ${counted(day_number(next) - day_number(on), "day")}" })
+    if born.month == 2 && born.day == 29 { out.note = "Born on 29 February: in other years the birthday is counted on 28 February." }
+    out
+}
+
+priv fn week_number(a: complete_blood_work.kit.Args, now: std.time.Date) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let d = read_date(a.get("date"), now, "date")?
+    // Weeks at the very edges of the calendar would name years outside it.
+    if d.year < 2 || d.year > 9998 { fail no("date", "Use a year from 2 to 9998.") }
+    let (year, week) = iso_week(d)
+    let monday = moved(d, 0 - week_day(d), "date")?
+    let out = say("Week $week of $year")
+    out.row("Date", long_date(d))
+    out.row("Day of the year", "${day_of_year(d)} of ${if std.time.is_leap(d.year) { "366" } else { "365" }}")
+    out.row("Week runs", "${iso(monday)} to ${iso(moved(monday, 6, "date")?)}")
+    out.row("ISO week date", "$year-W${two(week)}-${week_day(d) + 1}")
+    out.row("Quarter", "${(d.month.to_i64() - 1) / 3 + 1}")
+    out.noted("ISO 8601 weeks start on Monday. Some US calendars count weeks another way.")
+}
+
+priv fn week_dates(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let year = a.whole("year", 2, 9998)?
+    let week = a.whole("week", 1, 53)?
+    // 4 January is always in week 1.
+    let .Some(fourth) = civil(year, 1, 4) else { fail no("year", "That year cannot be used.") }
+    let monday = moved(fourth, (week - 1) * 7 - week_day(fourth), "week")?
+    if iso_week(monday).0 != year { fail no("week", "$year has only 52 weeks.") }
+    let sunday = moved(monday, 6, "week")?
+    let out = say("${iso(monday)} to ${iso(sunday)}")
+    out.row("Starts", long_date(monday))
+    out.row("Ends", long_date(sunday))
+    out
+}
+
+priv fn leap(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let year = a.whole("year", 1, 9999)?
+    let yes = std.time.is_leap(year.to_i32())
+    let out = say(if yes { "$year is a leap year" } else { "$year is not a leap year" })
+    let next = year + 1
+    while !std.time.is_leap(next.to_i32()) { next += 1 }
+    out.row("Next leap year", "$next")
+    out
+}
+
+// MARK: clocks
+
+/// Seconds from "1:30", "1h 30m", "2d" or "45s".
+priv fn duration(term: str, field: str) -> i64 fails { complete_blood_work.kit.Problem } {
+    let help = "Write times like 1:30:00 or 1h 30m 15s."
+    let s = term.trim()
+    if s.is_empty() { fail no(field, help) }
+    if s.contains(":") {
+        let parts = std.text.split(s, ":")
+        if parts.len() > 3 { fail no(field, help) }
+        let total: i64 = 0
+        for i in 0..parts.len() {
+            let .Some(n) = small(parts[i].trim()) else { fail no(field, help) }
+            if (i > 0 && n > 59) || n > 1000000000 { fail no(field, help) }
+            total = total * 60 + n
+        }
+        return if parts.len() == 2 { total * 60 } else { total }
+    }
+    let total: i64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == ' ' { i += 1; continue }
+        let start = i
+        while i < s.len() && is_digit(s.byte(i)) { i += 1 }
+        let .Some(n) = small(s[start..i]) else { fail no(field, help) }
+        if n > 1000000000 { fail no(field, help) }
+        while i < s.len() && s.byte(i) == ' ' { i += 1 }
+        let from = i
+        while i < s.len() && s.byte(i) >= 'a' && s.byte(i) <= 'z' { i += 1 }
+        let unit: i64 = match s[from..i].clone() {
+            "w" | "wk" | "wks" | "week" | "weeks" => 604800
+            "d" | "day" | "days" => 86400
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600
+            "m" | "min" | "mins" | "minute" | "minutes" => 60
+            "s" | "sec" | "secs" | "second" | "seconds" => 1
+            _ => fail no(field, help)
+        }
+        total += n * unit
+    }
+    total
+}
+
+priv fn clock_text(seconds: i64) -> str {
+    let n = if seconds < 0 { 0 - seconds } else { seconds }
+    "${if seconds < 0 { "-" } else { "" }}${n / 3600}:${two(n % 3600 / 60)}:${two(n % 60)}"
+}
+
+priv fn add_time(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let typed = std.text.lower(a.get("times")).replace("\n", "+").replace("−", "-")
+    if typed.len() > 4000 { fail no("times", "That is too long.") }
+    let total: i64 = 0
+    let term = ""
+    let sign: i64 = 1
+    let terms: u64 = 0
+    for i in 0..typed.len() + 1 {
+        if i == typed.len() || typed.byte(i) == '+' || typed.byte(i) == '-' {
+            if !term.trim().is_empty() {
+                total += sign * duration(term, "times")?
+                terms += 1
+                sign = 1
+            }
+            if i < typed.len() && typed.byte(i) == '-' { sign = 0 - sign }
+            term = ""
+        } else {
+            let start = i
+            if typed.is_char_boundary(start) {
+                let end = start + 1
+                while !typed.is_char_boundary(end) { end += 1 }
+                term.push(typed[start..end])
+            }
+        }
+    }
+    if terms == 0 { fail no("times", "Type at least one time.") }
+    let out = say(clock_text(total))
+    let n = if total < 0 { 0 - total } else { total }
+    let show = complete_blood_work.kit.pretty(total.to_f64() / 3600.0, 4)
+    out.row("Hours", show)
+    out.row("Minutes", complete_blood_work.kit.pretty(total.to_f64() / 60.0))
+    out.row("Seconds", complete_blood_work.kit.pretty(total.to_f64()))
+    out.row("Days, hours, minutes, seconds", "${if total < 0 { "-" } else { "" }}${n / 86400}d ${n % 86400 / 3600}h ${n % 3600 / 60}m ${n % 60}s")
+    out.row("ISO 8601", "${if total < 0 { "-" } else { "" }}PT${n / 3600}H${n % 3600 / 60}M${n % 60}S")
+    out.noted("Two parts such as 1:30 are read as hours and minutes.")
+}
+
+/// Minutes after midnight from "9:00", "17:30", "9am" or "5:15 pm".
+priv fn clock_time(typed: str, field: str) -> (i64, i64, i64) fails { complete_blood_work.kit.Problem } {
+    let help = "Write the time like 14:30 or 2:30 pm."
+    let s = std.text.lower(typed.trim()).replace(" ", "").replace(".", "")
+    if s == "noon" { return (12, 0, 0) }
+    if s == "midnight" { return (0, 0, 0) }
+    let pm = s.ends_with("pm")
+    let am = s.ends_with("am")
+    if pm || am { s = s[0..s.len() - 2].clone() }
+    let parts = std.text.split(s, ":")
+    if parts.len() > 3 { fail no(field, help) }
+    let values: Vec<i64> = []
+    for p in parts {
+        if p.len() > 2 { fail no(field, help) }
+        let .Some(n) = small(p) else { fail no(field, help) }
+        values.push(n)
+    }
+    let h = values[0]
+    let m = if values.len() > 1 { values[1] } else { 0 }
+    let sec = if values.len() > 2 { values[2] } else { 0 }
+    if m > 59 || sec > 59 || h > 23 || ((am || pm) && (h < 1 || h > 12)) { fail no(field, help) }
+    if am && h == 12 { h = 0 }
+    if pm && h < 12 { h += 12 }
+    (h, m, sec)
+}
+
+priv fn hours_worked(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let (h1, m1, _) = clock_time(a.get("start"), "start")?
+    let (h2, m2, _) = clock_time(a.get("end"), "end")?
+    let rest = a.whole("break", 0, 1440)?
+    let minutes = h2 * 60 + m2 - (h1 * 60 + m1)
+    if minutes <= 0 { minutes += 1440 }
+    if rest > minutes { fail no("break", "The break is longer than the shift.") }
+    let paid = minutes - rest
+    let hours = paid.to_f64() / 60.0
+    let rate = within(a, "rate", 0.0, 1000000.0)?
+    let out = say("${paid / 60}h ${two(paid % 60)}m")
+    out.row("Hours as a decimal", complete_blood_work.kit.pretty(hours))
+    if rate > 0.0 { out.row("Pay", complete_blood_work.kit.money(hours * rate)) }
+    if h2 * 60 + m2 <= h1 * 60 + m1 { out.note = "The shift runs past midnight." }
+    out
+}
+
+// Time zones come from the Mac.
+
+@derive(std.Json)
+priv struct Ask {
+    kind: str
+    from: str = ""
+    to: Vec<str>
+    unix: f64 = 0.0
+    y: i64 = 0
+    mo: i64 = 0
+    d: i64 = 0
+    h: i64 = 0
+    mi: i64 = 0
+    s: i64 = 0
+}
+
+@derive(std.Json)
+priv struct Place {
+    name: str
+    zone: str
+    y: i64
+    mo: i64
+    d: i64
+    h: i64
+    mi: i64
+    s: i64
+    offset: i64
+    dst: bool
+}
+
+@derive(std.Json)
+priv struct Moment { unix: i64, here: Place, rows: Vec<Place>, warning: str }
+
+priv fn moment(ask: Ask) -> Moment needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let reply = complete_blood_work.native.kit("misc.time", std.json.encode(ask))?
+    let .Ok(m) = try std.json.decode<Moment>(reply) else { fail complete_blood_work.kit.problem("The Mac could not work out that time.") }
+    m
+}
+
+priv fn offset_text(seconds: i64, colon: str) -> str {
+    let n = if seconds < 0 { 0 - seconds } else { seconds }
+    "${if seconds < 0 { "-" } else { "+" }}${two(n / 3600)}$colon${two(n % 3600 / 60)}"
+}
+
+priv fn place_time(p: Place) -> str {
+    let .Some(d) = civil(p.y, p.mo, p.d) else { return "?" }
+    "${two(p.h)}:${two(p.mi)} ${DAYS[week_day(d).to_u64()]} ${d.day.to_u64()} ${MONTHS[d.month.to_u64() - 1]} ${d.year} (UTC${offset_text(p.offset, ":")}${if p.dst { ", summer time" } else { "" }})"
+}
+
+priv fn places(typed: str, field: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let out: Vec<str> = []
+    for p in std.text.split(typed.replace("\n", ",").replace(";", ","), ",") { if !p.trim().is_empty() { out.push(p.trim().clone()) } }
+    if out.is_empty() { fail no(field, "Name at least one city, such as London.") }
+    if out.len() > 40 { fail no(field, "Use up to 40 places.") }
+    out
+}
+
+priv const CITIES: str = "Los Angeles, New York, London, Paris, Dubai, Mumbai, Singapore, Tokyo, Sydney"
+
+priv fn time_specs() -> Vec<complete_blood_work.kit.Spec> {
+    [
+        tool("time-zones", "Time zone converter", "globe", "See what a time in one city is in other places", "timezone meeting planner world",
+            [line("time", "Time", "09:00").hinted("14:30 or 2:30 pm"), date("date", "Date", "today"), line("from", "In", "New York").hinted("City, or a zone such as +05:30"), box("to", "What time is it in", "London, Tokyo, Sydney")])
+        tool("world-clock", "World clock", "clock.fill", "The time right now in cities around the world", "current time zones",
+            [box("places", "Cities", CITIES)])
+        tool("unix-timestamp", "Unix timestamp converter", "number.square", "Turn a timestamp into a date and back, in every common format", "epoch iso 8601 rfc 2822 date format",
+            [line("value", "Timestamp or date", "now").hinted("1798450000 or 2026-12-28 14:30"), line("zone", "Your place", "here").maybe()])
+        tool("relative-time", "How long ago", "clock.arrow.circlepath", "Say a date as 3 days ago or in 2 hours", "relative time since until",
+            [line("value", "Date or time", "tomorrow").hinted("2026-12-28 14:30")])
+        tool("add-time", "Add and subtract time", "plus.forwardslash.minus", "Add up hours, minutes and seconds", "duration sum timesheet iso 8601",
+            [box("times", "Times, joined with + or -", "1h 30m + 2:20:00 - 15m")])
+        tool("hours-worked", "Hours worked", "person.badge.clock", "Time between a start and an end, less a break, with pay", "timesheet shift wages",
+            [line("start", "Started", "9:00 am"), line("end", "Finished", "5:30 pm"), num("break", "Break in minutes", "30"), num("rate", "Pay per hour", "0").maybe()])
+    ]
+}
+
+priv fn time_zones(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let (h, mi, s) = clock_time(a.get("time"), "time")?
+    let from = a.get("from").trim().clone()
+    let typed = std.text.lower(a.get("date").trim())
+    let day = if typed == "today" {
+        // Today where the meeting is, which may not be today here.
+        let now = moment(Ask { kind: "now", from: from.clone(), to: [] })?
+        let .Some(d) = civil(now.here.y, now.here.mo, now.here.d) else { fail no("date", DATE_HELP) }
+        d
+    } else { read_date(a.get("date"), today()?, "date")? }
+    if day.year < 1900 || day.year > 2200 { fail no("date", "Use a year from 1900 to 2200.") }
+    let m = moment(Ask { kind: "clock", from: from.clone(), to: places(a.get("to"), "to")?, y: day.year.to_i64(), mo: day.month.to_i64(), d: day.day.to_i64(), h, mi, s })?
+    let first = m.rows[0].clone()
+    let out = say("${two(first.h)}:${two(first.mi)} in ${first.name}")
+    out.row(from, place_time(m.here))
+    for p in m.rows { out.row(p.name, place_time(p)) }
+    out.note = m.warning.clone()
+    out
+}
+
+priv fn world_clock(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let m = moment(Ask { kind: "now", to: places(a.get("places"), "places")? })?
+    let out = say("${two(m.here.h)}:${two(m.here.mi)} here")
+    for p in m.rows { out.row(p.name, place_time(p)) }
+    out
+}
+
+/// The question to put to the Mac for a timestamp, "now", or a date with an optional time and offset.
+priv fn ask_for(typed: str, zone: str, today: std.time.Date, field: str) -> Ask fails { complete_blood_work.kit.Problem } {
+    let s = typed.trim()
+    if std.text.lower(s) == "now" { return Ask { kind: "now", from: zone.clone(), to: ["UTC"] } }
+    let digits = if s.starts_with("-") { s[1..s.len()].clone() } else { s.clone() }
+    let point = std.text.split(digits, ".")
+    if point.len() <= 2 && small(point[0]).is_some() && (point.len() == 1 || small(point[1]).is_some()) {
+        let read = try std.num.parse_f64(s)
+        let .Ok(x) = read else { fail no(field, "That timestamp cannot be read.") }
+        // Past the year 5000 in seconds, so it must be in milliseconds.
+        let seconds = if std.f64.abs(x) >= 100000000000.0 { x / 1000.0 } else { x }
+        // The first moment of year 1 and the last of year 9999.
+        if seconds < -62135596800.0 || seconds > 253402300799.0 { fail no(field, "Use a time between the years 1 and 9999.") }
+        return Ask { kind: "unix", from: zone.clone(), to: ["UTC"], unix: seconds }
+    }
+    // The T of 2026-12-28T14:30 parts two numbers; the one in "UTC" or "today" does not.
+    let spaced = ""
+    for i in 0..s.len() {
+        if s.byte(i) == 'T' && i > 0 && i + 1 < s.len() && is_digit(s.byte(i - 1)) && is_digit(s.byte(i + 1)) { spaced.push(" ") }
+        else if s.is_char_boundary(i) {
+            let end = i + 1
+            while !s.is_char_boundary(end) { end += 1 }
+            spaced.push(s[i..end])
+        }
+    }
+    let words = std.text.split_whitespace(spaced.replace(",", " "))
+    if words.is_empty() { fail no(field, "Type a timestamp or a date.") }
+    let from = zone.clone()
+    let clock = ""
+    for i in 1..words.len() {
+        let w = words[i].clone()
+        if w.ends_with("Z") { from = "UTC"; w = w[0..w.len() - 1].clone() }
+        let cut: Option<u64> = .None
+        for j in 0..w.len() { if (w.byte(j) == '+' || w.byte(j) == '-') && cut.is_none() { cut = .Some(j) } }
+        if cut is .Some(j) { from = w[j..w.len()].clone(); w = w[0..j].clone() }
+        if std.text.lower(w) == "utc" || std.text.lower(w) == "gmt" { from = "UTC"; continue }
+        clock.push(w)
+    }
+    // Fractions of a second are dropped.
+    if clock.contains(".") && clock.contains(":") { clock = std.text.split(clock, ".")[0].clone() }
+    let midnight: (i64, i64, i64) = (0, 0, 0)
+    let (h, mi, sec) = if clock.is_empty() { midnight } else { clock_time(clock, field)? }
+    let day = read_date(words[0], today, field)?
+    Ask { kind: "clock", from, to: ["UTC"], y: day.year.to_i64(), mo: day.month.to_i64(), d: day.day.to_i64(), h, mi, s: sec }
+}
+
+priv fn when(typed: str, zone: str, field: str) -> Moment needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    moment(ask_for(typed, zone, today()?, field)?)?
+}
+
+priv fn stamp(p: Place) -> str {
+    let .Some(d) = civil(p.y, p.mo, p.d) else { return "?" }
+    "${iso(d)}T${two(p.h)}:${two(p.mi)}:${two(p.s)}${if p.offset == 0 { "Z" } else { offset_text(p.offset, ":") }}"
+}
+
+/// "in 3 days", "2 hours ago".
+pub fn ago(seconds: i64) -> str {
+    let n = if seconds < 0 { 0 - seconds } else { seconds }
+    if n < 45 { return "just now" }
+    let (count, unit) = if n < 3600 { (std.num.max((n + 30) / 60, 1), "minute") }
+        else if n < 86400 { (n / 3600, "hour") }
+        else if n < 2629746 { (n / 86400, "day") }
+        else if n < 31556952 { (n / 2629746, "month") }
+        else { (n / 31556952, "year") }
+    let words = counted(count, unit)
+    if seconds < 0 { "$words ago" } else { "in $words" }
+}
+
+priv fn timestamp(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let m = when(a.get("value"), a.get("zone"), "value")?
+    let now = moment(Ask { kind: "now", to: [] })?
+    let utc = m.rows[0].clone()
+    let here = m.here.clone()
+    let typed = a.get("value").trim().clone()
+    let from_number = !typed.is_empty() && small(std.text.split(typed, ".")[0].replace("-", "")).is_some() && !typed[1..typed.len()].contains("-")
+    let out = say(if from_number { stamp(here) } else { "${m.unix}" })
+    out.row("Unix seconds", "${m.unix}")
+    out.row("Unix milliseconds", "${m.unix * 1000}")
+    out.row("ISO 8601 in UTC", stamp(utc))
+    out.row("ISO 8601 where you are", stamp(here))
+    if civil(here.y, here.mo, here.d) is .Some(d) {
+        out.row("RFC 2822", "${DAYS[week_day(d).to_u64()][0..3]}, ${two(here.d)} ${MONTHS[d.month.to_u64() - 1][0..3]} ${here.y} ${two(here.h)}:${two(here.mi)}:${two(here.s)} ${offset_text(here.offset, "")}")
+        out.row("Readable", "${long_date(d)} at ${two(here.h)}:${two(here.mi)}")
+    }
+    out.row("From now", ago(m.unix - now.unix))
+    out.note = m.warning.clone()
+    out
+}
+
+priv fn relative(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let m = when(a.get("value"), "here", "value")?
+    let now = moment(Ask { kind: "now", to: [] })?
+    let gap = m.unix - now.unix
+    let out = say(ago(gap))
+    let n = std.f64.abs(gap.to_f64())
+    out.row("Days", complete_blood_work.kit.pretty(n / 86400.0))
+    out.row("Hours", complete_blood_work.kit.pretty(n / 3600.0))
+    out.row("Date", place_time(m.here))
+    out.note = m.warning.clone()
+    out
+}
+
+// MARK: chance
+
+/// A number from 0 up to but not including `n`, each equally likely.
+priv fn below(n: u64) -> u64 needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    if n <= 1 { return 0 }
+    let .Ok(x) = try std.rand.below(std.rand.Bound(n)) else { fail complete_blood_work.kit.problem("macOS could not make a random number. Please try again.") }
+    x
+}
+
+priv fn shuffled(mut items: Vec<str>) -> Vec<str> needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let out: Vec<str> = []
+    let order: Vec<u64> = [i for i in 0..items.len()]
+    for i in 0..items.len() {
+        let j = i + below(items.len() - i)?
+        let kept = order[i]
+        order[i] = order[j]
+        order[j] = kept
+        out.push(items[order[i]].clone())
+    }
+    out
+}
+
+priv fn entries_of(a: complete_blood_work.kit.Args, key: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let typed = a.get(key)
+    // One per line; a single line may use commas instead.
+    let parts = std.text.split(typed.replace("\r", ""), "\n")
+    if parts.len() == 1 { parts = std.text.split(typed, ",") }
+    let out: Vec<str> = [p.trim().clone() for p in parts if !p.trim().is_empty()]
+    if out.is_empty() { fail no(key, "Type at least one name.") }
+    if out.len() > 10000 { fail no(key, "Use up to 10,000 names.") }
+    out
+}
+
+priv fn chance_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let pick_one = maker("pick-winner", "Pick a winner", "trophy.fill", "Draw names fairly from a list", "raffle giveaway random picker choose", "Draw",
+        [box("names", "Names, one per line", "Alex\nSam\nRobin\nJordan"), num("count", "How many to draw (0 is all)", "1")])
+    [
+        maker("random-number", "Random number", "number", "Pick fair random numbers in any range", "rng lottery draw", "Pick numbers",
+            [num("min", "From", "1"), num("max", "To", "100"), num("count", "How many", "1"), flip("unique", "No number twice", false), flip("sorted", "Put them in order", false)])
+        maker("dice", "Roll dice", "dice.fill", "Roll one or more dice", "random game d4 d6 d20 d100", "Roll",
+            [num("count", "Dice", "2"), num("sides", "Sides", "6")])
+        maker("coin-flip", "Flip a coin", "centsign.circle", "Heads or tails, once or many times", "toss random decide", "Flip",
+            [num("count", "Flips", "1")])
+        maker("random-color", "Random colors", "swatchpalette", "Make random colors with their HEX, RGB and HSL codes", "colour palette", "Make colors",
+            [num("count", "How many", "5")])
+        maker("random-name", "Random names", "person.crop.circle.badge.questionmark", "Made-up names and usernames for testing", "fake username people", "Make names",
+            [pick("kind", "Make", ["full names", "first names", "usernames"]), num("count", "How many", "10")])
+        pick_one.clone()
+        pick_one.variant("shuffle-list", "Shuffle a list", "Put the lines of a list in a random order", [("count", "0")])
+        maker("make-teams", "Make teams", "person.3.fill", "Split a list of people into random teams of even size", "groups random", "Make teams",
+            [box("names", "Names, one per line", "Alex\nSam\nRobin\nJordan\nTaylor\nCasey"), num("teams", "Number of teams", "2")])
+    ]
+}
+
+priv fn random_number(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let low = a.whole("min", -1000000000000, 1000000000000)?
+    let high = a.whole("max", -1000000000000, 1000000000000)?
+    if high < low { fail no("max", "The second number has to be at least as big as the first.") }
+    let count = a.whole("count", 1, 1000)?
+    let size = (high - low + 1).to_u64()
+    let unique = a.on("unique")
+    if unique && count.to_u64() > size { fail no("count", "There are only ${size} different numbers in that range.") }
+    let found: Vec<i64> = []
+    if unique && size <= 4000 {
+        let pool: Vec<i64> = [low + i.to_i64() for i in 0..size]
+        for i in 0..count.to_u64() {
+            let j = i + below(size - i)?
+            let kept = pool[i]
+            pool[i] = pool[j]
+            pool[j] = kept
+            found.push(pool[i])
+        }
+    } else {
+        let seen = Set.new<i64>()
+        while found.len() < count.to_u64() {
+            let x = low + below(size)?.to_i64()
+            if unique && !seen.insert(x) { continue }
+            found.push(x)
+        }
+    }
+    if a.on("sorted") { found.sort() }
+    let shown = std.text.join([ "$x" for x in found ], ", ")
+    if found.len() <= 8 { return say(shown) }
+    complete_blood_work.kit.Out { text: shown }
+}
+
+priv fn dice(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let count = a.whole("count", 1, 100)?
+    let sides = a.whole("sides", 2, 1000)?
+    let total: u64 = 0
+    let rolls: Vec<str> = []
+    for _i in 0..count {
+        let n = below(sides.to_u64())? + 1
+        total += n
+        rolls.push("$n")
+    }
+    let out = say("$total")
+    if count > 1 { out.row("Dice", std.text.join(rolls, " + ")) }
+    out
+}
+
+priv fn coin(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let count = a.whole("count", 1, 10000)?
+    let heads: i64 = 0
+    let flips: Vec<str> = []
+    for _i in 0..count {
+        let up = below(2)? == 0
+        if up { heads += 1 }
+        flips.push(if up { "Heads" } else { "Tails" })
+    }
+    if count == 1 { return say(flips[0]) }
+    let out = say("$heads heads, ${count - heads} tails")
+    out.text = std.text.join(flips, ", ")
+    out
+}
+
+/// "#rrggbb", "rgb(...)" and "hsl(...)" for one color.
+pub fn color_codes(r: u64, g: u64, b: u64) -> (str, str, str) {
+    let digits = "0123456789abcdef"
+    let hex = "#"
+    for v in [r, g, b] { hex.push(digits[v / 16..v / 16 + 1]); hex.push(digits[v % 16..v % 16 + 1]) }
+    let (x, y, z) = (r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0)
+    let high = std.f64.max(x, std.f64.max(y, z))
+    let low = std.f64.min(x, std.f64.min(y, z))
+    let light = (high + low) / 2.0
+    let gap = high - low
+    let sat = if gap == 0.0 { 0.0 } else { gap / (1.0 - std.f64.abs(2.0 * light - 1.0)) }
+    let hue = if gap == 0.0 { 0.0 }
+        else if high == x { std.f64.rem_euclid((y - z) / gap, 6.0) }
+        else if high == y { (z - x) / gap + 2.0 }
+        else { (x - y) / gap + 4.0 }
+    (hex, "rgb($r, $g, $b)", "hsl(${std.f64.round(hue * 60.0).to_i64() % 360}, ${std.f64.round(sat * 100.0).to_i64()}%, ${std.f64.round(light * 100.0).to_i64()}%)")
+}
+
+priv fn random_color(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let count = a.whole("count", 1, 100)?
+    let out = complete_blood_work.kit.Out {}
+    for _i in 0..count {
+        let n = below(16777216)?
+        let (hex, rgb, hsl) = color_codes(n / 65536, n / 256 % 256, n % 256)
+        out.row(hex, "$rgb  $hsl")
+        out.colors.push(hex)
+    }
+    out
+}
+
+priv const FIRST_NAMES: str = "Ada Amara Arjun Beatriz Bruno Carmen Chidi Dana Diego Elena Emre Farah Felix Grace Hana Hugo Ines Isaac Jonas June Kai Kenji Lara Leo Lina Mateo Maya Milo Nadia Noah Nora Omar Oscar Priya Quinn Rafael Ravi Rosa Sana Silas Sofia Tariq Tessa Theo Uma Victor Wren Yara Yusuf Zoe"
+priv const LAST_NAMES: str = "Abbott Adeyemi Alvarez Baker Banerjee Bennett Carvalho Castillo Chen Cohen Dubois Ellis Farouk Fischer Fontaine Garcia Haddad Hansen Ibrahim Iwata Jensen Kaplan Kim Kovacs Larsen Lopez Mbeki Mendes Moreau Murphy Nakamura Novak Okafor Ortiz Patel Petrov Quintero Reyes Romano Sato Silva Sorensen Tanaka Torres Usman Vega Walker Weber Yilmaz Zhang"
+priv const NAME_WORDS: str = "amber brisk cedar cobalt comet coral ember fern frost harbor hazel indigo juniper lunar maple meadow moss nimbus olive orbit pebble pine quartz raven river sable slate solar spruce tidal velvet willow"
+
+priv fn any_of(words: [str]) -> str needs { std.sys.Random } fails { complete_blood_work.kit.Problem } { words[below(words.len())?].clone() }
+
+priv fn random_name(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let count = a.whole("count", 1, 500)?
+    let first = std.text.split(FIRST_NAMES, " ")
+    let last = std.text.split(LAST_NAMES, " ")
+    let words = std.text.split(NAME_WORDS, " ")
+    let kind = a.get("kind")
+    let out: Vec<str> = []
+    for _i in 0..count {
+        if kind == "first names" { out.push(any_of(first)?) }
+        else if kind == "usernames" { out.push("${any_of(words)?}_${any_of(words)?}${below(100)?}") }
+        else { out.push("${any_of(first)?} ${any_of(last)?}") }
+    }
+    complete_blood_work.kit.Out { text: std.text.join(out, "\n") }
+}
+
+priv fn pick_winner(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let names = entries_of(a, "names")?
+    let asked = a.whole("count", 0, 10000)?.to_u64()
+    if asked > names.len() { fail no("count", "The list only has ${names.len()} names.") }
+    let total = names.len()
+    let order = shuffled(mut names)?
+    let count = if asked == 0 { total } else { asked }
+    if count == 1 { return say(order[0]).noted("Drawn from $total names.") }
+    let out = complete_blood_work.kit.Out { text: std.text.join(order[0..count].to_vec(), "\n") }
+    out.noted("Drawn from $total names, in this order.")
+}
+
+priv fn make_teams(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { std.sys.Random } fails { complete_blood_work.kit.Problem } {
+    let names = entries_of(a, "names")?
+    let teams = a.whole("teams", 2, 100)?.to_u64()
+    if teams > names.len() { fail no("teams", "There are more teams than people.") }
+    let order = shuffled(mut names)?
+    let out = complete_blood_work.kit.Out {}
+    for t in 0..teams {
+        let members: Vec<str> = []
+        let i = t
+        while i < order.len() { members.push(order[i].clone()); i += teams }
+        out.row("Team ${t + 1}", std.text.join(members, ", "))
+    }
+    out
+}
+
+// MARK: health
+
+priv fn health_specs() -> Vec<complete_blood_work.kit.Spec> {
+    [
+        tool("bmi", "BMI calculator", "figure.stand", "Body mass index and the healthy weight range for your height", "body weight health",
+            [pick("units", "Measure in", ["pounds and inches", "kilograms and centimeters"]), num("weight", "Weight", "160"), num("height", "Height (5 ft 8 in is 68 inches)", "68")])
+        tool("calories", "Daily calories", "flame.fill", "Estimate the calories you burn in a day, and for losing or gaining", "tdee bmr diet weight loss",
+            [pick("sex", "Sex", ["female", "male"]), num("age", "Age", "30"), pick("units", "Measure in", ["pounds and inches", "kilograms and centimeters"]), num("weight", "Weight", "160"), num("height", "Height", "68"),
+                pick("activity", "Exercise", ["little or none", "1 to 3 days a week", "3 to 5 days a week", "6 to 7 days a week", "very hard, or a physical job"])])
+        tool("running-pace", "Running pace", "figure.run", "Your pace and speed, and likely times for other race distances", "marathon 5k 10k splits",
+            [num("distance", "Distance", "5"), pick("unit", "Distance in", ["kilometers", "miles"]), line("time", "Time (hours:minutes:seconds)", "0:25:00")])
+    ]
+}
+
+priv fn body(a: complete_blood_work.kit.Args) -> (f64, f64) fails { complete_blood_work.kit.Problem } {
+    if a.get("units") == "pounds and inches" {
+        return (within(a, "weight", 20.0, 1500.0)? * 0.45359237, within(a, "height", 20.0, 110.0)? * 2.54)
+    }
+    (within(a, "weight", 10.0, 700.0)?, within(a, "height", 50.0, 280.0)?)
+}
+
+priv fn bmi(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let (kg, cm) = body(a)?
+    let square = cm * cm / 10000.0
+    // Banded on the figure shown, so 18.5 never reads as underweight.
+    let value = std.f64.round(kg / square * 10.0) / 10.0
+    let band = if value < 18.5 { "underweight" } else if value < 25.0 { "healthy weight" } else if value < 30.0 { "overweight" } else { "obese" }
+    let out = say("${complete_blood_work.kit.pretty(value, 1)}, $band")
+    let us = a.get("units") == "pounds and inches"
+    let per: f64 = if us { 0.45359237 } else { 1.0 }
+    out.row("Healthy range for this height", "${complete_blood_work.kit.pretty(18.5 * square / per, 1)} to ${complete_blood_work.kit.pretty(24.9 * square / per, 1)} ${if us { "pounds" } else { "kilograms" }}")
+    out.noted("For adults. BMI does not tell muscle from fat. A doctor can tell you what it means for you.")
+}
+
+priv fn calories(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let age = within(a, "age", 15.0, 110.0)?
+    let (kg, cm) = body(a)?
+    // Mifflin and St Jeor, 1990.
+    let rest = 10.0 * kg + 6.25 * cm - 5.0 * age + if a.get("sex") == "male" { 5.0 } else { -161.0 }
+    let factor: f64 = match a.get("activity") {
+        "1 to 3 days a week" => 1.375
+        "3 to 5 days a week" => 1.55
+        "6 to 7 days a week" => 1.725
+        "very hard, or a physical job" => 1.9
+        _ => 1.2
+    }
+    let daily = rest * factor
+    let show = complete_blood_work.kit.pretty(daily, 0)
+    let out = say("$show calories a day")
+    out.row("At complete rest", complete_blood_work.kit.pretty(rest, 0))
+    out.row("To stay the same weight", show)
+    out.row("To lose about a pound a week", complete_blood_work.kit.pretty(daily - 500.0, 0))
+    out.row("To gain about a pound a week", complete_blood_work.kit.pretty(daily + 500.0, 0))
+    out.noted("An estimate for adults, from the Mifflin-St Jeor formula. It is not medical advice.")
+}
+
+priv fn pace_text(seconds: f64) -> str {
+    let n = std.f64.round(seconds).to_i64()
+    if n >= 3600 { clock_text(n) } else { "${n / 60}:${two(n % 60)}" }
+}
+
+priv fn pace(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    let distance = within(a, "distance", 0.01, 10000.0)?
+    let km = if a.get("unit") == "miles" { distance * 1.609344 } else { distance }
+    let typed = a.get("time").trim().clone()
+    let parts = std.text.split(typed, ":")
+    // "25:00" is minutes and seconds here, unlike a clock.
+    let seconds = if parts.len() == 2 { duration("0:$typed", "time")? }
+        else if parts.len() == 1 && small(typed).is_some() { duration("${typed}m", "time")? }
+        else { duration(typed, "time")? }
+    if seconds <= 0 { fail no("time", "The time has to be more than zero.") }
+    let t = seconds.to_f64()
+    let out = say("${pace_text(t / km)} per km")
+    out.row("Pace per mile", pace_text(t / km * 1.609344))
+    out.row("Speed", "${complete_blood_work.kit.pretty(km / t * 3600.0)} km/h, ${complete_blood_work.kit.pretty(km / 1.609344 / t * 3600.0)} mph")
+    let races: [(str, f64); 4] = [("5 km", 5.0), ("10 km", 10.0), ("Half marathon", 21.0975), ("Marathon", 42.195)]
+    for race in races {
+        out.row("${race.0} at this level", clock_text(std.f64.round(t * std.f64.pow(race.1 / km, 1.06)).to_i64()))
+    }
+    out.noted("Race times use Riegel's formula and assume training for that distance.")
+}
+
+// MARK: QR codes and barcodes
+
+priv fn save_field() -> complete_blood_work.kit.Field { complete_blood_work.kit.folder("folder", "Save in (Downloads if empty)").maybe() }
+
+priv fn coded(id: str, name: str, icon: str, summary: str, keywords: str, move fields: Vec<complete_blood_work.kit.Field>) -> complete_blood_work.kit.Spec {
+    fields.push(pick("format", "Picture type", ["PNG", "SVG"]))
+    fields.push(save_field())
+    maker(id, name, icon, summary, keywords, "Make the code", move fields)
+}
+
+priv fn starting(move s: complete_blood_work.kit.Spec, key: str, value: str) -> complete_blood_work.kit.Spec {
+    for i in 0..s.fields.len() { if s.fields[i].key == key { s.fields[i].start = value.clone() } }
+    s
+}
+
+priv fn code_specs() -> Vec<complete_blood_work.kit.Spec> {
+    let bars = maker("barcode", "Barcode maker", "barcode", "Make a barcode picture for a product, a shelf or a ticket", "code 128 ean upc 39 retail", "Make the barcode",
+        [line("text", "What the barcode says", "ABC-12345"), pick("type", "Type", ["Code 128", "EAN-13", "EAN-8", "UPC-A", "Code 39"]), save_field()])
+    [
+        coded("qr-file", "QR code as a picture file", "qrcode", "Save a link or text as a QR code in a PNG or SVG file", "url link generator",
+            [box("text", "Link or text", "https://example.com")])
+        coded("qr-wifi", "Wi-Fi QR code", "wifi", "Let guests join your Wi-Fi by scanning a code", "network password share",
+            [line("network", "Network name", "My Wi-Fi"), complete_blood_work.kit.secret("password", "Password").maybe(), pick("security", "Security", ["WPA", "WEP", "none"]), flip("hidden", "Hidden network", false)])
+        coded("qr-contact", "Contact card QR code", "person.crop.rectangle", "A business card that phones can save by scanning", "vcard contact business card",
+            [line("name", "Name", "Alex Smith"), line("phone", "Phone", "+1 555 010 0199").maybe(), line("email", "Email", "alex@example.com").maybe(), line("company", "Company", "").maybe(), line("title", "Job title", "").maybe(), line("website", "Website", "").maybe(), line("address", "Address", "").maybe()])
+        coded("qr-email", "Email QR code", "envelope.fill", "A code that starts an email to you, with the subject filled in", "mailto",
+            [line("to", "Send to", "alex@example.com"), line("subject", "Subject", "Hello").maybe(), box("body", "Message", "").maybe()])
+        coded("qr-phone", "Phone number QR code", "phone.fill", "A code that dials a phone number", "call tel",
+            [line("phone", "Phone number", "+1 555 010 0199")])
+        coded("qr-sms", "Text message QR code", "message.fill", "A code that opens a text message ready to send", "sms",
+            [line("phone", "Phone number", "+1 555 010 0199"), box("message", "Message", "Hello").maybe()])
+        coded("qr-location", "Map location QR code", "mappin.and.ellipse", "A code that opens a place on a map", "geo gps latitude longitude",
+            [num("latitude", "Latitude", "48.8584"), num("longitude", "Longitude", "2.2945")])
+        coded("qr-event", "Calendar event QR code", "calendar.badge.exclamationmark", "A code that adds an event to a phone's calendar", "invite vevent party",
+            [line("title", "Event", "Birthday party"), date("date", "Date", "2027-06-15"), line("start", "Starts", "18:00"), line("end", "Ends", "21:00"), line("place", "Place", "").maybe()])
+        maker("qr-read", "Read a QR code or barcode", "qrcode.viewfinder", "Find out what a code in a picture or screenshot says", "scan scanner decode qr barcode", "Read the code",
+            [complete_blood_work.kit.file("file", "Picture", "png jpg jpeg heic tiff gif bmp webp")])
+        bars.clone()
+        starting(bars.variant("barcode-ean13", "EAN-13 barcode", "The product barcode used in shops, with the check digit worked out", [("type", "EAN-13")]), "text", "400638133393")
+        starting(bars.variant("barcode-upca", "UPC-A barcode", "The product barcode used in the US and Canada", [("type", "UPC-A")]), "text", "03600029145")
+        starting(bars.variant("barcode-ean8", "EAN-8 barcode", "The short product barcode for small packets", [("type", "EAN-8")]), "text", "9638507")
+        bars.variant("barcode-code39", "Code 39 barcode", "A simple barcode for labels with capitals and digits", [("type", "Code 39")])
+        bars.variant("barcode-code128", "Code 128 barcode", "A compact barcode for any short text", [("type", "Code 128")])
+    ]
+}
+
+@derive(std.Json)
+priv struct Place64 { data: str, folder: str, name: str, ending: str }
+@derive(std.Json)
+priv struct Made { files: Vec<str> }
+
+priv fn made(job: str, args: str) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let reply = complete_blood_work.native.kit(job, args)?
+    let .Ok(m) = try std.json.decode<Made>(reply) else { fail complete_blood_work.kit.problem("The file could not be saved.") }
+    complete_blood_work.kit.Out { files: m.files }
+}
+
+/// A backslash before each sign that has a meaning in the Wi-Fi and contact formats.
+priv fn guarded(s: str, signs: str) -> str {
+    let out = s.replace("\\", "\\\\")
+    for i in 0..signs.len() {
+        let sign = signs[i..i + 1].clone()
+        out = out.replace(sign, "\\$sign")
+    }
+    out.replace("\r\n", "\\n").replace("\n", "\\n")
+}
+
+/// Everything but letters, digits and a few marks as %XX.
+priv fn percent_encoded(s: str) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        // A plain byte is a whole character of its own, so it can be cut out as text.
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || is_digit(b) || b == '-' || b == '.' || b == '_' || b == '~' || b == '@' || b == '+' {
+            out.push(s[i..i + 1])
+        } else {
+            let v = b.to_u64()
+            out.push("%")
+            out.push(digits[v / 16..v / 16 + 1])
+            out.push(digits[v % 16..v % 16 + 1])
+        }
+    }
+    out
+}
+
+priv fn phone_number(a: complete_blood_work.kit.Args, key: str) -> str fails { complete_blood_work.kit.Problem } {
+    let out = ""
+    let typed = a.get(key).trim().clone()
+    for i in 0..typed.len() {
+        let b = typed.byte(i)
+        if is_digit(b) || (b == '+' && out.is_empty()) || b == '*' || b == '#' { out.push(typed[i..i + 1]) }
+        else if !(b == ' ' || b == '-' || b == '.' || b == '(' || b == ')') { fail no(key, "A phone number has digits, spaces and + only.") }
+    }
+    if out.len() < 3 || out.len() > 20 { fail no(key, "That does not look like a phone number.") }
+    out
+}
+
+/// What the code will say.
+pub fn payload(id: str, a: complete_blood_work.kit.Args, today: std.time.Date) -> str fails { complete_blood_work.kit.Problem } {
+    match id {
+        "qr-file" => a.get("text")
+        "qr-wifi" => {
+            let kind = a.get("security")
+            let secret = a.get("password")
+            if kind != "none" && secret.is_empty() { fail no("password", "Type the password, or set Security to none.") }
+            let out = "WIFI:T:${if kind == "none" { "nopass" } else { kind }};S:${guarded(a.get("network"), ";,:\"")};"
+            if kind != "none" { out.push("P:${guarded(secret, ";,:\"")};") }
+            if a.on("hidden") { out.push("H:true;") }
+            out.push(";")
+            out
+        }
+        "qr-contact" => {
+            let name = a.get("name").trim().clone()
+            let words = std.text.split(name, " ")
+            let last = if words.len() > 1 { words[words.len() - 1].clone() } else { "" }
+            let rest = if words.len() > 1 { std.text.join(words[0..words.len() - 1].to_vec(), " ") } else { name.clone() }
+            let lines: Vec<str> = ["BEGIN:VCARD", "VERSION:3.0", "N:${guarded(last, ";,")};${guarded(rest, ";,")};;;", "FN:${guarded(name, ";,")}"]
+            for field in [("phone", "TEL;TYPE=CELL:"), ("email", "EMAIL:"), ("company", "ORG:"), ("title", "TITLE:"), ("website", "URL:"), ("address", "ADR:;;")] {
+                let value = a.get(field.0).trim().clone()
+                if !value.is_empty() { lines.push("${field.1}${guarded(value, ";,")}${if field.0 == "address" { ";;;;" } else { "" }}") }
+            }
+            lines.push("END:VCARD")
+            std.text.join(lines, "\r\n")
+        }
+        "qr-email" => {
+            let to = a.get("to").trim().clone()
+            if !to.contains("@") || to.contains(" ") { fail no("to", "Type an email address, such as alex@example.com.") }
+            let parts: Vec<str> = []
+            if !a.get("subject").is_empty() { parts.push("subject=${percent_encoded(a.get("subject"))}") }
+            if !a.get("body").is_empty() { parts.push("body=${percent_encoded(a.get("body"))}") }
+            "mailto:${percent_encoded(to)}${if parts.is_empty() { "" } else { "?" }}${std.text.join(parts, "&")}"
+        }
+        "qr-phone" => "tel:${phone_number(a, "phone")?}"
+        "qr-sms" => "SMSTO:${phone_number(a, "phone")?}:${a.get("message")}"
+        "qr-location" => {
+            let _ = within(a, "latitude", -90.0, 90.0)?
+            let _ = within(a, "longitude", -180.0, 180.0)?
+            "geo:${a.get("latitude").trim()},${a.get("longitude").trim()}"
+        }
+        _ => {
+            let day = read_date(a.get("date"), today, "date")?
+            let (h1, m1, _) = clock_time(a.get("start"), "start")?
+            let (h2, m2, _) = clock_time(a.get("end"), "end")?
+            // An end at or before the start is the next morning.
+            let last = if h2 * 60 + m2 <= h1 * 60 + m1 { moved(day, 1, "date")? } else { day }
+            let lines: Vec<str> = ["BEGIN:VEVENT", "SUMMARY:${guarded(a.get("title"), ";,")}",
+                "DTSTART:${iso(day).replace("-", "")}T${two(h1)}${two(m1)}00", "DTEND:${iso(last).replace("-", "")}T${two(h2)}${two(m2)}00"]
+            if !a.get("place").is_empty() { lines.push("LOCATION:${guarded(a.get("place"), ";,")}") }
+            lines.push("END:VEVENT")
+            std.text.join(lines, "\r\n")
+        }
+    }
+}
+
+priv fn qr_svg(c: complete_blood_work.qr.Code) -> str {
+    let side = c.size + 8
+    let path = ""
+    for y in 0..c.size {
+        for x in 0..c.size { if c.dark(x, y) { path.push("M${x + 4} ${y + 4}h1v1h-1z") } }
+    }
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $side $side\" width=\"${side * 12}\" height=\"${side * 12}\" shape-rendering=\"crispEdges\"><rect width=\"$side\" height=\"$side\" fill=\"#fff\"/><path d=\"$path\" fill=\"#000\"/></svg>\n"
+}
+
+priv fn make_qr(id: str, a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let words = payload(id, a, today()?)?
+    let built = try complete_blood_work.qr.encode(words)
+    let .Ok(code) = built else { fail no(if id == "qr-file" { "text" } else { "" }, "That is too much text for one QR code. Try something shorter.") }
+    let svg = a.get("format") == "SVG"
+    let bytes = if svg { std.bytes.of_str(qr_svg(code)) } else { complete_blood_work.qr.png(code, 12) }
+    let name = match id {
+        "qr-wifi" => "Wi-Fi QR code"
+        "qr-contact" => "Contact QR code"
+        "qr-email" => "Email QR code"
+        "qr-phone" => "Phone QR code"
+        "qr-sms" => "Message QR code"
+        "qr-location" => "Location QR code"
+        "qr-event" => "Event QR code"
+        _ => "QR code"
+    }
+    made("misc.place", std.json.encode(Place64 { data: std.enc.base64_str(bytes, .Standard), folder: a.get("folder"), name, ending: if svg { "svg" } else { "png" } }))?
+}
+
+@derive(std.Json)
+priv struct ReadJob { file: str }
+@derive(std.Json)
+priv struct Seen { text: str, kind: str }
+@derive(std.Json)
+priv struct Codes { codes: Vec<Seen> }
+
+priv fn read_code(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let reply = complete_blood_work.native.kit("misc.read", std.json.encode(ReadJob { file: a.get("file") }))?
+    let .Ok(found) = try std.json.decode<Codes>(reply) else { fail no("file", "That picture could not be read.") }
+    if found.codes.is_empty() { fail no("file", "No QR code or barcode was found. Try a sharper picture with some white around the code.") }
+    let out = complete_blood_work.kit.Out { text: std.text.join([c.text.clone() for c in found.codes], "\n") }
+    out.note = "Found: ${std.text.join([c.kind.clone() for c in found.codes], ", ")}. Look before you open a link from a code you do not know."
+    out
+}
+
+// Bars are written as a string of thinnest stripes, "1" for black.
+
+priv const EAN_LEFT: [str; 10] = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"]
+priv const EAN_PARITY: [str; 10] = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"]
+
+priv fn ean_right(d: u64) -> str { EAN_LEFT[d].replace("0", "x").replace("1", "0").replace("x", "1") }
+
+priv fn reversed(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() { out.push(s[s.len() - 1 - i..s.len() - i]) }
+    out
+}
+
+/// The last digit of a product number, from the digits before it.
+pub fn check_digit(digits: [u64]) -> u64 {
+    let sum: u64 = 0
+    for i in 0..digits.len() { sum += digits[digits.len() - 1 - i] * if i % 2 == 0 { 3 } else { 1 } }
+    (10 - sum % 10) % 10
+}
+
+priv const C128: str = "212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112"
+
+/// The values of a Code 128 symbol, from its start sign to its check sign.
+pub fn code128_values(text: str) -> Vec<u64> fails { complete_blood_work.kit.Problem } {
+    let digits = text.len() % 2 == 0 && text.len() >= 2
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 32 || b > 126 { fail no("text", "Code 128 takes plain English letters, digits and signs.") }
+        if !is_digit(b) { digits = false }
+    }
+    let out: Vec<u64> = [if digits { 105 } else { 104 }]
+    if digits {
+        let i: u64 = 0
+        while i < text.len() { out.push((text.byte(i) - '0').to_u64() * 10 + (text.byte(i + 1) - '0').to_u64()); i += 2 }
+    } else {
+        for i in 0..text.len() { out.push((text.byte(i) - 32).to_u64()) }
+    }
+    let sum = out[0]
+    for i in 1..out.len() { sum += out[i] * i }
+    out.push(sum % 103)
+    out
+}
+
+/// Stripes from widths such as "212222": a bar, a space, and so on.
+priv fn widths(mut out: str, pattern: str) {
+    for i in 0..pattern.len() {
+        for _j in 0..(pattern.byte(i) - '0').to_u64() { out.push(if i % 2 == 0 { "1" } else { "0" }) }
+    }
+}
+
+priv const C39_CHARS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*"
+// n is narrow and w is wide: bar, space, bar, space, bar, space, bar, space, bar.
+priv const C39: str = "nnnwwnwnn wnnwnnnnw nnwwnnnnw wnwwnnnnn nnnwwnnnw wnnwwnnnn nnwwwnnnn nnnwnnwnw wnnwnnwnn nnwwnnwnn wnnnnwnnw nnwnnwnnw wnwnnwnnn nnnnwwnnw wnnnwwnnn nnwnwwnnn nnnnnwwnw wnnnnwwnn nnwnnwwnn nnnnwwwnn wnnnnnnww nnwnnnnww wnwnnnnwn nnnnwnnww wnnnwnnwn nnwnwnnwn nnnnnnwww wnnnnnwwn nnwnnnwwn nnnnwnwwn wwnnnnnnw nwwnnnnnw wwwnnnnnn nwnnwnnnw wwnnwnnnn nwwnwnnnn nwnnnnwnw wwnnnnwnn nwwnnnwnn nwnwnwnnn nwnwnnnwn nwnnnwnwn nnnwnwnwn nwnnwnwnn"
+
+/// The stripes of a barcode, and the words to print under it.
+pub fn bars(kind: str, typed: str) -> (str, str) fails { complete_blood_work.kit.Problem } {
+    let text = typed.clone()
+    let out = ""
+    if kind == "Code 128" {
+        if text.len() > 60 { fail no("text", "Use up to 60 characters.") }
+        let table = std.text.split(C128, " ")
+        for v in code128_values(text)? { widths(mut out, table[v]) }
+        widths(mut out, table[106])
+    } else if kind == "Code 39" {
+        text = std.text.upper(text)
+        if text.len() > 40 { fail no("text", "Use up to 40 characters.") }
+        let table = std.text.split(C39, " ")
+        let framed = "*$text*"
+        for i in 0..framed.len() {
+            let inside = i > 0 && i + 1 < framed.len()
+            let at: Option<u64> = .None
+            for j in 0..C39_CHARS.len() { if C39_CHARS.byte(j) == framed.byte(i) { at = .Some(j) } }
+            let .Some(j) = at else { fail no("text", "Code 39 takes capitals, digits, spaces and - . $ / + %") }
+            if inside && framed.byte(i) == '*' { fail no("text", "Code 39 cannot hold a * sign.") }
+            for k in 0..9 {
+                let thick: u64 = if table[j].byte(k) == 'w' { 3 } else { 1 }
+                for _n in 0..thick { out.push(if k % 2 == 0 { "1" } else { "0" }) }
+            }
+            out.push("0")
+        }
+    } else {
+        let full: u64 = if kind == "EAN-13" { 13 } else if kind == "UPC-A" { 12 } else { 8 }
+        let clean = text.replace(" ", "").replace("-", "")
+        let digits: Vec<u64> = []
+        for i in 0..clean.len() {
+            if !is_digit(clean.byte(i)) { fail no("text", "$kind takes digits only.") }
+            digits.push((clean.byte(i) - '0').to_u64())
+        }
+        if digits.len() == full {
+            let given = digits[full - 1]
+            let right = check_digit(digits[0..full - 1].to_vec())
+            if given != right { fail no("text", "The last digit is a check digit and should be $right. Leave it off to have it added.") }
+        } else if digits.len() == full - 1 {
+            digits.push(check_digit(digits))
+        } else {
+            fail no("text", "$kind needs ${full - 1} digits, or $full with the check digit.")
+        }
+        text = std.text.join(["$d" for d in digits], "")
+        // A UPC-A code is an EAN-13 code that starts with 0.
+        if kind == "UPC-A" { let all: Vec<u64> = [0]; for d in digits { all.push(d) }; digits = all }
+        out.push("101")
+        if kind == "EAN-8" {
+            for i in 0..4 { out.push(EAN_LEFT[digits[i]]) }
+            out.push("01010")
+            for i in 4..8 { out.push(ean_right(digits[i])) }
+        } else {
+            let parity = EAN_PARITY[digits[0]]
+            for i in 0..6 {
+                let d = digits[i + 1]
+                out.push(if parity.byte(i) == 'L' { EAN_LEFT[d].clone() } else { reversed(ean_right(d)) })
+            }
+            out.push("01010")
+            for i in 7..13 { out.push(ean_right(digits[i])) }
+        }
+        out.push("101")
+    }
+    // White space on both sides, which scanners need.
+    ("000000000000${out}000000000000", text)
+}
+
+@derive(std.Json)
+priv struct BarJob { bits: str, text: str, folder: str, name: str }
+
+priv fn barcode(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let kind = a.get("type")
+    let (bits, words) = bars(kind, a.get("text"))?
+    let out = made("misc.barcode", std.json.encode(BarJob { bits, text: words.clone(), folder: a.get("folder"), name: "Barcode $kind" }))?
+    out.answer = words
+    out
 }

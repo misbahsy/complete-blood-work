@@ -1,0 +1,229 @@
+namespace complete_blood_work.tools.everyday
+
+priv fn day(y: i64, m: i64, d: i64) -> std.time.Date {
+    let .Some(made) = civil(y, m, d) else { assert false; return from_number(0) }
+    made
+}
+
+/// Runs a date or clock tool as if today were 28 December 2026.
+priv fn of(id: str, given: [(str, str)]) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+    for s in specs() {
+        if s.id != id { continue }
+        let a = complete_blood_work.kit.prepare(s, given)?
+        return dated(if s.of.is_empty() { s.id.clone() } else { s.of.clone() }, a, day(2026, 12, 28))?
+    }
+    fail complete_blood_work.kit.problem("no such tool: $id")
+}
+
+priv fn answered(id: str, given: [(str, str)]) -> str {
+    match try of(id, given) { .Ok(o) => o.answer.clone(), .Err(e) => "refused: ${e.field}" }
+}
+
+priv fn row(id: str, given: [(str, str)], label: str) -> str {
+    match try of(id, given) {
+        .Ok(o) => { for r in o.rows { if r.label == label { return r.value.clone() } }; "no row" }
+        .Err(e) => "refused: ${e.field}"
+    }
+}
+
+priv fn read(typed: str) -> str {
+    match try read_date(typed, day(2026, 12, 28), "date") { .Ok(d) => iso(d), .Err(_) => "refused" }
+}
+
+test "dates are read only when there is one way to read them" {
+    assert read("2026-12-28") == "2026-12-28" && read("today") == "2026-12-28" && read("Tomorrow") == "2026-12-29" && read("yesterday") == "2026-12-27"
+    assert read("12/28/2026") == "2026-12-28" && read("28/12/2026") == "2026-12-28" && read("28.12.2026") == "2026-12-28" && read("05/05/2026") == "2026-05-05"
+    assert read("2028-02-29") == "2028-02-29" && read("2000-02-29") == "2000-02-29"
+    for bad in ["03/04/2026", "2026-02-29", "1900-02-29", "2026-13-01", "2026-00-10", "2026-04-31", "10000-01-01", "0000-01-01", "12/28/26", "2026-12", "soon", "", "2026--12-28"] {
+        assert read(bad.clone()) == "refused"
+    }
+}
+
+test "ISO weeks match python for every day from 1999 to 2044" {
+    let at = day_number(day(1999, 1, 1))
+    let sum: i64 = 0
+    for i in 0..16802 {
+        let d = from_number(at + i.to_i64())
+        let (year, week) = iso_week(d)
+        sum = (sum * 31 + year * 1000 + week * 10 + week_day(d) + 1) % 1000000007
+    }
+    assert sum == 537172730
+}
+
+test "week 53 exists only in long years" {
+    assert answered("week-number", [("date", "2021-01-03")]) == "Week 53 of 2020"
+    assert answered("week-dates", []) == "2026-12-28 to 2027-01-03"
+    assert answered("week-dates", [("year", "2020"), ("week", "53")]) == "2020-12-28 to 2021-01-03"
+    assert answered("week-dates", [("year", "2027"), ("week", "53")]) == "refused: week"
+    assert answered("week-dates", [("year", "2021"), ("week", "1")]) == "2021-01-04 to 2021-01-10"
+}
+
+test "differences between dates" {
+    assert answered("date-difference", []) == "361 days"
+    assert row("date-difference", [], "Working days (Monday to Friday)") == "257"
+    assert answered("date-difference", [("from", "2000-02-28"), ("to", "2000-03-01")]) == "2 days"
+    assert answered("date-difference", [("from", "1900-02-28"), ("to", "1900-03-01")]) == "1 day"
+    assert answered("date-difference", [("from", "today"), ("to", "today")]) == "0 days"
+    assert answered("date-difference", [("from", "0001-01-01"), ("to", "9999-12-31")]) == "3,652,058 days"
+    assert answered("date-difference", [("from", "2027-01-01"), ("to", "2026-01-01")]) == "365 days"
+    assert row("date-difference", [("from", "2026-01-31"), ("to", "2026-02-28")], "Calendar") == "1 month"
+    assert row("date-difference", [("from", "2026-01-31"), ("to", "2026-03-01")], "Calendar") == "1 month, 1 day"
+    assert answered("days-until", [("date", "2027-01-01")]) == "4 days to go" && answered("days-until", [("date", "2026-12-27")]) == "1 day ago"
+}
+
+test "adding to a date keeps to real days" {
+    assert answered("add-days", [("amount", "1000")]) == "Sunday, 23 September 2029"
+    assert answered("subtract-days", [("amount", "1000")]) == "Tuesday, 2 April 2024"
+    assert answered("add-days", [("amount", "-30")]) == "Saturday, 28 November 2026"
+    assert row("add-days", [("date", "2026-01-31"), ("amount", "1"), ("unit", "months")], "Date") == "2026-02-28"
+    assert row("add-days", [("date", "2028-02-29"), ("amount", "1"), ("unit", "years")], "Date") == "2029-02-28"
+    assert answered("add-days", [("amount", "1000000"), ("unit", "years")]) == "refused: amount"
+    assert answered("add-days", [("amount", "1.5")]) == "refused: amount"
+}
+
+test "working days skip weekends and holidays" {
+    // 2027-01-01 is a Friday.
+    assert answered("working-days", [("holidays", "")]) == "21 working days" && answered("working-days", []) == "20 working days"
+    assert answered("working-days", [("holidays", "2027-01-01\n2027-01-02\n2027-01-01")]) == "20 working days"
+    assert answered("working-days", [("from", "2027-01-02"), ("to", "2027-01-03"), ("holidays", "")]) == "0 working days"
+    assert row("add-working-days", [("amount", "4"), ("holidays", "")], "Date") == "2027-01-01"
+    assert row("add-working-days", [("amount", "4")], "Date") == "2027-01-04"
+    assert row("add-working-days", [("date", "2027-01-04"), ("amount", "-1")], "Date") == "2026-12-31"
+    assert answered("working-days", [("from", "1800-01-01")]) == "refused: to"
+    assert answered("working-days", [("holidays", "soon")]) == "refused: holidays"
+}
+
+test "ages, and birthdays on 29 February" {
+    assert answered("age", []) == "36 years, 6 months, 13 days"
+    assert answered("age", [("born", "2000-02-29"), ("on", "2001-02-28")]) == "1 year"
+    assert answered("age", [("born", "2000-02-29"), ("on", "2001-02-27")]) == "11 months, 29 days"
+    assert row("age", [("born", "2000-02-29"), ("on", "2027-03-01")], "Next birthday") == "Tuesday, 29 February 2028, in 365 days"
+    assert row("age", [("born", "1990-12-28")], "Next birthday") == "today, turning 36"
+    assert answered("age", [("born", "today")]) == "0 days"
+    assert answered("age", [("born", "2027-01-01")]) == "refused: born"
+    assert answered("leap-year", [("year", "1900")]) == "1900 is not a leap year" && answered("leap-year", [("year", "2000")]) == "2000 is a leap year"
+}
+
+test "times are added and shifts are measured" {
+    assert answered("add-time", []) == "3:35:00"
+    assert answered("add-time", [("times", "1 hour 30 min\n45s")]) == "1:30:45"
+    assert answered("add-time", [("times", "1:00 - 2:30")]) == "-1:30:00"
+    assert row("add-time", [("times", "2d 1h")], "ISO 8601") == "PT49H0M0S"
+    for bad in ["1:75", "h", "5", "1h 2", "é", "+", "1 month", "5 ms", "3 mo"] { assert answered("add-time", [("times", bad.clone())]) == "refused: times" }
+    assert answered("hours-worked", []) == "8h 00m" && answered("hours-worked", [("start", "22:00"), ("end", "6:00"), ("break", "0")]) == "8h 00m"
+    assert row("hours-worked", [("rate", "20")], "Pay") == "160.00"
+    assert answered("hours-worked", [("start", "13:00 pm")]) == "refused: start"
+    assert ago(10) == "just now" && ago(-7200) == "2 hours ago" && ago(3 * 86400) == "in 3 days" && ago(-60) == "1 minute ago" && ago(-400 * 86400) == "1 year ago"
+}
+
+priv fn health(id: str, given: [(str, str)]) -> str {
+    for s in health_specs() {
+        if s.id != id { continue }
+        let done = try {
+            let a = complete_blood_work.kit.prepare(s, given)?
+            if id == "bmi" { bmi(a)? } else if id == "calories" { calories(a)? } else { pace(a)? }
+        }
+        return match done { .Ok(o) => o.answer.clone(), .Err(e) => "refused: ${e.field}" }
+    }
+    "no tool"
+}
+
+test "health sums" {
+    // 70 kg at 175 cm is 22.857 by hand.
+    assert health("bmi", [("units", "kilograms and centimeters"), ("weight", "70"), ("height", "175")]) == "22.9, healthy weight"
+    assert health("bmi", [("height", "0")]) == "refused: height"
+    // 10*70 + 6.25*175 - 5*30 + 5 = 1648.75, times 1.2.
+    assert health("calories", [("sex", "male"), ("units", "kilograms and centimeters"), ("weight", "70"), ("height", "175")]) == "1,979 calories a day"
+    assert health("running-pace", []) == "5:00 per km" && health("running-pace", [("time", "25:00")]) == "5:00 per km" && health("running-pace", [("time", "25")]) == "5:00 per km"
+    assert health("running-pace", [("time", "0")]) == "refused: time"
+}
+
+test "random things stay in range and fair lists keep every name" {
+    provide { std.sys.Random.Live } {
+        let a = complete_blood_work.kit.Args { values: [("min", "5"), ("max", "14"), ("count", "10"), ("unique", "yes"), ("sorted", "yes")] }
+        let .Ok(o) = try random_number(a) else { assert false; return }
+        assert o.text == "5, 6, 7, 8, 9, 10, 11, 12, 13, 14"
+        let .Ok(t) = try make_teams(complete_blood_work.kit.Args { values: [("names", "a\nb\nc\nd\ne"), ("teams", "2")] }) else { assert false; return }
+        assert t.rows.len() == 2 && t.rows[0].value.len() == 7 && t.rows[1].value.len() == 4
+        let .Ok(w) = try pick_winner(complete_blood_work.kit.Args { values: [("names", "a,b,c"), ("count", "0")] }) else { assert false; return }
+        let kept = std.text.split(w.text, "\n")
+        kept.sort()
+        assert std.text.join(kept, "") == "abc"
+    }
+    assert color_codes(255, 0, 0) == ("#ff0000", "rgb(255, 0, 0)", "hsl(0, 100%, 50%)")
+    assert color_codes(0, 128, 128).2 == "hsl(180, 100%, 25%)"
+}
+
+priv fn says(id: str, given: [(str, str)]) -> str {
+    for s in code_specs() {
+        if s.id != id { continue }
+        let done = try { payload(id, complete_blood_work.kit.prepare(s, given)?, day(2026, 12, 28))? }
+        return match done { .Ok(words) => words.clone(), .Err(e) => "refused: ${e.field}" }
+    }
+    "no tool"
+}
+
+test "QR codes say what phones expect" {
+    assert says("qr-wifi", [("network", "a;b\\c"), ("password", "p:1")]) == "WIFI:T:WPA;S:a\\;b\\\\c;P:p\\:1;;"
+    assert says("qr-wifi", [("network", "cafe"), ("security", "none"), ("hidden", "yes")]) == "WIFI:T:nopass;S:cafe;H:true;;"
+    assert says("qr-wifi", []) == "refused: password"
+    assert says("qr-contact", [("name", "Ana Maria Silva"), ("phone", ""), ("email", ""), ("company", "A, B")]) == "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Silva;Ana Maria;;;\r\nFN:Ana Maria Silva\r\nORG:A\\, B\r\nEND:VCARD"
+    assert says("qr-email", [("subject", "a&b c"), ("body", "é")]) == "mailto:alex@example.com?subject=a%26b%20c&body=%C3%A9"
+    assert says("qr-phone", [("phone", "(555) 010-0199")]) == "tel:5550100199" && says("qr-phone", [("phone", "call me")]) == "refused: phone"
+    assert says("qr-location", [("latitude", "91")]) == "refused: latitude"
+    assert says("qr-event", [("start", "23:00"), ("end", "1:00")]).contains("DTSTART:20270615T230000\r\nDTEND:20270616T010000")
+}
+
+priv fn stripes(kind: str, text: str) -> str {
+    match try bars(kind, text) { .Ok(b) => b.1.clone(), .Err(e) => "refused: ${e.field}" }
+}
+
+test "barcodes work out their check digits" {
+    // Published examples of each kind.
+    assert stripes("EAN-13", "400638133393") == "4006381333931"
+    assert stripes("UPC-A", "03600029145") == "036000291452"
+    assert stripes("EAN-8", "9638507") == "96385074"
+    assert stripes("EAN-13", "4006381333931") == "4006381333931" && stripes("EAN-13", "4006381333930") == "refused: text"
+    assert stripes("EAN-13", "12") == "refused: text" && stripes("UPC-A", "0360002914a") == "refused: text"
+    assert stripes("Code 39", "ab-1") == "AB-1" && stripes("Code 39", "a*b") == "refused: text" && stripes("Code 128", "é") == "refused: text"
+    // Start B, "A" is 33, check (104 + 33) % 103 = 34.
+    let .Ok(v) = try code128_values("A") else { assert false; return }
+    assert v == [104, 33, 34]
+    // Start C: 105 + 12 + 34*2 = 185, and 185 % 103 = 82.
+    let .Ok(c) = try code128_values("1234") else { assert false; return }
+    assert c == [105, 12, 34, 82]
+    let .Ok(b) = try bars("EAN-13", "400638133393") else { assert false; return }
+    assert b.0.len() == 95 + 24
+}
+
+test "the Code 128 and Code 39 tables are whole" {
+    let table = std.text.split(C128, " ")
+    assert table.len() == 107
+    for i in 0..107 {
+        let wide: u64 = 0
+        for j in 0..table[i].len() { wide += (table[i].byte(j) - '0').to_u64() }
+        assert wide == if i == 106 { 13 } else { 11 }
+        for j in 0..i { assert table[i] != table[j] }
+    }
+    let c39 = std.text.split(C39, " ")
+    assert c39.len() == C39_CHARS.len()
+    for i in 0..c39.len() {
+        assert c39[i].len() == 9 && c39[i].replace("n", "").len() == 3
+        for j in 0..i { assert c39[i] != c39[j] }
+    }
+}
+
+priv fn asked(typed: str) -> str {
+    match try ask_for(typed, "here", day(2026, 12, 28), "value") {
+        .Ok(a) => if a.kind == "clock" { "${a.y}-${a.mo}-${a.d} ${a.h}:${a.mi}:${a.s} ${a.from}" } else { "${a.kind} ${a.from} ${a.unix.to_i64()}" }
+        .Err(_) => "refused"
+    }
+}
+
+test "timestamps and written dates" {
+    assert asked("2026-12-28 14:30 UTC") == "2026-12-28 14:30:0 UTC" && asked("2026-12-28 14:30 GMT") == "2026-12-28 14:30:0 UTC"
+    assert asked("2026-12-28T14:30:05Z") == "2026-12-28 14:30:5 UTC" && asked("2026-12-28T14:30:05.123+02:00") == "2026-12-28 14:30:5 +02:00"
+    assert asked("Today") == "2026-12-28 0:0:0 here" && asked("Tomorrow 9:00") == "2026-12-29 9:0:0 here" && asked("2026-12-28, 2:30 pm") == "2026-12-28 14:30:0 here"
+    assert asked("now") == "now here 0" && asked("1798450000") == "unix here 1798450000" && asked("1798450000123") == "unix here 1798450000"
+    assert asked("-99999999999") == "refused" && asked("é") == "refused" && asked("2026-12-28 25:00") == "refused" && asked("") == "refused"
+}
