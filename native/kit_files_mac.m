@@ -419,6 +419,32 @@ static BOOL wanted(NSString *name, NSArray<NSString *> *only) {
     return NO;
 }
 
+// Puts the "downloaded from the internet" mark on a folder and on everything in it. macOS checks an
+// app's mark on the app's own folder, so marking the files alone would let it open unasked.
+static BOOL mark_all(NSString *root, const char *mark, size_t length) {
+    char *paths[] = {(char *)root.fileSystemRepresentation, NULL};
+    FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
+    if (!tree) return NO;
+    BOOL good = YES;
+    FTSENT *e;
+    while (good && (errno = 0, e = fts_read(tree))) {
+        if (e->fts_info == FTS_DP) continue;
+        good = e->fts_info != FTS_DNR && e->fts_info != FTS_ERR && e->fts_info != FTS_NS
+            && setxattr(e->fts_path, "com.apple.quarantine", mark, length, 0, XATTR_NOFOLLOW) == 0;
+    }
+    if (errno) good = NO;
+    fts_close(tree);
+    return good;
+}
+
+// A folder with one of these endings is something the Mac would run or install, not a plain folder.
+static NSString *plain_folder_name(NSString *name) {
+    NSString *clean = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSArray *bundles = @[@"app", @"pkg", @"mpkg", @"bundle", @"framework", @"plugin", @"prefpane", @"workflow", @"command", @"kext", @"saver",
+                         @"appex", @"xpc", @"component", @"qlgenerator", @"mdimporter", @"wdgt", @"action", @"service", @"tool", @"terminal"];
+    return [bundles containsObject:clean.pathExtension.lowercaseString] ? [clean stringByAppendingString:@" files"] : clean;
+}
+
 static NSDictionary *unzip(NSDictionary *args, NSString **why) {
     NSString *path = args[@"path"];
     struct stat info;
@@ -445,11 +471,25 @@ static NSDictionary *unzip(NSDictionary *args, NSString **why) {
         [take addObject:e];
     }
     if (!take.count) { close(fd); *why = only.count ? @"Nothing in the ZIP matches that." : @"The ZIP is empty."; return nil; }
+    // A tiny file that swells to gigabytes is made to fill the disk.
+    if (total > 1000000000ULL && total / 200 > (unsigned long long)info.st_size) {
+        close(fd);
+        *why = [NSString stringWithFormat:@"This ZIP would grow to %@, far more than is normal, so it was not opened. It may be harmful.", said_size(total)];
+        return nil;
+    }
     NSString *folder = path.stringByDeletingLastPathComponent;
     struct statfs disk;
     if (statfs(folder.fileSystemRepresentation, &disk) == 0 && total > (unsigned long long)disk.f_bavail * disk.f_bsize) {
         close(fd);
         *why = [NSString stringWithFormat:@"There is not enough free space. It needs %@.", said_size(total)];
+        return nil;
+    }
+    // Files from a downloaded ZIP stay marked as downloaded, so the Mac still checks them.
+    char mark[4096];
+    ssize_t marked = fgetxattr(fd, "com.apple.quarantine", mark, sizeof mark, 0, 0);
+    if (marked < 0 && errno != ENOATTR && errno != ENOTSUP) {
+        close(fd);
+        *why = @"The ZIP's download warning could not be read, so it was not opened. Try a double click in Finder.";
         return nil;
     }
     NSString *temp = cbw_kit_temp(folder, @"tmp");
@@ -458,9 +498,7 @@ static NSDictionary *unzip(NSDictionary *args, NSString **why) {
         *why = @"A folder cannot be made next to the ZIP. Copy the ZIP to another folder first.";
         return nil;
     }
-    // Files from a downloaded ZIP stay marked as downloaded, so the Mac still checks them.
-    char mark[1024];
-    ssize_t marked = fgetxattr(fd, "com.apple.quarantine", mark, sizeof mark, 0, 0);
+    NSMutableDictionary<NSString *, NSNumber *> *locked = [NSMutableDictionary dictionary];
     unsigned long long done = 0, files = 0, twice = 0;
     for (CbwEntry *e in take) {
         NSString *to = [temp stringByAppendingPathComponent:e->name];
@@ -474,20 +512,27 @@ static NSDictionary *unzip(NSDictionary *args, NSString **why) {
         int out = open(to.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, e->mode & 0111 ? 0755 : 0644);
         if (out < 0 && errno == EEXIST) { twice++; continue; }
         BOOL good = out >= 0 && unpack(fd, e, out);
-        if (good && marked > 0) fsetxattr(out, "com.apple.quarantine", mark, (size_t)marked, 0, 0);
         if (good) {
             struct timeval times[2] = {{dos_time(e->when), 0}, {dos_time(e->when), 0}};
             futimes(out, times);
         }
         if (out >= 0) close(out);
         if (!good) { *why = [NSString stringWithFormat:@"\"%@\" could not be unpacked. The ZIP is damaged or the disk is full.", e->name.lastPathComponent]; break; }
+        // Made read-only only after marking, which needs to write.
+        if (e->mode && !(e->mode & 0200)) locked[to] = @(e->mode & 0111 ? 0555 : 0444);
         files++;
         done += e->size;
         cbw_kit_progress(total ? (double)done / total : 1);
     }
     close(fd);
-    if (*why) return nil;
-    NSString *made = cbw_kit_place(temp, folder, path.lastPathComponent.stringByDeletingPathExtension, @"");
+    if (!*why && marked >= 0 && !mark_all(temp, mark, (size_t)marked))
+        *why = @"The download warning could not be put on the unpacked files, so nothing was kept. Try a double click in Finder.";
+    if (*why) {
+        [NSFileManager.defaultManager removeItemAtPath:temp error:nil];
+        return nil;
+    }
+    for (NSString *file in locked) chmod(file.fileSystemRepresentation, locked[file].unsignedShortValue);
+    NSString *made = cbw_kit_place(temp, folder, plain_folder_name(path.lastPathComponent.stringByDeletingPathExtension), @"");
     if (!made) { *why = @"The folder could not be saved."; return nil; }
     NSMutableArray *notes = [NSMutableArray array];
     if (links) [notes addObject:[NSString stringWithFormat:@"%@ left out.", said_count(links, @"shortcut")]];
@@ -839,7 +884,7 @@ static NSDictionary *duplicates(NSDictionary *args, NSString **why) {
     if (away) [notes addObject:[NSString stringWithFormat:@"%@ kept only in iCloud %@ left alone.", said_count(away, @"file"), away == 1 ? @"was" : @"were"]];
     if (sets.count > 500) [notes addObject:@"Only the 500 largest sets are listed."];
     [notes addObject:skipped(unread, links)];
-    return @{@"answer": sets.count ? [NSString stringWithFormat:@"%@, %@ to spare", said_count(extra, @"extra copy"), said_size(spare)] : @"No duplicate files",
+    return @{@"answer": sets.count ? [NSString stringWithFormat:@"%@, %@ to spare", [NSString stringWithFormat:@"%llu extra %@", extra, extra == 1 ? @"copy" : @"copies"], said_size(spare)] : @"No duplicate files",
              @"text": text, @"rows": @[row(@"Files looked at", said_count(looked, @"file")), row(@"Sets of identical files", [NSString stringWithFormat:@"%lu", sets.count])],
              @"note": [[notes componentsJoinedByString:@" "] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]};
 }

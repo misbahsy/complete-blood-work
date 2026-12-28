@@ -202,7 +202,7 @@ pub struct Made {
 pub fn made(id: str, a: complete_blood_work.kit.Args, source: str) -> Made fails { complete_blood_work.kit.Problem } {
     match id {
         "csv-summary" => Made { out: summary(a, source)? }
-        "csv-validate" => Made { out: validate_csv(source)? }
+        "csv-validate" => Made { out: validate_csv(source) }
         "csv-clean" => Made { out: clean(a, source)?, ending: "csv", label: "(cleaned)" }
         "csv-duplicates" => Made { out: duplicates(a, source)?, ending: "csv", label: "(no duplicates)" }
         "csv-to-json" => Made { out: csv_to_json(a, source)?, ending: "json", label: "(as JSON)" }
@@ -643,7 +643,7 @@ priv fn missing(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out 
     out
 }
 
-priv fn validate_csv(source: str) -> complete_blood_work.kit.Out fails { complete_blood_work.kit.Problem } {
+priv fn validate_csv(source: str) -> complete_blood_work.kit.Out {
     let sep = detect(source)
     let t = match try parse_table(source, "text", .Some(sep)) {
         .Ok(t) => t
@@ -1045,7 +1045,7 @@ priv fn compare_tables(a: complete_blood_work.kit.Args) -> complete_blood_work.k
         let at = waiting.lookup(row[d].clone()) ?? []
         if at.is_empty() {
             added += 1
-            changes.push("Added: ${std.text.join(row.clone(), ", ")}")
+            changes.push("Added: ${std.text.join(row, ", ")}")
             continue
         }
         let i = at[0]

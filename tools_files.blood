@@ -55,7 +55,7 @@ pub fn specs() -> Vec<complete_blood_work.kit.Spec> {
         renaming("batch-rename", "Rename many files", "Make copies of many files with new names from your own pattern", "Pattern",
             [the_files(), complete_blood_work.kit.line("pattern", "New name", "{name} {n}").hinted("{name} {n} {date} {folder}"), complete_blood_work.kit.number("start", "First number", "1"), preview_only()])
         renaming("rename-replace", "Replace words in file names", "Make copies with a word in their names swapped for another", "Replace",
-            [the_files(), complete_blood_work.kit.line("find", "Replace"), complete_blood_work.kit.line("with", "With").maybe(), preview_only()])
+            [the_files(), complete_blood_work.kit.line("find", "Replace").maybe().hinted("A word, a mark or a space"), complete_blood_work.kit.line("with", "With").maybe(), preview_only()])
         renaming("rename-add-text", "Add text to file names", "Make copies with your words before or after each name", "Add",
             [the_files(), complete_blood_work.kit.line("before", "Before the name").maybe(), complete_blood_work.kit.line("after", "After the name").maybe(), preview_only()])
         renaming("rename-number", "Number your files", "Make copies named like Photo 01, Photo 02 and so on", "Number",
@@ -121,7 +121,7 @@ priv fn checksum(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out
         let length = out.answer.len()
         out.row(a.get("kind"), out.answer)
         out.answer = if same { "It matches" } else { "It does NOT match" }
-        if !same { out.note = if expected.len() != length { "What you pasted is not the length of a ${a.get("kind")} checksum. Check the kind." } else { "The file may be damaged or not the one you meant to download." } }
+        if !same { out.note = if expected.len() != length { "What you pasted is the wrong length for ${a.get("kind")}. Check which kind it is." } else { "The file may be damaged or not the one you meant to download." } }
     }
     out
 }
@@ -201,6 +201,7 @@ priv fn padded(n: u64, width: u64) -> str {
 /// The new name for each path, in order. `dates` holds each file's day, for those that ask for it.
 pub fn new_names(paths: [str], dates: [str], r: Renaming) -> Vec<str> fails { complete_blood_work.kit.Problem } {
     let out: Vec<str> = []
+    let taken: Set<str> = Set.new()
     let last = r.start + paths.len()
     let width: u64 = std.num.max(2, "${last - std.num.min(last, 1)}".len())
     for i in 0..paths.len() {
@@ -224,6 +225,14 @@ pub fn new_names(paths: [str], dates: [str], r: Renaming) -> Vec<str> fails { co
         let clean = next.replace("/", "-").replace(":", "-").trim().clone()
         if clean.is_empty() || clean == "." || clean == ".." { fail complete_blood_work.kit.problem("\"$full\" would be left with no name. Change what you asked for.") }
         let new = "$clean${if r.how == "Tidy" { std.text.lower(ending) } else { ending }}"
+        // Two files must not end up with one name. The Mac sees "A.txt" and "a.txt" as the same.
+        let stem = new[0..new.len() - ending.len()].clone()
+        let kept = new[stem.len()..].clone()
+        let n: u64 = 2
+        while !taken.insert(std.text.lower(new)) {
+            new = "$stem $n$kept"
+            n += 1
+        }
         if new.len() > 250 { fail complete_blood_work.kit.problem("The new name for \"$full\" is too long.") }
         out.push(new)
     }
@@ -247,6 +256,7 @@ priv fn fill(pattern: str, name: str, number: str, day: str, parent: str) -> str
 
 priv fn rename(a: complete_blood_work.kit.Args) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     let paths = a.files("files")
+    if a.get("how") == "Replace" && a.get("find").is_empty() { fail complete_blood_work.kit.wrong("find", "Say what to replace.") }
     let reply = complete_blood_work.native.kit("files.dates", std.json.encode(DatesJob { files: paths.clone() }))?
     let .Ok(d) = try std.json.decode<Dates>(reply) else { fail complete_blood_work.kit.problem("Those files could not be read.") }
     let start: u64 = if a.get("start").trim().is_empty() { 1 } else { a.whole("start", 0, 1_000_000_000)?.to_u64() }
