@@ -1,0 +1,126 @@
+namespace complete_blood_work.pdfs
+
+priv fn four() -> Doc {
+    let d = Doc {}
+    d.add(1, [612.0, 792.0, 612.0, 792.0])
+    d.add(2, [200.0, 100.0, 200.0, 100.0])
+    d
+}
+
+priv fn order(d: Doc) -> str {
+    let out = ""
+    for p in d.pages { out.push("${p.source}.${p.index} ") }
+    out
+}
+
+test "clicks, command and shift select like a Mac" {
+    let d = four()
+    d.click(1, false, false)
+    d.click(3, true, false)
+    assert d.picked_at() == [1, 3]
+    d.click(3, true, false)
+    assert d.picked_at() == [1]
+    d.click(0, false, false)
+    d.click(2, false, true)
+    assert d.picked_at() == [0, 1, 2]
+    d.click(99, false, false)
+    assert d.picked.is_empty()
+}
+
+test "dragging gathers the selection where it was dropped, and undo puts it back" {
+    let d = four()
+    d.click(0, false, false)
+    d.click(2, true, false)
+    d.move_to(4)
+    assert order(d) == "1.1 2.1 1.0 2.0 "
+    d.undo()
+    assert order(d) == "1.0 1.1 2.0 2.1 "
+    d.redo()
+    assert order(d) == "1.1 2.1 1.0 2.0 "
+    // Dropping where it already is changes nothing and adds no undo step.
+    d.undo()
+    d.click(1, false, false)
+    d.move_to(2)
+    assert d.can_redo()
+}
+
+test "earlier and later move one place and stop at the ends" {
+    let d = four()
+    d.click(0, false, false)
+    d.nudge(-1)
+    assert order(d) == "1.0 1.1 2.0 2.1 " && !d.can_undo()
+    d.nudge(1)
+    assert order(d) == "1.1 1.0 2.0 2.1 "
+    d.click(3, false, false)
+    d.nudge(1)
+    assert order(d) == "1.1 1.0 2.0 2.1 "
+    d.nudge(-1)
+    assert order(d) == "1.1 1.0 2.1 2.0 "
+}
+
+test "deleting selects the next page so it can go on" {
+    let d = four()
+    d.click(1, false, false)
+    d.delete()
+    d.delete()
+    assert order(d) == "1.0 2.1 " && d.picked_at() == [1]
+    d.delete()
+    assert order(d) == "1.0 " && d.picked_at() == [0]
+    d.undo()
+    d.undo()
+    d.undo()
+    assert order(d) == "1.0 1.1 2.0 2.1 "
+}
+
+test "turning gives a page a new look and swaps its shown size" {
+    let d = four()
+    d.click(2, false, false)
+    let before = d.pages[2].stamp
+    d.rotate(3)
+    assert d.pages[2].turn == 3 && d.pages[2].stamp != before && d.pages[2].shown() == (100.0, 200.0)
+    d.undo()
+    assert d.pages[2].stamp == before
+}
+
+test "turning the view and back is the same point" {
+    let d = four()
+    for turn in 0..4u64 {
+        let p = d.pages[2].clone()
+        p.turn = turn
+        let (a, b) = p.to_view(30.0, 10.0)
+        let (w, h) = p.shown()
+        assert a >= 0.0 && a <= w && b >= 0.0 && b <= h
+        assert p.from_view(a, b) == (30.0, 10.0)
+    }
+}
+
+test "a mark is upright where it was put and turns with its page" {
+    let d = four()
+    d.click(2, false, false)
+    d.rotate(1)
+    let id = d.put(2, "text", 40.0, 10.0, 0.0, [], "Hi")
+    let p = d.pages[2].clone()
+    assert p.box_of(p.marks[0]) == (30.0, 95.0, 40.0, 10.0)
+    assert p.mark_at(50.0, 100.0, 0.0) == .Some(id) && p.mark_at(5.0, 5.0, 0.0).is_none()
+    d.rotate(1)
+    let p = d.pages[2].clone()
+    let (_, _, w, h) = p.box_of(p.marks[0])
+    assert (w, h) == (10.0, 40.0)
+}
+
+test "a signature fills its box, and a dot is not a signature" {
+    let .Some((s, shape)) = fit_strokes([[10.0, 20.0, 110.0, 70.0], [60.0, 45.0]]) else {
+        assert false
+        return
+    }
+    assert shape == 2.0 && s[0] == [0.0, 0.0, 1.0, 1.0] && s[1] == [0.5, 0.5]
+    assert fit_strokes([[10.0, 20.0, 12.0, 21.0]]).is_none()
+}
+
+test "the grid only counts whole rows and finds pages and drop places" {
+    let g = grid(608.0, 330.0)
+    assert g.cols == 5 && g.rows == 2 && g.cell_h <= 190.0
+    assert g.last_row(500) == 98 && g.last_row(3) == 0
+    assert g.at(1, 500, 0.0, 0.0) == .Some(5) && g.at(0, 3, 500.0, 0.0).is_none() && g.at(0, 500, 117.0, 0.0).is_some()
+    assert g.slot(0, 8, 0.0, 0.0) == 0 && g.slot(0, 8, 100.0, 0.0) == 1 && g.slot(0, 3, 600.0, 300.0) == 3
+}

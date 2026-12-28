@@ -183,6 +183,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 return
             }
             s.notice = ""
+            if s.page == .Tool(.Pdf) && pdfs_back(mut s) { return }
             if s.page is .Tool(id) && complete_blood_work.catalog.is_quick(id) {
                 s.page = .Quick
             } else if s.page != .Home {
@@ -200,6 +201,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // The picture is drawn for the size it is shown at.
             if s.window != (ui.app.Size { w, h }) && s.shots.editor.is_some() { s.todo.shots.push(.Render) }
             s.window = ui.app.Size { w, h }
+            if !s.pdfs.doc.pages.is_empty() { pdfs_refresh(mut s) }
         }
         .Shots(m) => update_shots(mut s, move m, mut cmds)
         .Pictures(m) => update_pictures(mut s, move m, mut cmds)
