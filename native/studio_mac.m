@@ -1303,6 +1303,8 @@ static NSString *write_film(CBWRec *rec, CBWDoc *doc, BOOL hevc, NSString *temp,
             AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2},
         AVVideoCompressionPropertiesKey: @{AVVideoAverageBitRateKey: @(rate), AVVideoMaxKeyFrameIntervalKey: @((int)(doc.fps * 2)),
             AVVideoExpectedSourceFrameRateKey: @(doc.fps),
+            // Without this a 4K film takes longer to write than to watch; at these bit rates text looks the same.
+            (__bridge NSString *)kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality: @YES,
             AVVideoProfileLevelKey: hevc ? (__bridge NSString *)kVTProfileLevel_HEVC_Main_AutoLevel : AVVideoProfileLevelH264HighAutoLevel}};
     if (![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo]) return @"This Mac cannot make a video of that size.";
     AVAssetWriterInput *video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
