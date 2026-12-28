@@ -39,6 +39,7 @@ pub enum RecorderJob {
     CancelExport
     Reveal(str)
     Trash(str)
+    Captions(CaptionJob)
 }
 
 /// What `cbw_record_start` takes. An empty `folder` is filled in by `main`.
@@ -86,7 +87,7 @@ pub enum RecPhase {
 }
 
 @derive(Copy, Eq, Show)
-pub enum RecTab { Background, Zoom, Pointer, Camera, Sound, Shape }
+pub enum RecTab { Background, Zoom, Pointer, Camera, Sound, Shape, Captions }
 
 @derive(Copy, Eq, Show)
 pub enum RecPick {
@@ -143,6 +144,7 @@ pub struct Editing {
     pub format: u64 = 0
     pub size: u64 = 0
     pub fps: u64 = 60
+    pub captions: Captioning = Captioning {}
 }
 
 pub struct Recorder {
@@ -177,6 +179,10 @@ pub struct Recorder {
     pub hotkey: bool = false
     /// Quitting waits for the recording to be saved, or the export to be cleared away.
     pub quitting: bool = false
+    /// The languages captions can be made in, once the Mac has said.
+    pub languages: Option<Vec<Language>> = .None
+    pub language: u64 = 0
+    pub language_menu: bool = false
 }
 
 pub enum RecorderMsg {
@@ -245,6 +251,7 @@ pub enum RecorderMsg {
     ExportStart
     ExportTo(str)
     ExportCancel
+    Captions(CaptionMsg)
 }
 
 @derive(std.Json)
@@ -350,6 +357,8 @@ priv fn seek(mut s: State, mut e: Editing, at: f64) {
 priv fn close_editor(mut s: State) {
     let .Some(e) = std.mem.replace(mut s.recorder.editor, .None) else { return }
     if e.unsaved { job(mut s, .Save { folder: e.folder.clone(), json: e.project.json() }) }
+    if e.captions.busy.is_some() { job(mut s, .Captions(.Cancel)) }
+    s.recorder.language_menu = false
     job(mut s, .Close(e.strip))
 }
 
@@ -737,6 +746,7 @@ priv fn edit_message(mut s: State, mut e: Editing, move msg: RecorderMsg, mut cm
         .Tab(tab) => {
             e.tab = tab
             e.output = .Closed
+            if tab == .Captions && s.recorder.languages.is_none() { job(mut s, .Captions(.Languages)) }
         }
         .Set(k, x) => {
             e.project.remember("knob${knob_name(k)}")
@@ -816,6 +826,7 @@ pub fn update_recorder(mut s: State, move msg: RecorderMsg, mut cmds: ui.Cmds<Ms
     match move msg {
         .Record(json) => record_event(mut s, json, mut cmds)
         .Studio(json) => studio_event(mut s, json, mut cmds)
+        .Captions(m) => update_captions(mut s, move m, mut cmds)
         .Allowed(bits) => {
             s.recorder.allowed = bits
             if s.recorder.asking == 1 && bits & 8 == 0 {

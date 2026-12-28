@@ -1,0 +1,217 @@
+/// Captions: the words heard in a recording, cut into lines. Times are seconds of the recording,
+/// so cuts move and hide them without changing them.
+namespace complete_blood_work.recording
+
+@derive(Eq, Show, std.Json)
+pub struct Caption {
+    pub from: f64
+    pub to: f64
+    pub text: str
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct CaptionLook {
+    pub show: bool = true
+    /// An index into `CAPTION_SIZES`.
+    pub size: u64 = 1
+    pub top: bool = false
+    pub back: bool = true
+}
+
+/// Letter height as a share of the film's shorter side.
+pub const CAPTION_SIZES: [f32; 3] = [0.036, 0.046, 0.06]
+
+/// Two lines of 42 letters, the usual most for subtitles.
+priv const LINE: u64 = 42
+priv const MOST: u64 = 84
+priv const LONGEST: f64 = 6.0
+priv const PAUSE: f64 = 0.7
+/// Letters a second that are comfortable to read.
+priv const PACE: f64 = 17.0
+priv const SHORTEST_SHOWN: f64 = 1.2
+/// Less than this left of a line after a cut is not worth showing.
+priv const GLIMPSE: f64 = 0.15
+
+priv fn letters(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+priv fn first_letter(text: str) -> u32 {
+    for c in text.chars() { return c }
+    0
+}
+
+priv fn last_letter(text: str) -> u32 {
+    let last: u32 = 0
+    for c in text.chars() { last = c + 0 }
+    last
+}
+
+/// Chinese and Japanese are written without spaces.
+priv fn unspaced(c: u32) -> bool { (c >= 0x3000 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xff65) }
+
+priv fn join(words: [Caption]) -> str {
+    let out = ""
+    for w in words {
+        if !out.is_empty() && !(unspaced(last_letter(out)) && unspaced(first_letter(w.text))) { out.push(" ") }
+        out.push(w.text)
+    }
+    out
+}
+
+priv fn ends_sentence(word: str) -> bool {
+    let c = last_letter(word)
+    c == '.' || c == '?' || c == '!' || c == 0x3002 || c == 0xff1f || c == 0xff01 || c == 0x2026
+}
+
+priv fn ends_clause(word: str) -> bool {
+    let c = last_letter(word)
+    c == ',' || c == ';' || c == ':' || c == 0x3001 || c == 0xff0c
+}
+
+priv fn line_of(words: [Caption]) -> Caption {
+    Caption { from: words[0].from, to: words[words.len() - 1].to, text: join(words) }
+}
+
+/// Cuts heard words into caption lines: at pauses and the ends of sentences, at commas once a
+/// line is long, and before a line gets too long to read. `end` is the length of the recording.
+pub fn caption_lines(words: [Caption], end: f64) -> Vec<Caption> {
+    let out: Vec<Caption> = []
+    let held: Vec<Caption> = []
+    for w in words {
+        if !held.is_empty() {
+            let last = held.len() - 1
+            let so_far = letters(join(held))
+            let stop = w.from - held[last].to > PAUSE
+                || (ends_sentence(held[last].text) && so_far >= 15)
+                || (ends_clause(held[last].text) && so_far >= LINE)
+            if stop {
+                out.push(line_of(held))
+                held.clear()
+            }
+        }
+        held.push(w.clone())
+        while held.len() > 1 && (letters(join(held)) > MOST || held[held.len() - 1].to - held[0].from > LONGEST) {
+            // Back to the last punctuation that leaves a line of some length, else before this word.
+            let at = held.len() - 1
+            let i = at
+            while i > 1 {
+                i -= 1
+                if (ends_clause(held[i].text) || ends_sentence(held[i].text)) && letters(join(held.slice(0, i + 1))) >= 24 {
+                    at = i + 1
+                    break
+                }
+            }
+            out.push(line_of(held.slice(0, at)))
+            held = held.slice(at, held.len())
+        }
+    }
+    if !held.is_empty() { out.push(line_of(held)) }
+    // Short lines stay up long enough to read, but never into the next one.
+    for i in 0..out.len() {
+        let want = letters(out[i].text).to_f64() / PACE
+        let least = if want > SHORTEST_SHOWN { want } else { SHORTEST_SHOWN }
+        let until = if i + 1 < out.len() { out[i + 1].from } else { end }
+        let longer = out[i].from + least
+        let to = if longer < until { longer } else { until }
+        if to > out[i].to { out[i].to = to }
+    }
+    out
+}
+
+/// New captions in place of any that were there.
+pub fn Project.set_captions(mut p: Project, move lines: Vec<Caption>) {
+    p.remember("")
+    p.edit.captions = lines
+}
+
+/// Corrects the words of a line; its time stays. Typing on undoes as one step.
+pub fn Project.set_caption_text(mut p: Project, i: u64, text: str) {
+    if i >= p.edit.captions.len() { return }
+    p.remember("caption$i")
+    p.edit.captions[i].text = text.clone()
+}
+
+pub fn Project.delete_caption(mut p: Project, i: u64) {
+    if i >= p.edit.captions.len() { return }
+    p.remember("")
+    let _ = try p.edit.captions.remove(i)
+}
+
+/// What of a line is left after the cuts, trimmed to the kept parts.
+pub fn Project.caption_shown(p: Project, i: u64) -> Option<Caption> {
+    let line = p.edit.captions[i].clone()
+    if line.text.trim().is_empty() { return .None }
+    let from = line.to
+    let to = line.from
+    let kept = 0.0
+    for part in p.edit.parts {
+        let a = if line.from > part.from { line.from } else { part.from }
+        let b = if line.to < part.to { line.to } else { part.to }
+        if b <= a { continue }
+        if a < from { from = a }
+        if b > to { to = b }
+        kept += b - a
+    }
+    if kept < GLIMPSE { return .None }
+    line.from = from
+    line.to = to
+    .Some(line)
+}
+
+/// The captions the film shows, in seconds of the recording.
+pub fn Project.shown_captions(p: Project) -> Vec<Caption> {
+    let out: Vec<Caption> = []
+    for i in 0..p.edit.captions.len() {
+        if p.caption_shown(i) is .Some(line) { out.push(line) }
+    }
+    out
+}
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn stamp(seconds: f64) -> str {
+    let ms = (seconds * 1000.0 + 0.5).to_u64()
+    let thousandths = ms % 1000
+    let pad = if thousandths < 10 { "00" } else if thousandths < 100 { "0" } else { "" }
+    "${two_digits(ms / 3_600_000)}:${two_digits(ms / 60_000 % 60)}:${two_digits(ms / 1000 % 60)},$pad$thousandths"
+}
+
+/// A long line as two of about the same length. A blank line would end a subtitle early, so
+/// line breaks typed into the text become spaces.
+priv fn wrapped(text: str) -> str {
+    let words: Vec<str> = []
+    for w in std.text.split(text.replace("\n", " ").replace("\r", " "), " ") {
+        if !w.is_empty() { words.push(w.clone()) }
+    }
+    let all = std.text.join(words, " ")
+    if letters(all) <= LINE || words.len() < 2 { return all }
+    let best: u64 = 1
+    let best_long: u64 = std.u64.MAX
+    for i in 1..words.len() {
+        let a = letters(std.text.join(words.slice(0, i), " "))
+        let b = letters(std.text.join(words.slice(i, words.len()), " "))
+        let long = std.num.max<u64>(a, b)
+        if long < best_long {
+            best = i
+            best_long = long
+        }
+    }
+    "${std.text.join(words.slice(0, best), " ")}\n${std.text.join(words.slice(best, words.len()), " ")}"
+}
+
+/// A subtitle file for the finished film: times are moved to where the cuts put them.
+pub fn Project.srt(p: Project) -> str {
+    let out = ""
+    let n: u64 = 0
+    for line in p.shown_captions() {
+        let from = p.film_at(line.from)
+        let to = p.film_at(line.to)
+        if to - from < 0.001 { continue }
+        n += 1
+        out.push("$n\n${stamp(from)} --> ${stamp(to)}\n${wrapped(line.text)}\n\n")
+    }
+    out
+}

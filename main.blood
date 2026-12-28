@@ -14,7 +14,7 @@ priv fn main_height(found: complete_blood_work.shots.Found) -> f32 {
     found.screens[0].h
 }
 
-priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio } {
+priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio, complete_blood_work.native.Captions } {
     match event {
         complete_blood_work.native.TOGGLE => .MenuBar
         complete_blood_work.native.OPEN => .Open
@@ -33,6 +33,7 @@ priv fn native_msg(event: u32) -> complete_blood_work.app.Msg needs { complete_b
         complete_blood_work.native.PDFS => .Pdfs(.Result(complete_blood_work.native.take_pdfs_result()))
         complete_blood_work.native.RECORD => .Recorder(.Record(complete_blood_work.native.take_record_result()))
         complete_blood_work.native.STUDIO => .Recorder(.Studio(complete_blood_work.native.take_studio_result()))
+        complete_blood_work.native.CAPTIONS => .Recorder(.Captions(.Result(complete_blood_work.native.take_caption_result())))
         complete_blood_work.native.DRAG_IN => .Dragging(true)
         _ => .Dragging(false)
     }
@@ -124,7 +125,7 @@ priv fn render_wanted(jobs: [complete_blood_work.app.ShotJob]) -> bool {
 priv const QR_SCALE: u64 = 12
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.MacUnsafeHost, complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
+    provide { ui.WindowHost, ui.MacUnsafeHost, complete_blood_work.native.Shell, complete_blood_work.native.Shots, complete_blood_work.native.Pictures, complete_blood_work.native.Pdfs, complete_blood_work.native.Record, complete_blood_work.native.Studio, complete_blood_work.native.Captions, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } {
         let file = complete_blood_work.settings.path(std.sys.Env.var("HOME") ?? "")
         let s = complete_blood_work.app.State.new(complete_blood_work.settings.load(file))
         s.visible = true

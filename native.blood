@@ -100,6 +100,17 @@ pub extern service Studio {
     fn take_result(mut out: [u8]) -> u64 = "cbw_studio_take_result"
 }
 
+/// Speech to text on this Mac. See native/captions_mac.h.
+pub extern service Captions {
+    fn languages() = "cbw_captions_languages"
+    fn start(job: [u8]) = "cbw_captions_start"
+    fn cancel() = "cbw_captions_cancel"
+    fn open_privacy_settings() = "cbw_captions_open_privacy_settings"
+    fn save(path: [u8], text: [u8]) = "cbw_captions_save"
+    fn result_len() -> u64 = "cbw_captions_result_len"
+    fn take_result(mut out: [u8]) -> u64 = "cbw_captions_take_result"
+}
+
 pub const TOGGLE: u32 = 't'
 pub const OPEN: u32 = 'o'
 pub const SETTINGS: u32 = 's'
@@ -116,6 +127,14 @@ pub const IMAGES: u32 = 'I'
 pub const PDFS: u32 = 'D'
 pub const RECORD: u32 = 'R'
 pub const STUDIO: u32 = 'V'
+pub const CAPTIONS: u32 = 'C'
+
+/// The oldest result that was not taken yet, as JSON.
+pub fn take_caption_result() -> str needs { Captions } {
+    let bytes = Vec.filled<u8>(Captions.result_len(), 0)
+    let _ = Captions.take_result(mut bytes)
+    std.text.from_utf8(bytes) ?? ""
+}
 
 /// The files dropped last, oldest first; empty when they were already taken.
 pub fn take_dropped() -> Vec<str> needs { Shell } {

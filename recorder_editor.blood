@@ -210,22 +210,30 @@ priv fn times(level: f32) -> str {
 
 priv struct TabButton { tab: RecTab, icon: str, name: str }
 
-priv const REC_TABS: [TabButton; 6] = [
+priv const REC_TABS: [TabButton; 7] = [
     TabButton { tab: .Background, icon: "photo.fill", name: "Background" },
     TabButton { tab: .Zoom, icon: "plus.magnifyingglass", name: "Zoom" },
     TabButton { tab: .Pointer, icon: "cursorarrow", name: "Pointer" },
     TabButton { tab: .Camera, icon: "video.fill", name: "Camera" },
     TabButton { tab: .Sound, icon: "speaker.wave.2.fill", name: "Sound" },
     TabButton { tab: .Shape, icon: "aspectratio", name: "Shape" },
+    TabButton { tab: .Captions, icon: "captions.bubble.fill", name: "Captions" },
 ]
 
 priv fn settings(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
     let title = ink(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
     let width = panel_width(s) - 24.0
-    v.row("tabs", ui.Box { gap: (width - 34.0 * 6.0) / 5.0 }) { mut v =>
-        for b in REC_TABS { square(b.name, b.icon, e.tab == b.tab, false, t, mut v, .Recorder(.Tab(b.tab))) }
+    let side: f32 = if width >= 250.0 { 34.0 } else { 28.0 }
+    v.row("tabs", ui.Box { gap: (width - side * 7.0) / 6.0 }) { mut v =>
+        for b in REC_TABS { tool_tab(b, e.tab == b.tab, side, t, mut v) }
     }
-    for b in REC_TABS { if b.tab == e.tab { v.text("title", b.name, title) } }
+    // The lines of captions need the room more than a heading does.
+    let listing = e.tab == .Captions && !e.project.edit.captions.is_empty() && e.captions.busy.is_none()
+    for b in REC_TABS { if b.tab == e.tab && !listing { v.text("title", b.name, title) } }
+    if e.tab == .Captions {
+        captions_tab(s, e, width, t, mut v)
+        return
+    }
     v.scroll("settings", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         match e.tab {
             .Background => background_tab(s, e, width, t, mut v)
@@ -234,7 +242,19 @@ priv fn settings(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
             .Camera => camera_tab(s, e, width, t, mut v)
             .Sound => sound_tab(s, e, width, t, mut v)
             .Shape => shape_tab(s, e, width, t, mut v)
+            .Captions => {}
         }
+    }
+}
+
+/// One of the panel's tabs; narrower than `square` so that seven fit a small window.
+priv fn tool_tab(b: TabButton, on: bool, side: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let box = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if on { t.accent } else { t.text.with_alpha(0.08) }), radius: 8.0 })
+    let mark = v.style(ui.Style { color: .Some(if on { ui.Color.from_rgb(0xffffff, 1.0) } else { t.text }) })
+    v.row(b.name, ui.Box { w: .Fixed(side), h: .Fixed(34.0), align: .Center, justify: .Center, style: box }) { mut v =>
+        v.on_click(.Recorder(.Tab(b.tab)))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, b.name)
+        v.system_symbol_styled("icon", b.icon, 22.0, 15.0, 1, .StyleInk, mark)
     }
 }
 
@@ -444,6 +464,10 @@ priv fn export_panel(s: State, e: Editing, t: ui.Theme, mut v: ui.View<Msg>) {
             v.text("name", parts[parts.len() - 1], name)
             v.text("size", "${(bytes + 500_000) / 1_000_000} MB", small)
             v.spacer("rest", .Fill, .Fill)
+            if !e.project.edit.captions.is_empty() {
+                if !e.captions.saved.is_empty() { v.text("srt", "Subtitles: ${e.captions.saved}", small) }
+                ui.kit.button(mut v, "beside", "Save subtitles too", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.Captions(.SaveBeside(path.clone()))))
+            }
             ui.kit.button(mut v, "finder", "Show in Finder", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme(s), .Recorder(.Reveal(path.clone())))
             ui.kit.button(mut v, "close", "Done", ui.kit.ButtonStyle { fill: true }, theme(s), .Recorder(.ExportClose))
         }

@@ -1,0 +1,174 @@
+namespace complete_blood_work.recording
+
+/// Words said one after another, each taking `each` seconds, from `at`.
+priv fn say(mut out: Vec<Caption>, text: str, at: f64, each: f64) {
+    let t = at
+    for w in std.text.split(text, " ") {
+        out.push(Caption { from: t, to: t + each * 0.9, text: w.clone() })
+        t += each
+    }
+}
+
+priv fn texts(lines: [Caption]) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines { out.push(l.text.clone()) }
+    out
+}
+
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.0001 }
+
+priv fn project(seconds: f64) -> Project {
+    new(Info { w: 2880, h: 1800, seconds, mic: true }, Pointer {})
+}
+
+test "lines break at sentences and at pauses" {
+    let words: Vec<Caption> = []
+    say(mut words, "Hello and welcome to the show. Today we look at", 0.0, 0.4)
+    say(mut words, "three things", 6.0, 0.4)
+    let lines = caption_lines(words, 60.0)
+    assert texts(lines) == ["Hello and welcome to the show.", "Today we look at", "three things"]
+    assert near(lines[0].from, 0.0) && near(lines[2].from, 6.0)
+}
+
+test "a long run without a stop is cut at a comma, and no line is too long" {
+    let words: Vec<Caption> = []
+    say(mut words, "first we open the settings window of the app, then we scroll all the way down to the bottom and press the big green button that says start over again", 0.0, 0.18)
+    let lines = caption_lines(words, 60.0)
+    assert lines[0].text == "first we open the settings window of the app,"
+    let back = ""
+    for l in lines {
+        assert l.text.len() <= 84 && l.to - l.from <= 6.01
+        if !back.is_empty() { back.push(" ") }
+        back.push(l.text)
+    }
+    assert back == std.text.join(texts(words), " ")
+}
+
+test "slow speech is cut by time" {
+    let words: Vec<Caption> = []
+    say(mut words, "one two three four five six seven eight nine ten", 0.0, 0.69)
+    let lines = caption_lines(words, 60.0)
+    assert lines.len() == 2 && lines[0].to - lines[0].from <= 6.01
+}
+
+test "a short line stays readable but never runs into the next one or past the end" {
+    let words: Vec<Caption> = []
+    say(mut words, "Yes.", 0.0, 0.3)
+    say(mut words, "No.", 1.1, 0.3)
+    say(mut words, "Bye.", 9.5, 0.3)
+    let lines = caption_lines(words, 10.0)
+    assert near(lines[0].to, 1.1)
+    assert near(lines[1].to, 2.3)
+    assert near(lines[2].to, 10.0)
+}
+
+test "chinese is joined without spaces" {
+    let words = [Caption { from: 0.0, to: 0.5, text: "你好" }, Caption { from: 0.5, to: 1.0, text: "世界" }, Caption { from: 1.0, to: 1.5, text: "ok" }]
+    assert caption_lines(words, 5.0)[0].text == "你好世界 ok"
+}
+
+test "correcting a line keeps its time, typing undoes at once, and a line can be deleted" {
+    let p = project(20.0)
+    p.set_captions([Caption { from: 1.0, to: 2.0, text: "helo" }, Caption { from: 3.0, to: 4.0, text: "bye" }])
+    p.set_caption_text(0, "hell")
+    p.set_caption_text(0, "hello")
+    assert p.edit.captions[0] == Caption { from: 1.0, to: 2.0, text: "hello" }
+    p.undo_last()
+    assert p.edit.captions[0].text == "helo"
+    p.redo_last()
+    p.delete_caption(0)
+    assert texts(p.edit.captions) == ["bye"]
+    p.undo_last()
+    assert texts(p.edit.captions) == ["hello", "bye"]
+    p.undo_last()
+    p.undo_last()
+    assert p.edit.captions.is_empty()
+}
+
+test "edit json from before captions still loads, and captions survive saving" {
+    let old = "{\"version\":1,\"parts\":[{\"from\":0.0,\"to\":8.0}],\"zooms\":[],\"look\":{\"background\":2,\"wallpaper\":\"\",\"padding\":0.07,\"corners\":0.025,\"shadow\":0.6,\"shape\":\"Wide\",\"crop\":{\"left\":0.0,\"top\":0.0,\"right\":0.0,\"bottom\":0.0},\"blur\":0.5},\"pointer\":{\"size\":1.5,\"smooth\":0.5,\"hide_still\":true,\"click_effect\":true,\"click_color\":0},\"camera\":{\"corner\":3,\"size\":0.24,\"round\":true,\"mirror\":true,\"hidden\":false},\"sound\":{\"mic\":1.0,\"system\":1.0}}"
+    let info = Info { w: 2880, h: 1800, seconds: 10.0 }
+    let loaded = try load(info.clone(), Pointer {}, old)
+    let .Ok(p) = move loaded else {
+        assert false
+        return
+    }
+    assert p.edit.look.background == 2 && p.edit.captions.is_empty() && p.edit.caption_look == CaptionLook {}
+    p.set_captions([Caption { from: 1.0, to: 2.0, text: "kept \"quoted\"" }])
+    p.edit.caption_look.top = true
+    let again = try load(info, Pointer {}, p.json())
+    let .Ok(q) = move again else {
+        assert false
+        return
+    }
+    assert q.edit.captions == p.edit.captions && q.edit.caption_look.top
+}
+
+test "damaged caption times are pulled into the recording" {
+    let p = project(10.0)
+    p.set_captions([Caption { from: -3.0, to: 2.0, text: "a" }, Caption { from: 1.0, to: 1.5, text: "swallowed" }, Caption { from: 9.0, to: 99.0, text: "b" }])
+    p.edit.caption_look.size = 40
+    let loaded = try load(p.info.clone(), Pointer {}, p.json())
+    let .Ok(q) = move loaded else {
+        assert false
+        return
+    }
+    assert q.edit.captions == [Caption { from: 0.0, to: 2.0, text: "a" }, Caption { from: 9.0, to: 10.0, text: "b" }]
+    assert q.edit.caption_look.size == 2
+}
+
+/// Parts 0 to 4 and 6 to 10 are kept.
+priv fn cut_project() -> Project {
+    let p = project(10.0)
+    p.edit.parts = [Span { from: 0.0, to: 4.0 }, Span { from: 6.0, to: 10.0 }]
+    p.set_captions([
+        Caption { from: 1.0, to: 2.0, text: "whole" },
+        Caption { from: 3.0, to: 5.0, text: "tail cut" },
+        Caption { from: 4.5, to: 5.5, text: "removed" },
+        Caption { from: 5.95, to: 6.05, text: "glimpse" },
+        Caption { from: 6.1, to: 6.3, text: "  " },
+        Caption { from: 7.0, to: 8.0, text: "later" },
+    ])
+    p
+}
+
+test "captions hide in removed parts and are trimmed at the edges" {
+    let shown = cut_project().shown_captions()
+    assert shown == [
+        Caption { from: 1.0, to: 2.0, text: "whole" },
+        Caption { from: 3.0, to: 4.0, text: "tail cut" },
+        Caption { from: 7.0, to: 8.0, text: "later" },
+    ]
+}
+
+test "the subtitle file uses the film's times" {
+    assert cut_project().srt() == "1\n00:00:01,000 --> 00:00:02,000\nwhole\n\n2\n00:00:03,000 --> 00:00:04,000\ntail cut\n\n3\n00:00:05,000 --> 00:00:06,000\nlater\n\n"
+}
+
+test "subtitle times and the frames of the film agree" {
+    let p = cut_project()
+    let shown = p.shown_captions()
+    for f in 0..p.frames(30) {
+        let film = (f.to_f64() + 0.5) / 30.0
+        let source = p.source_at(film)
+        for line in shown {
+            let by_source = source >= line.from && source < line.to
+            let by_film = film >= p.film_at(line.from) && film < p.film_at(line.to)
+            assert by_source == by_film
+        }
+    }
+}
+
+test "long subtitles are two even lines, hours are counted and typed line breaks cannot split one" {
+    let p = project(4000.0)
+    p.set_captions([Caption { from: 3725.5, to: 3727.042, text: "this is a long caption line that has to be\n\nbroken in two" }])
+    assert p.srt() == "1\n01:02:05,500 --> 01:02:07,042\nthis is a long caption line\nthat has to be broken in two\n\n"
+}
+
+test "the look carries the captions only while they are shown" {
+    let p = cut_project()
+    assert p.look_json(1920, 1080, 60).contains("\"captions\":[{\"from\":1.0,")
+    assert p.look_json(1920, 1080, 60).contains("\"caption_top\":false")
+    p.edit.caption_look.show = false
+    assert p.look_json(1920, 1080, 60).contains("\"captions\":[]")
+}

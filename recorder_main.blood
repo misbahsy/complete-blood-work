@@ -56,7 +56,7 @@ priv fn preview_height(s: complete_blood_work.app.State, e: complete_blood_work.
 }
 
 /// Does the recording work that the app asked for in this turn.
-pub fn do_recorder(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, jobs: [complete_blood_work.app.RecorderJob]) needs { complete_blood_work.native.Record, complete_blood_work.native.Studio, complete_blood_work.native.Shots, ui.desktop.Host, ui.WindowHost, ui.MacUnsafeHost, std.sys.Host } {
+pub fn do_recorder(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, jobs: [complete_blood_work.app.RecorderJob]) needs { complete_blood_work.native.Captions, complete_blood_work.native.Record, complete_blood_work.native.Studio, complete_blood_work.native.Shots, ui.desktop.Host, ui.WindowHost, ui.MacUnsafeHost, std.sys.Host } {
     let base = recordings_folder()
     for job in jobs {
         match job {
@@ -166,6 +166,7 @@ pub fn do_recorder(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_bl
                 let shown = try ui.desktop.reveal_file(path)
                 if shown.is_err() { s.notice = "Finder could not show that. It may have been moved." }
             }
+            .Captions(captions) => do_captions(mut r, mut s, captions)
             .Trash(folder) => {
                 let command = std.sys.command("/usr/bin/trash")
                 command.args.push(folder.clone())
@@ -176,5 +177,23 @@ pub fn do_recorder(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_bl
                 }
             }
         }
+    }
+}
+
+priv fn do_captions(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State, job: complete_blood_work.app.CaptionJob) needs { complete_blood_work.native.Captions, ui.desktop.Host, ui.WindowHost } {
+    match job {
+        .Languages => complete_blood_work.native.Captions.languages()
+        .Start(setup) => complete_blood_work.native.Captions.start(std.json.encode(setup))
+        .Cancel => complete_blood_work.native.Captions.cancel()
+        .Privacy => complete_blood_work.native.Captions.open_privacy_settings()
+        .Choose(name) => {
+            let picked = try ui.desktop.save_file(ui.desktop.SaveFileOptions { default_name: .Some(name.clone()), allowed_extensions: ["srt"] })
+            if picked is .Ok(.Some(path)) { send(mut r, mut s, .Captions(.SaveTo(path.clone()))) }
+            if picked is .Err(_) {
+                s.notice = "The subtitles could not be saved there. Try another folder."
+                r.invalidate(complete_blood_work.app.Win.Main)
+            }
+        }
+        .Save { path, text } => complete_blood_work.native.Captions.save(std.bytes.of_str(path), std.bytes.of_str(text))
     }
 }

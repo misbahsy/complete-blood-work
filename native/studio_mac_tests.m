@@ -501,6 +501,14 @@ static void test_bad_input(void) {
     look[@"cuts"] = @[@[@2, @1]];
     CHECK(set(look, row, CBW_STUDIO_ROW) == 0);
     CHECK(cbw_studio_set((const uint8_t *)"{", 1, row, CBW_STUDIO_ROW) == 0);
+    look[@"cuts"] = @[@[@0, @1]];
+    for (id bad in @[@"x", @[@"x"], @[@{@"from": @0, @"to": @1}], @[@{@"from": @1, @"to": @1, @"text": @"a"}],
+                     @[@{@"from": @2, @"to": @3, @"text": @"a"}, @{@"from": @1, @"to": @2, @"text": @"b"}]]) {
+        look[@"captions"] = bad;
+        CHECK(set(look, row, CBW_STUDIO_ROW) == 0);
+    }
+    look[@"captions"] = @[];
+    CHECK(set(look, row, CBW_STUDIO_ROW) == 1);
 
     open_folder(in_dir(@"nowhere.cbwrec"));
     CHECK([next_result(10)[@"why"] containsString:@"not there"]);
@@ -736,6 +744,125 @@ static void test_drawing(void) {
     free(stillSharp.p);
 }
 
+static int count_near(Shot p, CGRect r, uint32_t color, int within) {
+    int n = 0;
+    for (size_t y = CGRectGetMinY(r); y < CGRectGetMaxY(r); y++)
+        for (size_t x = CGRectGetMinX(r); x < CGRectGetMaxX(r); x++) n += off(at(p, x, y), color) <= within;
+    return n;
+}
+
+// Where a caption lands on an otherwise identical picture.
+static CGRect caption_box(NSDictionary *look, NSString *text, const float *row, Shot *out) {
+    NSMutableDictionary *with = [look mutableCopy];
+    with[@"captions"] = @[];
+    Shot without = draw_row(with, row);
+    with[@"captions"] = @[@{@"from": @0, @"to": @6, @"text": text}];
+    Shot p = draw_row(with, row);
+    CGRect r = changed(without, p);
+    free(without.p);
+    if (out) *out = p;
+    else free(p.p);
+    return r;
+}
+
+static NSString *const LONG_CAPTION = @"Small captions must stay easy to read on light and dark pictures, and clear of the camera.";
+
+static void test_captions(void) {
+    float row[CBW_STUDIO_ROW];
+    plain_row(row, 0.5);
+    NSMutableDictionary *look = plain_look(1280, 720, 30, @[@[@0, @6]]);
+    Shot p;
+    CGRect r = caption_box(look, @"Hello there", row, &p);
+    CHECK(fabs(CGRectGetMidX(r) - 640) < 3 && fabs(CGRectGetMaxY(r) - (720 - 32)) < 4 && r.size.height < 70 && r.size.width < 320);
+    CHECK(count_near(p, r, 0xffffff, 30) > 100);
+    save_png(p, in_dir(@"caption.png"));
+    free(p.p);
+
+    // Only during its time: before the first, between two, and during one.
+    NSArray *two = @[@{@"from": @1, @"to": @2, @"text": @"Later"}, @{@"from": @3, @"to": @4, @"text": @"Latest"}];
+    double times[] = {0.5, 1.5, 2.5, 3.5, 4.5};
+    for (int i = 0; i < 5; i++) {
+        row[0] = (float)times[i];
+        look[@"captions"] = @[];
+        Shot bare = draw_row(look, row);
+        look[@"captions"] = two;
+        Shot worded = draw_row(look, row);
+        CHECK(i == 1 || i == 3 ? difference(bare, worded) > 0.2 : difference(bare, worded) < 0.01);
+        free(bare.p);
+        free(worded.p);
+    }
+    row[0] = 0.5f;
+
+    look[@"caption_top"] = @YES;
+    r = caption_box(look, @"Hello there", row, NULL);
+    CHECK(fabs(CGRectGetMinY(r) - 32) < 4);
+    look[@"caption_top"] = @NO;
+
+    // Larger letters, and no box: white letters with a dark edge, on a white and on a black picture.
+    CGRect medium = caption_box(look, @"Hello there", row, NULL);
+    look[@"caption_size"] = @0.06;
+    CHECK(caption_box(look, @"Hello there", row, NULL).size.height > medium.size.height + 8);
+    look[@"caption_size"] = @0.046;
+    look[@"caption_back"] = @NO;
+    for (NSNumber *back in @[@0xffffff, @0x000000]) {
+        look[@"back"] = @[back, back];
+        float hidden[CBW_STUDIO_ROW];
+        memcpy(hidden, row, sizeof row);
+        hidden[11] = 0; // Only the background
+        look[@"captions"] = @[@{@"from": @0, @"to": @6, @"text": @"Outlined"}];
+        p = draw_row(look, hidden);
+        CGRect where = CGRectMake(500, 630, 280, 70);
+        CHECK(count_near(p, where, 0xffffff, 20) > 80 && count_near(p, where, 0x000000, 40) > 80);
+        save_png(p, in_dir(back.intValue ? @"caption-white.png" : @"caption-black.png"));
+        free(p.p);
+    }
+    look[@"caption_back"] = @YES;
+    look[@"back"] = @[@0xff0000, @0x0000ff];
+
+    // The same lines whatever size the picture is drawn at.
+    look[@"captions"] = @[];
+    Shot none = draw_row(look, row), small_none = still(0, 360);
+    look[@"captions"] = @[@{@"from": @0, @"to": @6, @"text": LONG_CAPTION}];
+    p = draw_row(look, row);
+    Shot small = still(0, 360);
+    CGRect full = changed(none, p), half = changed(small_none, small);
+    CHECK(small.h == 360 && fabs(half.size.width * 2 - full.size.width) < 8 && fabs(half.size.height * 2 - full.size.height) < 8);
+    free(none.p);
+    free(small_none.p);
+    free(small.p);
+    free(p.p);
+
+    // Clear of the camera bubble: beside it, in a wide and a tall film, on either side.
+    struct { size_t w, h; float x, y, size; } cams[] = {
+        {1280, 720, 0.88f, 0.84f, 0.24f}, {1280, 720, 0.12f, 0.84f, 0.24f}, {720, 1280, 0.82f, 0.9f, 0.135f}, {1280, 720, 0.8f, 0.75f, 0.45f}};
+    for (int i = 0; i < 4; i++) {
+        NSMutableDictionary *film = plain_look(cams[i].w, cams[i].h, 30, @[@[@0, @6]]);
+        float with[CBW_STUDIO_ROW];
+        plain_row(with, 0.5);
+        with[12] = cams[i].x;
+        with[13] = cams[i].y;
+        with[14] = cams[i].size;
+        with[15] = with[16] = with[17] = 1;
+        r = caption_box(film, LONG_CAPTION, with, &p);
+        double side = cams[i].size * cams[i].h;
+        CGRect bubble = CGRectMake(cams[i].x * cams[i].w - side / 2, cams[i].y * cams[i].h - side / 2, side, side);
+        CHECK(!CGRectIntersectsRect(r, bubble));
+        CHECK(CGRectGetMinX(r) >= 0 && CGRectGetMaxX(r) <= cams[i].w && CGRectGetMaxY(r) <= cams[i].h);
+        save_png(p, in_dir([NSString stringWithFormat:@"caption-camera%d.png", i]));
+        free(p.p);
+    }
+    // A camera too large to stand beside: the caption goes above it.
+    float large[CBW_STUDIO_ROW];
+    plain_row(large, 0.5);
+    large[12] = 0.5f, large[13] = 0.75f, large[14] = 0.45f, large[15] = large[16] = large[17] = 1;
+    r = caption_box(plain_look(720, 720, 30, @[@[@0, @6]]), @"Above the camera", large, NULL);
+    CHECK(CGRectGetMaxY(r) <= 720 * (0.75 - 0.225));
+    // A wall of text shrinks and still fits.
+    NSString *wall = [@"" stringByPaddingToLength:600 withString:@"many words " startingAtIndex:0];
+    r = caption_box(plain_look(720, 1280, 30, @[@[@0, @6]]), wall, row, NULL);
+    CHECK(CGRectGetMinX(r) >= 0 && CGRectGetMaxX(r) <= 720 && r.size.height < 500);
+}
+
 // A look with everything on, and rows that move, for export and for looking at.
 static NSMutableDictionary *rich_look(size_t w, size_t h, double fps, NSArray *cuts) {
     NSMutableDictionary *look = plain_look(w, h, fps, cuts);
@@ -785,6 +912,8 @@ static void test_export(void) {
     double fps = 30;
     NSMutableDictionary *look = rich_look(1280, 720, fps, cuts);
     look[@"system"] = @0; // Only the beeps, so their starts can be found
+    look[@"captions"] = @[@{@"from": @0, @"to": @6, @"text": @"The same in the preview and the film"}];
+    look[@"caption_top"] = @YES;
     NSMutableData *rows = rich_rows(cuts, fps);
     size_t n = rows.length / (CBW_STUDIO_ROW * sizeof(float));
     float *r = rows.mutableBytes;
@@ -1370,6 +1499,31 @@ static void bench(NSString *dir, NSString *what) {
         dispatch_source_cancel(timer);
         return;
     }
+    if ([what isEqual:@"captions"]) {
+        // The same export without and with a caption on screen all the time, in turns, since other work shares the Mac.
+        NSMutableArray *lines = [NSMutableArray array];
+        for (int i = 0; i * 2 < seconds; i++)
+            [lines addObject:@{@"from": @(i * 2), @"to": @(i * 2 + 2), @"text": [NSString stringWithFormat:@"%d. %@", i, LONG_CAPTION]}];
+        double took[3][2] = {{0}};
+        for (int k = 0; k < 3; k++) for (int round = 0; round < 6; round++) {
+            int on = (round + round / 2) % 2;
+            NSMutableDictionary *look = rich_look(sizes[k].w, sizes[k].h, 60, cuts);
+            if (on) look[@"captions"] = lines;
+            NSMutableData *rows = rich_rows(cuts, 60);
+            CHECK(set(look, rows.bytes, rows.length / sizeof(float)) == 1);
+            NSString *out = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"c%d-%d.mp4", k, round]];
+            unlink(out.fileSystemRepresentation);
+            a = CACurrentMediaTime();
+            export_to(out, 0);
+            wait_for(@"exported", 600);
+            took[k][on] += CACurrentMediaTime() - a;
+            unlink(out.fileSystemRepresentation);
+            if (round == 5) printf("%zup60 H.264, %.0f s of film: %.2f s without captions, %.2f s with (%+.1f%%)\n", sizes[k].h, seconds,
+                                   took[k][0] / 3, took[k][1] / 3, (took[k][1] / took[k][0] - 1) * 100);
+        }
+        dispatch_source_cancel(timer);
+        return;
+    }
     for (int k = 0; k < 3; k++) {
         NSDictionary *look = rich_look(sizes[k].w, sizes[k].h, 60, cuts);
         NSMutableData *rows = rich_rows(cuts, 60);
@@ -1454,7 +1608,7 @@ int main(int argc, char **argv) {
         write_fixture(g_fixture, 6, 1280, 800, 30, NO);
         printf("fixture %.1f s\n", CACurrentMediaTime() - start);
         struct { const char *name; void (*test)(void); } tests[] = {
-            {"open", test_open}, {"frame at or before", test_frame_at_or_before}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"export", test_export}, {"sound", test_sound}, {"sound in pieces", test_fade_pieces}, {"damaged files", test_damaged},
+            {"open", test_open}, {"frame at or before", test_frame_at_or_before}, {"bad input", test_bad_input}, {"drawing", test_drawing}, {"captions", test_captions}, {"export", test_export}, {"sound", test_sound}, {"sound in pieces", test_fade_pieces}, {"damaged files", test_damaged},
             {"disk full", test_disk_full}, {"play and scrub", test_play_and_scrub}, {"crash repair", test_crash_repair}};
         // Drawing and the rest need the good recording open again after the failures.
         for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
