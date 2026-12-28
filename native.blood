@@ -45,6 +45,41 @@ pub extern service Pdfs {
     fn take_result(mut out: [u8]) -> u64 = "cbw_pdfs_take_result"
 }
 
+/// Recording the screen. See native/record_mac.h.
+pub extern service Record {
+    fn allowed() -> u32 = "cbw_record_allowed"
+    fn ask(what: u32) = "cbw_record_ask"
+    fn open_privacy_settings(what: u32) = "cbw_record_open_privacy_settings"
+    fn list_devices() = "cbw_record_list_devices"
+    fn start(setup: [u8]) = "cbw_record_start"
+    fn pause(on: u32) = "cbw_record_pause"
+    fn stop() = "cbw_record_stop"
+    fn discard() = "cbw_record_discard"
+    fn elapsed() -> u64 = "cbw_record_elapsed"
+    fn level() -> u32 = "cbw_record_level"
+    fn result_len() -> u64 = "cbw_record_result_len"
+    fn take_result(mut out: [u8]) -> u64 = "cbw_record_take_result"
+}
+
+/// Drawing, playing and exporting a recording. See native/studio_mac.h.
+pub extern service Studio {
+    fn open(folder: [u8]) = "cbw_studio_open"
+    fn close() = "cbw_studio_close"
+    fn set(look: [u8], frames: [f32]) -> u32 = "cbw_studio_set"
+    fn show(frame: u64, max_h: u64) = "cbw_studio_show"
+    fn play(frame: u64, max_h: u64) = "cbw_studio_play"
+    fn pause() = "cbw_studio_pause"
+    fn position() -> u64 = "cbw_studio_position"
+    fn frame() -> u64 = "cbw_studio_frame"
+    fn peaks(mut out: [f32]) -> u64 = "cbw_studio_peaks"
+    fn make_strip(pictures: u64, height: u64) = "cbw_studio_make_strip"
+    fn take_strip(mut out: [u8]) -> u64 = "cbw_studio_take_strip"
+    fn export(path: [u8], kind: u32) = "cbw_studio_export"
+    fn cancel_export() = "cbw_studio_cancel_export"
+    fn result_len() -> u64 = "cbw_studio_result_len"
+    fn take_result(mut out: [u8]) -> u64 = "cbw_studio_take_result"
+}
+
 pub const TOGGLE: u32 = 't'
 pub const OPEN: u32 = 'o'
 pub const SETTINGS: u32 = 's'
@@ -58,6 +93,8 @@ pub const TEXT: u32 = 'T'
 pub const FAILED: u32 = 'F'
 pub const IMAGES: u32 = 'I'
 pub const PDFS: u32 = 'D'
+pub const RECORD: u32 = 'R'
+pub const STUDIO: u32 = 'V'
 
 /// The files dropped last, oldest first; empty when they were already taken.
 pub fn take_dropped() -> Vec<str> needs { Shell } {
