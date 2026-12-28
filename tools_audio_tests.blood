@@ -1,0 +1,236 @@
+namespace complete_blood_work.tools.audio
+
+// Fixtures come from ffmpeg, and results are decoded by ffmpeg and measured here, so that nothing is
+// judged by the code under test. The app itself never uses ffmpeg.
+
+/// The samples of one channel, from -1 to 1.
+priv fn samples(path: str, channel: u64 = 0) -> Vec<f64> needs { std.sys.Host } fails { std.sys.IoError } {
+    let raw = "$path.ch$channel.raw"
+    let _ = complete_blood_work.tools.video.sh(complete_blood_work.tools.video.FFMPEG, ["-y", "-v", "error", "-i", path.clone(), "-af", "pan=mono|c0=c$channel", "-f", "s16le", raw.clone()])
+    let bytes = std.sys.Fs.read(raw)?
+    let out: Vec<f64> = []
+    for i in 0..bytes.len() / 2 {
+        let v = bytes[2 * i].to_i64() + bytes[2 * i + 1].to_i64() * 256
+        out.push((if v >= 32768 { v - 65536 } else { v }).to_f64() / 32768.0)
+    }
+    out
+}
+
+/// The pitch of a plain tone, from how often it goes upwards through zero.
+priv fn hertz(x: [f64], from: f64, to: f64, rate: f64 = 44100.0) -> f64 {
+    let crossings: f64 = 0.0
+    for i in (from * rate).to_i64()..(to * rate).to_i64() {
+        let at = i.to_u64()
+        if at + 1 < x.len() && x[at] < 0.0 && x[at + 1] >= 0.0 { crossings += 1.0 }
+    }
+    crossings / (to - from)
+}
+
+priv fn peak(x: [f64], from: f64, to: f64, rate: f64 = 44100.0) -> f64 {
+    let top: f64 = 0.0
+    for i in (from * rate).to_i64()..(to * rate).to_i64() {
+        let at = i.to_u64()
+        if at < x.len() && std.f64.abs(x[at]) > top { top = std.f64.abs(x[at]) }
+    }
+    top
+}
+
+priv fn close(a: f64, b: f64, slack: f64) -> bool { std.f64.abs(a - b) <= slack }
+priv fn length(x: [f64], rate: f64 = 44100.0) -> f64 { x.len().to_f64() / rate }
+priv fn expect_near(name: str, got: f64, want: f64, slack: f64) needs { std.sys.Stdio } {
+    complete_blood_work.tools.video.expect(close(got, want, slack), "$name: got $got, wanted $want")
+}
+
+priv fn done(id: str, given: [(str, str)]) -> str needs { std.sys.Host, complete_blood_work.native.Kit } {
+    complete_blood_work.tools.video.made(id, given)
+}
+
+priv fn said(id: str, given: [(str, str)]) -> str needs { std.sys.Host, complete_blood_work.native.Kit } {
+    complete_blood_work.tools.video.use_tool(id, given).plain()
+}
+
+test "trimming, loudness, fades and normalising do what they say" {
+    provide { std.sys.Host, complete_blood_work.native.Kit } {
+        if !std.sys.Fs.exists(complete_blood_work.tools.video.FFMPEG)? { return }
+        let dir = std.r#test.TempDir.with_prefix("cbw-audio")?
+        defer { let _ = try dir.close() }
+        // 440 Hz at a half of full loudness, with 880 Hz after the second second.
+        let a = "${dir.path()}/a.wav"
+        complete_blood_work.tools.video.ffmpeg("-f lavfi -i aevalsrc=0.5*sin(2*PI*if(lt(t\\,2)\\,440\\,880)*t):s=44100:d=4 $a")
+
+        let cut = samples(done("trim-audio", [("file", a.clone()), ("from", "1.5"), ("to", "0:03")]))?
+        expect_near("trim length", length(cut), 1.5, 0.001)
+        expect_near("before the change", hertz(cut, 0.0, 0.5), 440.0, 3.0)
+        expect_near("after the change", hertz(cut, 0.5, 1.5), 880.0, 3.0)
+
+        let quiet = samples(done("make-audio-quieter", [("file", a.clone())]))?
+        expect_near("6 dB down", peak(quiet, 0.0, 4.0), 0.5 * 0.501187, 0.002)
+
+        let faded = samples(done("fade-audio", [("file", a.clone()), ("fade_in", "1"), ("fade_out", "1")]))?
+        expect_near("length", length(faded), 4.0, 0.001)
+        assert peak(faded, 0.0, 0.05) < 0.04 && peak(faded, 3.95, 4.0) < 0.04
+        expect_near("half way in", peak(faded, 0.49, 0.5), 0.25, 0.01)
+        expect_near("middle", peak(faded, 1.5, 2.5), 0.5, 0.002)
+
+        let loud = samples(done("normalize-audio", [("file", a.clone()), ("peak", "-3")]))?
+        expect_near("peak at -3 dB", peak(loud, 0.0, 4.0), 0.707946, 0.002)
+
+        let back = samples(done("reverse-audio", [("file", a.clone())]))?
+        expect_near("reversed start", hertz(back, 0.0, 1.0), 880.0, 3.0)
+        expect_near("reversed end", hertz(back, 3.0, 4.0), 440.0, 3.0)
+        let original = samples(a)?
+        assert back.len() == original.len() && back[0] == original[original.len() - 1] && back[1000] == original[original.len() - 1001]
+    }
+}
+
+test "speed, tempo and pitch change one thing and not the other" {
+    provide { std.sys.Host, complete_blood_work.native.Kit } {
+        if !std.sys.Fs.exists(complete_blood_work.tools.video.FFMPEG)? { return }
+        let dir = std.r#test.TempDir.with_prefix("cbw-audio")?
+        defer { let _ = try dir.close() }
+        let a = "${dir.path()}/a.wav"
+        complete_blood_work.tools.video.ffmpeg("-f lavfi -i aevalsrc=0.5*sin(2*PI*440*t):s=44100:d=4 $a")
+
+        let tape = samples(done("audio-speed", [("file", a.clone()), ("speed", "2")]))?
+        expect_near("tape length", length(tape), 2.0, 0.01)
+        expect_near("tape pitch", hertz(tape, 0.2, 1.8), 880.0, 4.0)
+
+        let faster = samples(done("change-tempo", [("file", a.clone()), ("speed", "2")]))?
+        expect_near("tempo length", length(faster), 2.0, 0.01)
+        expect_near("tempo pitch", hertz(faster, 0.2, 1.8), 440.0, 5.0)
+        assert peak(faster, 0.1, 0.2) > 0.3 && peak(faster, 1.8, 1.9) > 0.3
+
+        let higher = samples(done("change-pitch", [("file", a.clone()), ("semitones", "12")]))?
+        expect_near("pitch length", length(higher), 4.0, 0.01)
+        expect_near("an octave up", hertz(higher, 0.5, 3.5), 880.0, 8.0)
+        assert peak(higher, 0.1, 0.2) > 0.3 && peak(higher, 3.8, 3.9) > 0.3
+    }
+}
+
+test "quiet parts, channels, joining and file types" {
+    provide { std.sys.Host, complete_blood_work.native.Kit } {
+        if !std.sys.Fs.exists(complete_blood_work.tools.video.FFMPEG)? { return }
+        let dir = std.r#test.TempDir.with_prefix("cbw-audio")?
+        defer { let _ = try dir.close() }
+        let d = dir.path()
+        // A second of quiet, a second of tone, two of quiet, a second of tone, a second of quiet.
+        let gaps = "$d/gaps.wav"
+        complete_blood_work.tools.video.ffmpeg("-f lavfi -i aevalsrc=0.5*sin(2*PI*440*t)*(between(t\\,1\\,2)+between(t\\,4\\,5)):s=44100:d=6 $gaps")
+        let tight = samples(done("remove-silence", [("file", gaps.clone())]))?
+        // 2 s of tone, with 0.1 s before, 0.1 s on each side of the pause and 0.1 s after.
+        expect_near("silence removed", length(tight), 2.4, 0.05)
+        expect_near("tone kept", hertz(tight, 0.15, 1.05), 440.0, 5.0)
+        assert said("remove-silence", [("file", gaps.clone()), ("level", "-5")]).contains("quieter than")
+
+        // Left 440 Hz, right 880 Hz.
+        let two = "$d/two.wav"
+        complete_blood_work.tools.video.ffmpeg("-f lavfi -i aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*880*t):s=44100:d=2 $two")
+        let swapped = done("swap-channels", [("file", two.clone())])
+        expect_near("left after swap", hertz(samples(swapped, 0)?, 0.0, 2.0), 880.0, 2.0)
+        expect_near("right after swap", hertz(samples(swapped, 1)?, 0.0, 2.0), 440.0, 2.0)
+        let right = done("audio-channels", [("file", two.clone()), ("how", "Right side only")])
+        assert complete_blood_work.tools.video.probe(right, "stream=channels") == "1"
+        expect_near("right side", hertz(samples(right)?, 0.0, 2.0), 880.0, 2.0)
+        let mono = done("stereo-to-mono", [("file", two.clone())])
+        // Half of each side: the highest point of 0.25 sin(x) + 0.125 sin(2x) is 0.325.
+        expect_near("mixed peak", peak(samples(mono)?, 0.0, 2.0), 0.3248, 0.002)
+        assert said("stereo-to-mono", [("file", mono.clone())]).contains("already mono")
+        assert complete_blood_work.tools.video.probe(done("mono-to-stereo", [("file", mono)]), "stream=channels") == "2"
+
+        let joined = samples(done("join-audio", [("files", "$two\n$two"), ("gap", "1")]))?
+        expect_near("gap join", length(joined), 5.0, 0.001)
+        assert peak(joined, 2.05, 2.95) == 0.0 && peak(joined, 3.0, 3.1) > 0.4
+        let melted = samples(done("join-audio", [("files", "$two\n$two\n$two"), ("crossfade", "0.5")]))?
+        expect_near("crossfade join", length(melted), 5.0, 0.001)
+        assert peak(melted, 1.6, 1.9) > 0.3
+        assert said("join-audio", [("files", "$two\n$two"), ("crossfade", "1.5")]).contains("too short")
+
+        let kinds = [("audio-to-m4a", "aac,44100,2"), ("audio-to-flac", "flac,44100,2"), ("audio-to-aiff", "pcm_s16be,44100,2")]
+        for kind in kinds {
+            let out = done(kind.0, [("file", two.clone())])
+            let seen = complete_blood_work.tools.video.probe(out, "stream=codec_name,sample_rate,channels")
+            complete_blood_work.tools.video.expect(seen == kind.1, "${kind.0}: $seen")
+            expect_near("${kind.0} pitch", hertz(samples(out)?, 0.1, 1.9), 440.0, 3.0)
+        }
+        let deep = done("convert-audio", [("file", two.clone()), ("format", "WAV 24-bit"), ("rate", "48000")])
+        assert complete_blood_work.tools.video.probe(deep, "stream=codec_name,sample_rate") == "pcm_s24le,48000"
+        let caf = done("convert-audio", [("file", two.clone()), ("format", "CAF")])
+        assert caf.ends_with(".caf")
+
+        // The sound of a video, one track or a part of it.
+        let film = "$d/film.mov"
+        complete_blood_work.tools.video.ffmpeg("-f lavfi -i testsrc2=s=160x120:r=10:d=3 -f lavfi -i sine=f=440:d=3 -f lavfi -i sine=f=880:d=3 -map 0 -map 1 -map 2 -c:v libx264 -c:a pcm_s16le $film")
+        let second = samples(done("video-to-wav", [("file", film.clone()), ("track", "2")]))?
+        expect_near("second track", hertz(second, 0.0, 3.0), 880.0, 2.0)
+        let part = samples(done("video-to-wav", [("file", film.clone()), ("track", "1"), ("from", "1"), ("to", "2")]))?
+        expect_near("part", length(part), 1.0, 0.001)
+        assert said("extract-audio", [("file", film.clone()), ("track", "3")]).contains("has 2 sound tracks")
+    }
+}
+
+test "made sounds, pictures of sound, details and bad input" {
+    provide { std.sys.Host, complete_blood_work.native.Kit } {
+        if !std.sys.Fs.exists(complete_blood_work.tools.video.FFMPEG)? { return }
+        let dir = std.r#test.TempDir.with_prefix("cbw-audio")?
+        defer { let _ = try dir.close() }
+        let d = dir.path()
+        let tone = done("tone-generator", [("folder", d.clone()), ("hz", "1000"), ("seconds", "2"), ("level", "-6")])
+        let x = samples(tone)?
+        expect_near("tone length", length(x, 48000.0), 2.0, 0.001)
+        expect_near("tone pitch", hertz(x, 0.0, 2.0, 48000.0), 1000.0, 1.0)
+        expect_near("tone level", peak(x, 0.5, 1.5, 48000.0), 0.501187, 0.002)
+        // The same file read back by the app's own picture and details.
+        assert said("audio-spectrogram", [("file", tone.clone())]).contains("1,000") || said("audio-spectrogram", [("file", tone.clone())]).contains("Hz B5")
+        let picture = done("waveform-image", [("file", tone.clone())])
+        assert complete_blood_work.tools.video.probe(picture, "stream=width,height") == "1600,500"
+        let about = said("sound-details", [("file", tone)])
+        assert about.contains("Sample rate: 48 kHz") && about.contains("Loudest point: -6.0 dB") && about.contains("Channels: 1 (mono)") && about.contains("Bits: 16")
+
+        // Keypad tones are two pitches at once: "1" is 697 and 1209 Hz.
+        let keys = samples(done("keypad-tones", [("folder", d.clone()), ("number", "1-2"), ("ms", "500"), ("pause", "100")]))?
+        expect_near("keypad length", length(keys, 48000.0), 1.2, 0.001)
+        assert power(keys, 697.0) > 0.1 && power(keys, 1209.0) > 0.1 && power(keys, 770.0) < 0.02 && peak(keys, 0.51, 0.59, 48000.0) == 0.0
+        assert said("keypad-tones", [("folder", d.clone()), ("number", "1x")]).contains("no \"X\"")
+
+        let clicks = samples(done("metronome-track", [("folder", d.clone()), ("bpm", "60"), ("beats", "2"), ("bars", "2")]))?
+        expect_near("metronome length", length(clicks, 48000.0), 4.0, 0.001)
+        for beat in [0.0f64, 1.0, 2.0, 3.0] {
+            assert peak(clicks, beat, beat + 0.01, 48000.0) > 0.4 && peak(clicks, beat + 0.1, beat + 0.99, 48000.0) == 0.0
+        }
+        let both = done("binaural-beats", [("folder", d.clone()), ("hz", "200"), ("beat", "10"), ("seconds", "2")])
+        expect_near("left ear", hertz(samples(both, 0)?, 0.0, 2.0, 48000.0), 200.0, 1.0)
+        expect_near("right ear", hertz(samples(both, 1)?, 0.0, 2.0, 48000.0), 210.0, 1.0)
+        let glide = samples(done("frequency-sweep", [("folder", d.clone()), ("from", "100"), ("to", "1600"), ("seconds", "4")]))?
+        // Four octaves in four seconds: half way is two octaves up.
+        expect_near("sweep middle", hertz(glide, 1.9, 2.1, 48000.0), 400.0, 15.0)
+        // Brown noise changes slowly from one sample to the next, white noise does not.
+        let white = samples(done("white-noise", [("folder", d.clone()), ("seconds", "1")]))?
+        let brown = samples(done("brown-noise", [("folder", d.clone()), ("seconds", "1")]))?
+        assert hertz(white, 0.0, 1.0, 48000.0) > 9000.0 && hertz(brown, 0.0, 1.0, 48000.0) < 3000.0
+        assert peak(samples(done("silent-audio", [("folder", d.clone()), ("seconds", "1")]))?, 0.0, 1.0, 48000.0) == 0.0
+
+        // More sound than one file should hold is refused before anything is written.
+        assert said("metronome-track", [("folder", d.clone()), ("bpm", "30"), ("beats", "16"), ("bars", "2000")]).contains("3 hours or less")
+        assert said("tone-generator", [("folder", d.clone()), ("hz", "0")]).contains("from 1 to 22,000")
+        assert said("tone-generator", [("folder", "$d/nowhere")]).contains("Choose another")
+        assert said("sound-details", [("file", "$d/none.wav")]).contains("could not be opened")
+        std.sys.write_text("$d/fake.wav", "hello")?
+        assert said("trim-audio", [("file", "$d/fake.wav")]).contains("not a sound file")
+        assert said("trim-audio", [("file", "$d/song.ogg")]).contains("could not be opened")
+        // A program that is not the app must never make macOS ask for permission.
+        assert said("transcribe", [("file", "$d/1000 Hz sine tone.wav")]).contains("in the Complete Blood Work app")
+        for entry in std.sys.Fs.list(d)? { assert !entry.name.starts_with(".cbw-") }
+    }
+}
+
+/// How much of one pitch is in the first half second, about half its amplitude for a plain tone.
+priv fn power(x: [f64], hz: f64) -> f64 {
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for i in 0..24000 {
+        let turn = 6.283185307179586 * hz * i.to_f64() / 48000.0
+        re += x[i] * std.f64.cos(turn)
+        im += x[i] * std.f64.sin(turn)
+    }
+    std.f64.sqrt(re * re + im * im) / 24000.0
+}
