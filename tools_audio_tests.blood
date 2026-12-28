@@ -78,7 +78,7 @@ test "trimming, loudness, fades and normalising do what they say" {
         let back = samples(done("reverse-audio", [("file", a.clone())]))?
         expect_near("reversed start", hertz(back, 0.0, 1.0), 880.0, 3.0)
         expect_near("reversed end", hertz(back, 3.0, 4.0), 440.0, 3.0)
-        let original = samples(a.clone())?
+        let original = samples(a)?
         assert back.len() == original.len() && back[0] == original[original.len() - 1] && back[1000] == original[original.len() - 1001]
     }
 }
@@ -126,14 +126,14 @@ test "quiet parts, channels, joining and file types" {
         let two = "$d/two.wav"
         complete_blood_work.tools.video.ffmpeg("-f lavfi -i aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*880*t):s=44100:d=2 $two")
         let swapped = done("swap-channels", [("file", two.clone())])
-        expect_near("left after swap", hertz(samples(swapped.clone(), 0)?, 0.0, 2.0), 880.0, 2.0)
+        expect_near("left after swap", hertz(samples(swapped, 0)?, 0.0, 2.0), 880.0, 2.0)
         expect_near("right after swap", hertz(samples(swapped, 1)?, 0.0, 2.0), 440.0, 2.0)
         let right = done("audio-channels", [("file", two.clone()), ("how", "Right side only")])
         assert complete_blood_work.tools.video.probe(right, "stream=channels") == "1"
         expect_near("right side", hertz(samples(right)?, 0.0, 2.0), 880.0, 2.0)
         let mono = done("stereo-to-mono", [("file", two.clone())])
         // Half of each side: the highest point of 0.25 sin(x) + 0.125 sin(2x) is 0.325.
-        expect_near("mixed peak", peak(samples(mono.clone())?, 0.0, 2.0), 0.3248, 0.002)
+        expect_near("mixed peak", peak(samples(mono)?, 0.0, 2.0), 0.3248, 0.002)
         assert said("stereo-to-mono", [("file", mono.clone())]).contains("already mono")
         assert complete_blood_work.tools.video.probe(done("mono-to-stereo", [("file", mono)]), "stream=channels") == "2"
 
@@ -148,7 +148,7 @@ test "quiet parts, channels, joining and file types" {
         let kinds = [("audio-to-m4a", "aac,44100,2"), ("audio-to-flac", "flac,44100,2"), ("audio-to-aiff", "pcm_s16be,44100,2")]
         for kind in kinds {
             let out = done(kind.0, [("file", two.clone())])
-            let seen = complete_blood_work.tools.video.probe(out.clone(), "stream=codec_name,sample_rate,channels")
+            let seen = complete_blood_work.tools.video.probe(out, "stream=codec_name,sample_rate,channels")
             complete_blood_work.tools.video.expect(seen == kind.1, "${kind.0}: $seen")
             expect_near("${kind.0} pitch", hertz(samples(out)?, 0.1, 1.9), 440.0, 3.0)
         }
@@ -175,7 +175,7 @@ test "made sounds, pictures of sound, details and bad input" {
         defer { let _ = try dir.close() }
         let d = dir.path()
         let tone = done("tone-generator", [("folder", d.clone()), ("hz", "1000"), ("seconds", "2"), ("level", "-6")])
-        let x = samples(tone.clone())?
+        let x = samples(tone)?
         expect_near("tone length", length(x, 48000.0), 2.0, 0.001)
         expect_near("tone pitch", hertz(x, 0.0, 2.0, 48000.0), 1000.0, 1.0)
         expect_near("tone level", peak(x, 0.5, 1.5, 48000.0), 0.501187, 0.002)
@@ -198,7 +198,7 @@ test "made sounds, pictures of sound, details and bad input" {
             assert peak(clicks, beat, beat + 0.01, 48000.0) > 0.4 && peak(clicks, beat + 0.1, beat + 0.99, 48000.0) == 0.0
         }
         let both = done("binaural-beats", [("folder", d.clone()), ("hz", "200"), ("beat", "10"), ("seconds", "2")])
-        expect_near("left ear", hertz(samples(both.clone(), 0)?, 0.0, 2.0, 48000.0), 200.0, 1.0)
+        expect_near("left ear", hertz(samples(both, 0)?, 0.0, 2.0, 48000.0), 200.0, 1.0)
         expect_near("right ear", hertz(samples(both, 1)?, 0.0, 2.0, 48000.0), 210.0, 1.0)
         let glide = samples(done("frequency-sweep", [("folder", d.clone()), ("from", "100"), ("to", "1600"), ("seconds", "4")]))?
         // Four octaves in four seconds: half way is two octaves up.

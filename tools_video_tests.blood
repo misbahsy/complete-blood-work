@@ -13,8 +13,8 @@ pub fn sh(program: str, args: [str]) -> str needs { std.sys.Host } {
         let o = std.sys.Process.run(cmd)?
         o.stdout.clone()
     } catch {
-        std.sys.IoError { .. } => ""
-        std.sys.Nonzero { .. } => ""
+        std.sys.IoError { .. } => "failed"
+        std.sys.Nonzero { .. } => "failed"
     }
 }
 
@@ -160,7 +160,7 @@ test "turning, several sound tracks, uneven frames, HDR and silent videos" {
 
         let hdr = "stream=codec_name,pix_fmt,color_transfer"
         let kept = probe(made("video-to-480p", [("file", "$d/hdr.mov")]), hdr)
-        expect(kept.starts_with("hevc,yuv420p10le,arib-std-b67"), kept.clone())
+        expect(kept.starts_with("hevc,yuv420p10le,arib-std-b67"), kept)
         let plain = use_tool("mov-to-mp4", [("file", "$d/hdr.mov")])
         expect(plain.note.contains("SDR"), plain.note)
         expect(probe(plain.files[0], hdr).starts_with("h264,yuv420p,bt709"), probe(plain.files[0], hdr))
@@ -209,6 +209,6 @@ test "sizes asked for are met, originals are left alone and bad input is explain
         expect(probe(sheet, "stream=width,height") == "1232,624", probe(sheet, "stream=width,height"))
 
         // Nothing half-made is left behind.
-        for entry in std.sys.Fs.list(d)? { expect(!entry.name.starts_with(".cbw-"), entry.name.clone()) }
+        for entry in std.sys.Fs.list(d)? { expect(!entry.name.starts_with(".cbw-"), entry.name) }
     }
 }
