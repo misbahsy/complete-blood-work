@@ -1,16 +1,17 @@
 #!/bin/bash
-# Usage: packaging/build.sh [--binary PATH] [--adhoc]
+# Usage: packaging/build.sh [--binary PATH] [--adhoc | --release]
 set -euo pipefail
 
 die() { echo "build.sh: $*" >&2; exit 1; }
 
-binary="" adhoc=0
+binary="" adhoc=0 stamp=--timestamp=none
 while [ $# -gt 0 ]; do
     case $1 in
         --binary) [ $# -ge 2 ] || die "--binary needs a path"
             [ -f "$2" ] || die "no such file: $2"
             binary="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
         --adhoc) adhoc=1; shift ;;
+        --release) stamp=--timestamp; shift ;; # Apple only checks apps with its own timestamp.
         *) die "unknown option: $1" ;;
     esac
 done
@@ -62,7 +63,7 @@ cp build/icon/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 # macOS has no `timeout`; the alarm stops codesign if a keychain prompt blocks it.
 status=0
 perl -e 'alarm shift; exec @ARGV' 60 \
-    codesign --force --options runtime --timestamp=none --entitlements packaging/entitlements.plist --sign "$identity" "$app" || status=$?
+    codesign --force --options runtime "$stamp" --entitlements packaging/entitlements.plist --sign "$identity" "$app" || status=$?
 [ "$status" != 142 ] || die "codesign did not finish in 60s. A keychain prompt may be waiting on screen."
 [ "$status" = 0 ] || die "codesign failed (exit $status)"
 codesign --verify --strict "$app"
