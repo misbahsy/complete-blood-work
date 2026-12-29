@@ -26,7 +26,16 @@ Your original files are never changed. Every tool saves a new file.
 
 ## Install
 
-There is no download yet, so you build the app yourself. You need a Mac with Apple Silicon and macOS 15 or later.
+You need a Mac with Apple Silicon (M1 or newer) and macOS 15 or later.
+
+1. Download the DMG from the [latest release](https://github.com/misbahsy/complete-blood-work/releases/latest).
+2. Open it and drag **Complete Blood Work** to **Applications**.
+3. Open the app from Applications. macOS asks once if you want to open an app from the internet. Click **Open**.
+
+Apple has checked the app for malware (notarized it). The app doesn't update itself, so come back to the releases page for new versions.
+
+<details>
+<summary>Build it yourself instead</summary>
 
 1. Install Apple's Command Line Tools, if you don't have them:
 
@@ -51,6 +60,8 @@ There is no download yet, so you build the app yourself. You need a Mac with App
 4. Move `build/Complete Blood Work.app` to your Applications folder and open it.
 
 `--adhoc` is for Macs without an Apple developer certificate. macOS will ask for permissions again each time you rebuild. If you have a certificate, leave `--adhoc` out.
+
+</details>
 
 | Shortcut | What it does |
 |---|---|
