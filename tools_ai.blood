@@ -100,7 +100,9 @@ priv fn given(a: complete_blood_work.kit.Args) -> str needs { complete_blood_wor
 
 priv fn asked(a: complete_blood_work.kit.Args, task: str, words: str, most: u64 = 4000) -> complete_blood_work.kit.Out needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
     let s = complete_blood_work.ai.ask(a.get("ai"), complete_blood_work.ai.Ask { system: RULES.clone(), words: "$task\n\n$words", most })?
-    complete_blood_work.kit.text(bare(s.text)).noted(s.note)
+    let text = bare(s.text)
+    if text.is_empty() { fail complete_blood_work.kit.problem("The AI gave no answer. Please try again, or use a stronger model.") }
+    complete_blood_work.kit.text(text).noted(s.note)
 }
 
 /// Small models sometimes repeat the marks around the material.
