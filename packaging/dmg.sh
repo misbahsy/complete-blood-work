@@ -21,7 +21,8 @@ info=$(codesign -dvv "$app" 2>&1)
 signer=$(awk -F= '/^Authority=Developer ID Application/ {print $2; exit}' <<<"$info")
 [ -n "$signer" ] || die "a DMG for other people needs a Developer ID certificate"
 
-dmg="build/Complete-Blood-Work-$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist").dmg"
+# No version in the name, so that the download link in the README never changes.
+dmg="build/Complete-Blood-Work.dmg"
 stage=$(mktemp -d build/.dmg.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/Complete Blood Work.app"

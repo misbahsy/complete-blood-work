@@ -2,6 +2,10 @@
 
 764 everyday tools for your Mac in one app of about 9 MB. It's free and open source, and you don't need an account.
 
+### [⬇ Download for Mac](https://github.com/misbahsy/complete-blood-work/releases/latest/download/Complete-Blood-Work.dmg)
+
+This is the easiest way to get it. Open the file, drag the app to Applications, and you're done. It needs a Mac with Apple Silicon (M1 or newer) and macOS 15 or later.
+
 ![The home page, with a search box and rows of tools](docs/home.png)
 
 Type what you need in the search box, such as `heic to jpg`, `20 miles in km` or `password 24`, or drop a file on the window to see the tools that fit it.
@@ -26,16 +30,14 @@ Your original files are never changed. Every tool saves a new file.
 
 ## Install
 
-You need a Mac with Apple Silicon (M1 or newer) and macOS 15 or later.
-
-1. Download the DMG from the [latest release](https://github.com/misbahsy/complete-blood-work/releases/latest).
+1. [Download the app](https://github.com/misbahsy/complete-blood-work/releases/latest/download/Complete-Blood-Work.dmg).
 2. Open it and drag **Complete Blood Work** to **Applications**.
 3. Open the app from Applications. macOS asks once if you want to open an app from the internet. Click **Open**.
 
-Apple has checked the app for malware (notarized it). The app doesn't update itself, so come back to the releases page for new versions.
+Apple has checked the app for malware (notarized it). The app doesn't update itself, so come back to the [releases page](https://github.com/misbahsy/complete-blood-work/releases) for new versions.
 
 <details>
-<summary>Build it yourself instead</summary>
+<summary>For developers: build it yourself</summary>
 
 1. Install Apple's Command Line Tools, if you don't have them:
 
