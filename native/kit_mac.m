@@ -81,6 +81,11 @@ uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args,
             g_reply = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
             return g_reply.length;
         }
+        if ([name isEqualToString:@"broker"]) {
+            NSData *said = cbw_ai_broker_ask([NSData dataWithBytes:args length:args_len]);
+            g_reply = said ?: [@"{\"error\":\"AI tools could not start. Restart your agent and try again.\"}" dataUsingEncoding:NSUTF8StringEncoding];
+            return g_reply.length;
+        }
         NSUInteger dot = [name rangeOfString:@"."].location;
         NSString *kind = dot == NSNotFound ? name : [name substringToIndex:dot], *rest = dot == NSNotFound ? @"" : [name substringFromIndex:dot + 1];
         NSDictionary *given = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:args length:args_len] options:0 error:nil];
@@ -93,6 +98,7 @@ uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args,
         else if ([kind isEqualToString:@"files"]) answer = cbw_kit_files(rest, given, &why);
         else if ([kind isEqualToString:@"misc"]) answer = cbw_kit_misc(rest, given, &why);
         else if ([kind isEqualToString:@"screen"]) answer = cbw_kit_screen(rest, given, &why);
+        else if ([kind isEqualToString:@"ai"]) answer = cbw_kit_ai(rest, given, &why);
         remove_temps();
         if (!answer) answer = @{@"error": why ?: @"That did not work. Please try again."};
         g_reply = [NSJSONSerialization dataWithJSONObject:answer options:0 error:nil];
@@ -115,7 +121,6 @@ void cbw_kit_start(void) {
     tidy_when_stopped(SIGTERM);
     tidy_when_stopped(SIGINT);
     tidy_when_stopped(SIGHUP);
-    cbw_kit_offline();
 }
 
 extern int sandbox_check(pid_t pid, const char *operation, int type, ...);

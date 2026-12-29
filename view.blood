@@ -52,6 +52,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 .Bench => bench_page(s, t, mut v)
                 .Tool(id) => tool_page(s, id, t, mut v)
                 .Settings => settings_page(s, t, mut v)
+                .Ai => ai_page(s, t, mut v)
             }
             if !s.notice.is_empty() {
                 let box = v.style(ui.Style {
@@ -138,7 +139,7 @@ priv fn hero(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let words = title_ink(mut v, t, 30.0)
     v.row("hero", ui.Box { h: .Fixed(40.0), gap: 11.0, align: .Center }) { mut v =>
         v.row("stamp", ui.Box { w: .Hug, h: .Fixed(38.0), align: .Center, style: stamp }) { mut v => v.text("count", "${s.all.len()}", number) }
-        v.text("words", "TOOLS. ALL ON THIS MAC.", words)
+        v.text("words", "TOOLS FOR THIS MAC.", words)
         v.describe_heading()
         let left = s.window.w - SIDEBAR_W - 64.0 - 470.0
         if left > 90.0 {

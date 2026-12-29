@@ -1,0 +1,51 @@
+namespace complete_blood_work.app
+
+priv fn connected(id: str) -> State {
+    let s = State.new(complete_blood_work.settings.Settings {})
+    s.ai.config = complete_blood_work.ai.Config { usual: "openai", links: [
+        complete_blood_work.ai.Link { place: "mac", address: "a", model: "q", models: ["q"] }
+        complete_blood_work.ai.Link { place: "openai", address: "b", model: "gpt-5-mini", models: ["gpt-5-mini"] }
+    ] }
+    s.ai.prices = [("openai/gpt-5-mini", complete_blood_work.ai.Price { input: 0.25, output: 2.0, room: 0 })]
+    let i = complete_blood_work.registry.find(s.all, id) ?? 0
+    s.bench = Bench { tool: i, values: [f.start.clone() for f in s.all[i].fields] }
+    s.page = .Bench
+    s
+}
+
+priv fn at(s: State, key: str) -> u64 {
+    let fields = spec(s).fields
+    for i in 0..fields.len() { if fields[i].key == key { return i } }
+    0
+}
+
+test "people are told where their text goes before it goes there" {
+    let s = connected("ai-rewrite")
+    assert ai_line(s).starts_with("Sends your text to OpenAI (gpt-5-mini), for about $$0.0009.")
+    s.bench.values[at(s, "ai")] = "mac/q"
+    assert ai_line(s) == "Stays on this Mac. q answers."
+    let doc = connected("ai-ask-document")
+    doc.bench.values[at(doc, "file")] = "/a.pdf"
+    assert ai_line(doc).starts_with("Sends the words in your file to OpenAI")
+}
+
+test "comparing names every online AI, and wants two" {
+    let s = connected("ai-compare")
+    assert ai_line(s) == "Pick at least two models."
+    s.bench.values[at(s, "second")] = "mac/q"
+    assert ai_line(s).contains("OpenAI (gpt-5-mini)")
+}
+
+test "a gateway address is tidied, and an answer to an old check is ignored" {
+    let s = connected("ai-ask")
+    s.ai.at = .LiteLlm
+    s.ai.address = " https://ai.example.com/v1/ "
+    assert ai_address(s) == "https://ai.example.com"
+    ai_look(mut s)
+    let old = s.ai.token - 1
+    finished(mut s, "{\"token\":$old,\"reply\":{\"text\":\"wrong\"}}")
+    assert s.ai.busy && s.ai.config.link(.LiteLlm).is_none()
+    finished(mut s, "{\"token\":${s.ai.token},\"reply\":{\"text\":\"b-mini\\na\"}}")
+    let link = s.ai.config.link(.LiteLlm)
+    assert !s.ai.busy && link is .Some(l) && l.model == "b-mini" && l.address == "https://ai.example.com"
+}

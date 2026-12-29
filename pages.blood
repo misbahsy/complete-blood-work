@@ -173,7 +173,7 @@ priv fn units_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn settings_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
-    heading("Settings", "Everything stays on this Mac. There is no account and nothing is sent anywhere.", t, mut v)
+    heading("Settings", "There is no account, and everything stays on this Mac unless you connect an online AI.", t, mut v)
     let label = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
     let detail = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
     v.col("shortcut", ui.Box { gap: 8.0 }) { mut v =>
@@ -195,12 +195,19 @@ priv fn settings_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     }
     v.col("agents", ui.Box { gap: 8.0 }) { mut v =>
         v.text("label", "Use these tools from an AI agent", label)
-        v.text("detail", "If you use Claude Code, Codex, Cursor or a similar app, it can use every tool here for you, still on this Mac. Copy one of these and paste it there.", detail)
+        v.text("detail", "If you use Claude Code, Codex, Cursor or a similar app, it can use every tool here for you. Copy one of these and paste it there.", detail)
         v.row("copies", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             button(mut v, "claude", "Claude Code command", ui.kit.ButtonStyle {}, theme(s), .Copy(complete_blood_work.cli.claude_command(s.program)))
             button(mut v, "config", "Settings for other apps", ui.kit.ButtonStyle {}, theme(s), .Copy(complete_blood_work.cli.config(s.program)))
             button(mut v, "skill", "Skill file", ui.kit.ButtonStyle {}, theme(s), .Copy(complete_blood_work.cli.skill(s.program)))
             v.text("toast", s.toast, detail)
+        }
+    }
+    v.col("ai", ui.Box { gap: 8.0 }) { mut v =>
+        v.text("label", "AI", label)
+        v.row("line", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            button(mut v, "open", "AI setup", ui.kit.ButtonStyle {}, theme(s), .Show(.Ai))
+            v.text("detail", if s.ai.config.links.is_empty() { "Off. The other tools never use the internet." } else { "On. Only the AI tools use it." }, detail)
         }
     }
     v.spacer("rest", .Fill, .Fill)

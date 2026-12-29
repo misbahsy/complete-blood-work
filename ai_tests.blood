@@ -1,0 +1,90 @@
+namespace complete_blood_work.ai
+
+priv fn sample() -> Config {
+    Config { usual: "mac", links: [
+        Link { place: "mac", address: "http://127.0.0.1:11434", model: "qwen3:4b", models: ["qwen3:0.6b", "qwen3:4b"] }
+        Link { place: "openai", address: "https://api.openai.com", model: "gpt-5-mini", models: ["gpt-5", "gpt-5-mini"] }
+    ] }
+}
+
+priv fn chosen(c: Config, name: str) -> str {
+    match try c.choose(name) { .Ok(p) => "${p.place.key()} ${p.model}", .Err(e) => "error ${e.field}" }
+}
+
+test "the usual AI answers unless another is named, and an unknown one is refused" {
+    let c = sample()
+    assert chosen(c, "") == "mac qwen3:4b"
+    assert chosen(c, "openai/gpt-5") == "openai gpt-5" && chosen(c, "gpt-5") == "openai gpt-5"
+    assert chosen(c, "gpt-9") == "error ai" && chosen(Config {}, "") == "error "
+}
+
+test "disconnecting the usual AI moves on to one that is left" {
+    let c = sample()
+    c.drop(.Mac)
+    assert chosen(c, "") == "openai gpt-5-mini"
+    c.drop(.OpenAi)
+    assert c.usual.is_empty() && chosen(c, "") == "error "
+    c.keep(Link { place: "claude", address: "x", model: "m", models: ["m"] })
+    assert c.usual == "claude"
+}
+
+priv fn pick(p: Place, model: str = "m") -> Pick { Pick { place: p, address: "", model: model.clone() } }
+
+test "each service is asked in its own way, and quotes in a text stay inside it" {
+    let ask = Ask { system: "Be \"kind\"", words: "a\n\"b\"", most: 100 }
+    let (path, body) = request(pick(.OpenAi), ask)
+    let v = std.json.Value.parse(body)?
+    assert path == "/v1/responses" && text_at(v, "input") == "a\n\"b\"" && text_at(v, "instructions") == "Be \"kind\""
+    assert body.contains("\"store\":false")
+    let (there, sent) = request(pick(.Claude), ask)
+    assert there == "/v1/messages" && sent.contains("\"max_tokens\":100") && !sent.contains("store")
+    let (here, _) = request(pick(.LiteLlm), ask)
+    assert here == "/v1/responses"
+}
+
+test "a model on this Mac gets enough room for a long text" {
+    let (path, body) = request(pick(.Mac), Ask { system: "s", words: std.text.repeat("word ", 9000), most: 1000 })
+    let v = std.json.Value.parse(body)?
+    assert path == "/api/chat" && number_at(v, "options", "num_ctx") >= 16000 && number_at(v, "options", "num_ctx") <= 32768
+    let (_, small) = request(pick(.Mac), Ask { system: "s", words: "hi", most: 100 })
+    assert small.contains("\"num_ctx\":4096")
+}
+
+test "answers are read from all three, without the model's thinking" {
+    let a = read(pick(.OpenAi), 200, "{\"status\":\"incomplete\",\"output\":[{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"hmm\"}]},{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\" Hi \"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}")?
+    assert a.text == "Hi" && a.used_in == 3 && a.used_out == 2 && a.cut
+    let b = read(pick(.Claude), 200, "{\"content\":[{\"type\":\"thinking\",\"thinking\":\"hmm\"},{\"type\":\"text\",\"text\":\"Yo\"}],\"usage\":{\"input_tokens\":5,\"output_tokens\":1},\"stop_reason\":\"end_turn\"}")?
+    assert b.text == "Yo" && b.used_in == 5 && !b.cut
+    let c = read(pick(.Mac), 200, "{\"message\":{\"content\":\"Hey\",\"thinking\":\"hmm\"},\"prompt_eval_count\":7,\"eval_count\":4,\"done_reason\":\"stop\"}")?
+    assert c.text == "Hey" && c.used_in == 7 && c.used_out == 4
+}
+
+priv fn refusal(p: Place, status: u64, body: str) -> str { match try read(pick(p), status, body) { .Ok(a) => "answer ${a.text}", .Err(e) => e.message.clone() } }
+
+test "refusals are explained, and never repeat a key back" {
+    let secret = refusal(.OpenAi, 401, "{\"error\":{\"message\":\"Incorrect API key provided: sk-abc123\"}}")
+    assert secret.contains("did not accept your key") && !secret.contains("sk-abc123")
+    assert refusal(.Mac, 404, "{\"error\":\"model 'm' not found\"}").contains("no model called \"m\"")
+    assert refusal(.Claude, 529, "<html>").contains("having trouble")
+    assert refusal(.OpenAi, 200, "not json").contains("gave no answer") && refusal(.OpenAi, 200, "").contains("gave no answer")
+}
+
+test "prices are found for dated and gateway names, and an unknown model has none" {
+    let list = ["claude-haiku-5-5\t0.1\t0.5\t1000000\tanthropic", "gpt-5\t1.25\t10\t272000\topenai", "gpt-5-mini\t0.25\t2\t272000\topenai"]
+    let p = price(list, pick(.OpenAi, "gpt-5-mini-2025-08-07"))
+    assert p == .Some(Price { input: 0.25, output: 2.0, room: 272000 })
+    assert price(list, pick(.OpenAi, "gpt-5")) == .Some(Price { input: 1.25, output: 10.0, room: 272000 })
+    assert price(list, pick(.Claude, "claude-haiku-5-5-20261001")).is_some() && price(list, pick(.OpenAi, "gpt-55")).is_none()
+    assert Price { input: 0.25, output: 2.0, room: 0 }.cost(1_000_000, 500_000) == 1.25
+    assert dollars(0.00001) == "under $$0.0001" && dollars(0.0021) == "$$0.0021" && dollars(1.5) == "$$1.50" && dollars(0.0) == "$$0"
+}
+
+test "spending starts again each month" {
+    assert month(0) == "1970-01" && month(1_798_574_690_000_000_000) == "2026-12"
+}
+
+test "only models that write are offered, and a small one is chosen first" {
+    let v = std.json.Value.parse("{\"data\":[{\"id\":\"gpt-5\"},{\"id\":\"gpt-5-mini\"},{\"id\":\"text-embedding-3-small\"},{\"id\":\"gpt-image-1\"},{\"id\":\"anthropic/*\"}]}")?
+    let found = model_names(.OpenAi, v)
+    assert found == ["gpt-5", "gpt-5-mini"] && first_choice(found) == "gpt-5-mini" && first_choice(["a", "b"]) == "a"
+}

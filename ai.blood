@@ -1,0 +1,406 @@
+/// Which AI answers, what is sent to it and what that costs. Three ways of asking cover them all:
+/// Ollama's own for a model on this Mac, Anthropic's, and OpenAI's, which LiteLLM gateways speak too.
+namespace complete_blood_work.ai
+
+@derive(Copy, Eq, Show)
+pub enum Place { Mac, OpenAi, Claude, LiteLlm }
+
+pub const PLACES: [Place; 4] = [.Mac, .OpenAi, .Claude, .LiteLlm]
+
+pub fn Place.key(p: Place) -> str { match p { .Mac => "mac", .OpenAi => "openai", .Claude => "claude", .LiteLlm => "litellm" } }
+pub fn Place.label(p: Place) -> str { match p { .Mac => "This Mac", .OpenAi => "OpenAI", .Claude => "Claude", .LiteLlm => "LiteLLM" } }
+pub fn Place.address(p: Place) -> str {
+    match p {
+        .Mac => "http://127.0.0.1:11434"
+        .OpenAi => "https://api.openai.com"
+        .Claude => "https://api.anthropic.com"
+        .LiteLlm => "http://localhost:4000"
+    }
+}
+
+pub fn place(key: str) -> Option<Place> {
+    for p in PLACES { if p.key() == key { return .Some(p) } }
+    .None
+}
+
+/// An AI that was connected in the window. Its key is in the Mac's Keychain, never here.
+@derive(std.Json)
+pub struct Link {
+    pub place: str = ""
+    pub address: str = ""
+    pub model: str = ""
+    pub models: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Config {
+    pub links: Vec<Link> = []
+    /// The place that answers when nobody says which.
+    pub usual: str = ""
+    /// Dollars a month.
+    pub limit: u64 = 5
+}
+
+pub fn Config.link(c: Config, p: Place) -> Option<Link> {
+    for l in c.links { if l.place == p.key() { return .Some(l.clone()) } }
+    .None
+}
+
+/// Adds or replaces a connection.
+pub fn Config.keep(mut c: Config, link: Link) {
+    let left: Vec<Link> = []
+    for l in c.links { if l.place != link.place { left.push(l.clone()) } }
+    left.push(link.clone())
+    c.links = left
+    if c.link(place(c.usual) ?? .Mac).is_none() || c.usual.is_empty() { c.usual = link.place.clone() }
+}
+
+pub fn Config.drop(mut c: Config, p: Place) {
+    let left: Vec<Link> = []
+    for l in c.links { if l.place != p.key() { left.push(l.clone()) } }
+    c.links = left
+    if c.usual == p.key() { c.usual = if c.links.is_empty() { "" } else { c.links[0].place.clone() } }
+}
+
+/// Every model there is to choose from, such as "openai/gpt-5-mini".
+pub fn Config.models(c: Config) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in c.links { for m in l.models { out.push("${l.place}/$m") } }
+    out
+}
+
+pub struct Pick { pub place: Place, pub address: str, pub model: str }
+
+/// The model somebody asked for by name, or their usual one.
+pub fn Config.choose(c: Config, wanted: str) -> Pick fails { complete_blood_work.kit.Problem } {
+    if c.links.is_empty() { fail complete_blood_work.kit.problem("AI is not set up yet. Open Complete Blood Work, then AI setup, to choose one.") }
+    let name = wanted.trim()
+    for l in c.links {
+        let .Some(p) = place(l.place) else { continue }
+        if name.is_empty() && l.place == c.usual { return Pick { place: p, address: l.address.clone(), model: l.model.clone() } }
+        for m in l.models { if !name.is_empty() && (name == m || name == "${l.place}/$m") { return Pick { place: p, address: l.address.clone(), model: m.clone() } } }
+    }
+    let all = c.models()
+    let some = std.text.join(all[0..std.num.min<u64>(all.len(), 12)].to_vec(), ", ")
+    fail complete_blood_work.kit.wrong("ai", "There is no AI called \"$name\" here. You have: $some.")
+}
+
+// --- Asking ---
+
+pub struct Ask {
+    pub system: str
+    pub words: str
+    /// The longest answer, in tokens.
+    pub most: u64 = 4000
+}
+
+/// A little high, so that nothing is cut off and no limit is passed by surprise.
+pub fn tokens(text: str) -> u64 { text.len() / 3 + 1 }
+
+priv const MAC_ROOM: u64 = 32768
+
+/// The address after the service's own, and what to send there.
+pub fn request(p: Pick, ask: Ask) -> (str, str) {
+    let w = std.json.Writer.new()
+    let path = match p.place { .Mac => "/api/chat", .Claude => "/v1/messages", _ => "/v1/responses" }
+    w.object() { mut w =>
+        w.field_str("model", p.model)
+        match p.place {
+            .Mac => {
+                w.field_bool("stream", false)
+                // Thinking out loud makes small models slow, and nobody sees it here.
+                w.field_bool("think", false)
+                w.field_object("options") { mut w =>
+                    // Without this, Ollama quietly forgets the start of long texts.
+                    let need = (tokens(ask.system) + tokens(ask.words) + ask.most + 1023) / 1024 * 1024
+                    w.field_u64("num_ctx", std.num.max<u64>(4096, std.num.min<u64>(MAC_ROOM, need)))
+                    w.field_u64("num_predict", ask.most)
+                }
+                w.field_array("messages") { mut w =>
+                    said(mut w, "system", ask.system)
+                    said(mut w, "user", ask.words)
+                }
+            }
+            .Claude => {
+                w.field_u64("max_tokens", ask.most)
+                w.field_str("system", ask.system)
+                w.field_array("messages") { mut w => said(mut w, "user", ask.words) }
+            }
+            _ => {
+                w.field_u64("max_output_tokens", ask.most)
+                w.field_str("instructions", ask.system)
+                w.field_str("input", ask.words)
+                // Asks the service not to keep a copy.
+                w.field_bool("store", false)
+            }
+        }
+    }
+    (path, w.finish())
+}
+
+priv fn said(mut w: std.json.Writer, role: str, words: str) {
+    w.object() { mut w =>
+        w.field_str("role", role)
+        w.field_str("content", words)
+    }
+}
+
+pub struct Answer { pub text: str = "", pub used_in: u64 = 0, pub used_out: u64 = 0, pub cut: bool = false }
+
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    let .Some(found) = v.get_view(key) else { return "" }
+    found.as_str() ?? ""
+}
+
+priv fn number_at(v: std.json.Value, group: str, key: str) -> u64 {
+    if group.is_empty() {
+        let .Some(n) = v.get_view(key) else { return 0 }
+        return n.as_u64() ?? 0
+    }
+    let .Some(inner) = v.get_view(group) else { return 0 }
+    number_at(inner, "", key)
+}
+
+/// The words in every part of a list that has this type.
+priv fn parts(v: std.json.Value, list: str, kind: str) -> str {
+    let out = ""
+    let .Some(all) = v.get_view(list) else { return out }
+    for i in 0..all.len() {
+        let .Some(part) = all.at_view(i) else { continue }
+        if text_at(part, "type") == kind { out.push(text_at(part, "text")) }
+        else if text_at(part, "type") == "message" { out.push(parts(part, "content", "output_text")) }
+    }
+    out
+}
+
+pub fn read(p: Pick, status: u64, body: str) -> Answer fails { complete_blood_work.kit.Problem } {
+    let parsed = try std.json.Value.parse(body)
+    let v: std.json.Value = parsed.ok() ?? .Null
+    if status < 200 || status > 299 { fail refused(p, status, v) }
+    let a = match p.place {
+        .Mac => {
+            let text = if v.get_view("message") is .Some(m) { text_at(m, "content") } else { "" }
+            Answer { text, used_in: number_at(v, "", "prompt_eval_count"), used_out: number_at(v, "", "eval_count"), cut: text_at(v, "done_reason") == "length" }
+        }
+        .Claude => Answer { text: parts(v, "content", "text"), used_in: number_at(v, "usage", "input_tokens"), used_out: number_at(v, "usage", "output_tokens"), cut: text_at(v, "stop_reason") == "max_tokens" }
+        _ => Answer { text: parts(v, "output", "output_text"), used_in: number_at(v, "usage", "input_tokens"), used_out: number_at(v, "usage", "output_tokens"), cut: text_at(v, "status") == "incomplete" }
+    }
+    a.text = a.text.trim().clone()
+    if a.text.is_empty() { fail complete_blood_work.kit.problem("${p.model} gave no answer. Please try again, or use another model.") }
+    a
+}
+
+priv fn refused(p: Pick, status: u64, v: std.json.Value) -> complete_blood_work.kit.Problem {
+    let why = text_at(v, "error")
+    if v.get_view("error") is .Some(e) { if why.is_empty() { why = text_at(e, "message") } }
+    let who = p.place.label()
+    let words = match status {
+        401 | 403 => if p.place == .LiteLlm { "The gateway said no. Check your key, and the keys it uses itself." } else { "$who did not accept your key. Check it in AI setup." }
+        404 => "$who has no model called \"${p.model}\". Pick another in AI setup."
+        429 => "$who is not taking more requests right now. You may be out of credit, or asking too often."
+        _ => if status >= 500 { "$who is having trouble right now. Please try again soon." } else { "$who could not do this." }
+    }
+    complete_blood_work.kit.problem(if why.is_empty() || ((status == 401 || status == 403) && p.place != .LiteLlm) { words } else { "$words It said: ${short(why)}" })
+}
+
+priv fn short(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if out.len() >= 200 { return "$out…" }; out.push_char(c) }
+    out
+}
+
+// --- Money ---
+
+/// Dollars for a million tokens.
+@derive(Copy, Eq, Show)
+pub struct Price { pub input: f64, pub output: f64, pub room: u64 }
+
+pub fn Price.cost(p: Price, used_in: u64, used_out: u64) -> f64 { (p.input * used_in.to_f64() + p.output * used_out.to_f64()) / 1.0e6 }
+
+/// A model's line in LiteLLM's price list, made small by `native/kit_ai_mac.m`.
+pub fn price(lines: [str], p: Pick) -> Option<Price> {
+    let names: Vec<str> = [p.model.clone(), "${if p.place == .Claude { "anthropic" } else { p.place.key() }}/${p.model}"]
+    // "gpt-5-mini-2025-08-07" costs what "gpt-5-mini" does.
+    let bits = std.text.split(p.model, "-")
+    let n = bits.len()
+    if n > 1 && bits[n - 1].len() == 8 { names.push(std.text.join(bits[0..n - 1].to_vec(), "-")) }
+    if n > 3 && bits[n - 1].len() == 2 && bits[n - 2].len() == 2 && bits[n - 3].len() == 4 { names.push(std.text.join(bits[0..n - 3].to_vec(), "-")) }
+    for name in names {
+        for line in lines {
+            if !line.starts_with(name) { continue }
+            let cells = std.text.split(line, "\t")
+            if cells.len() < 5 || cells[0] != name { continue }
+            return .Some(Price {
+                input: (try std.num.parse_f64(cells[1])).ok() ?? 0.0, output: (try std.num.parse_f64(cells[2])).ok() ?? 0.0
+                room: (try std.num.parse_u64(cells[3])).ok() ?? 0
+            })
+        }
+    }
+    .None
+}
+
+/// Small amounts keep the digits that matter: $0.0004.
+pub fn dollars(x: f64) -> str {
+    if x <= 0.0 { "$$0" } else if x < 0.0001 { "under $$0.0001" } else if x < 0.1 { "$$${complete_blood_work.kit.pretty(x, 4)}" } else { "$$${complete_blood_work.kit.money(x)}" }
+}
+
+/// "about $0.02", but not "about under $0.0001".
+pub fn roughly(x: f64) -> str { if x > 0.0 && x < 0.0001 { dollars(x) } else { "about ${dollars(x)}" } }
+
+@derive(std.Json)
+pub struct Spent { pub month: str = "", pub dollars: f64 = 0.0 }
+
+pub fn month(wall_ns: i64) -> str {
+    let day = "${std.time.civil_from_days(wall_ns / 86_400_000_000_000)}"
+    day[0..7].clone()
+}
+
+// --- Files ---
+
+priv fn folder() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Complete Blood Work" }
+
+pub fn load() -> Config needs { std.sys.Host } {
+    let text: Option<str> = try std.sys.Fs.read_text("${folder()}/ai.json")
+    let .Some(json) = text else { return Config {} }
+    (try std.json.decode<Config>(json)).ok() ?? Config {}
+}
+
+priv fn write(name: str, text: str) -> bool needs { std.sys.Host } {
+    if (try std.sys.Fs.make_dir_all(folder())).is_err() { return false }
+    (try std.sys.Fs.write_atomic("${folder()}/$name", std.bytes.of_str(text).view_of())).is_ok()
+}
+
+pub fn save(c: Config) -> bool needs { std.sys.Host } { write("ai.json", std.json.encode(c)) }
+
+/// What this month has cost so far.
+pub fn spent() -> f64 needs { std.sys.Host } {
+    let text: Option<str> = try std.sys.Fs.read_text("${folder()}/ai-spent.json")
+    let .Some(json) = text else { return 0.0 }
+    let s = (try std.json.decode<Spent>(json)).ok() ?? Spent {}
+    if s.month == month(std.time.wall_ns()) { s.dollars } else { 0.0 }
+}
+
+@derive(std.Json)
+priv struct Words { text: str = "" }
+
+/// LiteLLM's price list as it was last fetched.
+pub fn prices() -> str needs { std.sys.Host } {
+    let text: Option<str> = try std.sys.Fs.read_text("${folder()}/ai-prices.tsv")
+    text ?? ""
+}
+
+pub fn fetch_prices() -> str needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let reply = complete_blood_work.native.kit("ai.prices", "{}")?
+    let list = ((try std.json.decode<Words>(reply)).ok() ?? Words {}).text
+    let _ = write("ai-prices.tsv", list)
+    list
+}
+
+@derive(std.Json)
+priv struct File { file: str }
+
+/// The words in a document, a scan or a picture. This happens on the Mac.
+pub fn words_in(path: str) -> str needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let reply = complete_blood_work.native.kit("ai.read", std.json.encode(File { file: path.clone() }))?
+    ((try std.json.decode<Words>(reply)).ok() ?? Words {}).text
+}
+
+// --- Sending ---
+
+@derive(std.Json)
+priv struct Send { url: str, auth: str, body: str = "", seconds: u64 }
+@derive(std.Json)
+priv struct Reply { status: u64 = 0, body: str = "", cost: str = "" }
+
+priv fn auth(p: Place) -> str { match p { .Mac => "", .Claude => "x-api-key", _ => "Authorization" } }
+
+priv fn send(p: Place, url: str, body: str) -> Reply needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let job = Send { url: url.clone(), auth: auth(p), body: body.clone(), seconds: if body.is_empty() { 20 } else { 300 } }
+    let reply = complete_blood_work.native.kit("ai.send", std.json.encode(job))?
+    (try std.json.decode<Reply>(reply)).ok() ?? Reply {}
+}
+
+@derive(std.Json)
+priv struct Key { url: str, key: str }
+
+/// Puts a key in the Mac's Keychain, for this address only. An empty one takes it out.
+pub fn save_key(address: str, key: str) needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let _ = complete_blood_work.native.kit("ai.save-key", std.json.encode(Key { url: address.clone(), key: key.trim().clone() }))?
+}
+
+/// The models an AI has, which also shows that it can be reached and takes the key.
+pub fn look(p: Place, address: str) -> Vec<str> needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let path = match p { .Mac => "/api/tags", .Claude => "/v1/models?limit=1000", _ => "/v1/models" }
+    let r = send(p, "$address$path", "")?
+    let v: std.json.Value = (try std.json.Value.parse(r.body)).ok() ?? .Null
+    if r.status != 200 { fail refused(Pick { place: p, address: address.clone(), model: "" }, r.status, v) }
+    let found = model_names(p, v)
+    if found.is_empty() { fail complete_blood_work.kit.problem(if p == .Mac { "Ollama is running, but it has no models yet. In Terminal, type: ollama pull qwen3:4b" } else { "${p.label()} listed no models that can write." }) }
+    found
+}
+
+pub fn model_names(p: Place, v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(list) = v.get_view(if p == .Mac { "models" } else { "data" }) else { return out }
+    for i in 0..list.len() {
+        let .Some(m) = list.at_view(i) else { continue }
+        let name = text_at(m, if p == .Mac { "name" } else { "id" })
+        if !name.is_empty() && !name.contains("*") && writes(p, name) { out.push(name) }
+    }
+    out.sort()
+    out
+}
+
+/// Leaves out the models that make pictures, sound or numbers.
+priv fn writes(p: Place, name: str) -> bool {
+    let low = std.text.lower(name)
+    for word in ["embed", "whisper", "tts", "dall-e", "image", "audio", "realtime", "transcribe", "moderation", "rerank", "sora", "instruct", "search", "bge-", "davinci", "babbage"] {
+        if low.contains(word) && !(p == .Mac && (word == "instruct" || word == "search")) { return false }
+    }
+    true
+}
+
+/// A model to start with: small and cheap, but able.
+pub fn first_choice(models: [str]) -> str {
+    for word in ["haiku", "-mini", "flash"] {
+        let best = ""
+        for m in models { if m.contains(word) { best = m.clone() } }
+        if !best.is_empty() { return best }
+    }
+    models[0].clone()
+}
+
+pub struct Said { pub text: str, pub note: str, pub model: str, pub cost: Option<f64> }
+
+/// Asks an AI. Refuses before anything is sent when the answer could go over the month's limit.
+pub fn ask(wanted: str, move q: Ask) -> Said needs { std.sys.Host, complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let c = load()
+    let p = c.choose(wanted)?
+    let need = tokens(q.system) + tokens(q.words)
+    let known: Option<Price> = .None
+    if p.place != .Mac {
+        let list = prices()
+        if list.is_empty() { list = (try fetch_prices()).ok() ?? "" }
+        known = price(std.text.split(list, "\n"), p)
+    }
+    let room = if p.place == .Mac { MAC_ROOM - 1024 } else if known is .Some(k) && k.room > 0 { k.room } else { 120_000 }
+    if need + q.most > room { fail complete_blood_work.kit.problem("That is too long for ${p.model}. It is about ${complete_blood_work.kit.pretty((q.words.len() / 6).to_f64(), 0)} words. Try a shorter part, or a model that can read more.") }
+    let before = spent()
+    if p.place != .Mac {
+        let most = if known is .Some(k) { k.cost(need, q.most) } else { 0.0 }
+        if before + most > c.limit.to_f64() {
+            fail complete_blood_work.kit.problem("This could go over your limit of $$${c.limit} a month. You have used ${dollars(before)}. You can raise the limit in AI setup.")
+        }
+    }
+    let (path, body) = request(p, q)
+    let r = send(p.place, "${p.address}$path", body)?
+    let a = read(p, r.status, r.body)?
+    let name = "${p.place.key()}/${p.model}"
+    let cut = if a.cut { " The answer was cut off because it got too long." } else { "" }
+    if p.place == .Mac { return Said { text: a.text, note: "Answered on this Mac by ${p.model}. Nothing was sent anywhere.$cut", model: name, cost: .Some(0.0) } }
+    // A gateway knows its own prices best.
+    let cost: Option<f64> = if !r.cost.is_empty() { (try std.num.parse_f64(r.cost)).ok() } else if known is .Some(k) { .Some(k.cost(a.used_in, a.used_out)) } else { .None }
+    if cost is .Some(x) { let _ = write("ai-spent.json", std.json.encode(Spent { month: month(std.time.wall_ns()), dollars: before + x })) }
+    let money = if cost is .Some(x) { "It cost ${roughly(x)}." } else { "Its price is not known, so it does not count toward your limit." }
+    Said { text: a.text, note: "Sent to ${p.place.label()} and answered by ${p.model}. $money$cut", model: name, cost }
+}

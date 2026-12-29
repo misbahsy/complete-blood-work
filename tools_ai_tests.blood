@@ -1,0 +1,17 @@
+namespace complete_blood_work.tools.ai
+
+test "code comes out of its fence, and marks around the material are dropped" {
+    assert unfenced("```sql\nSELECT 1;\n```\nHope this helps!") == "SELECT 1;"
+    assert unfenced("`=SUM(A1:A10)`") == "=SUM(A1:A10)" && unfenced("\\d+") == "\\d+"
+    assert bare("<material>\nHello\n</material>") == "Hello"
+}
+
+test "only AI tools may go online, and every one of them says which AI it asks" {
+    let online: u64 = 0
+    for s in complete_blood_work.registry.all() {
+        let asks = false
+        for f in s.fields { if f.kind == .Model { asks = true } }
+        if complete_blood_work.registry.goes_online(s) { online += 1; assert s.id.starts_with("ai-") } else { assert !asks }
+    }
+    assert online == specs().len()
+}

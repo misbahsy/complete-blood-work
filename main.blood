@@ -134,6 +134,7 @@ pub fn main() -> u8 {
         let s = complete_blood_work.app.State.new(complete_blood_work.settings.load(file))
         s.visible = true
         s.program = complete_blood_work.native.program()
+        s.todo.ai.push(.Refresh)
         let fd: i32 = -1
         let bound: complete_blood_work.settings.Shortcut = .Off
         let in_dock = true
@@ -331,6 +332,7 @@ pub fn main() -> u8 {
             if !todo.pdfs.is_empty() { do_pdfs(mut r, mut s, todo.pdfs) }
             if !todo.recorder.is_empty() { do_recorder(mut r, mut s, todo.recorder) }
             do_bench(mut r, mut s, todo.bench)
+            if !todo.ai.is_empty() { do_ai(mut s, todo.ai); r.invalidate_all(); r.wake_now() }
             place_boxes(mut r, s)
             if todo.copy is .Some(text) {
                 toast = if ui.engine.host_clipboard_write(r.window_handle(complete_blood_work.app.Win.Main), text) { "Copied" } else { "Could not copy" }
@@ -418,6 +420,48 @@ priv fn do_bench(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_bloo
         }
     }
     if s.bench.busy { s.bench.done = complete_blood_work.native.Task.progress() }
+}
+
+priv fn do_ai(mut s: complete_blood_work.app.State, jobs: [complete_blood_work.app.AiJob]) needs { complete_blood_work.native.Kit, complete_blood_work.native.Task, complete_blood_work.native.Pdfs, ui.desktop.Host, std.sys.Host } {
+    for job in jobs {
+        match job {
+            .Refresh => {
+                s.ai.config = complete_blood_work.ai.load()
+                s.ai.spent = complete_blood_work.ai.spent()
+                priced(mut s)
+            }
+            .Save => {
+                if !complete_blood_work.ai.save(s.ai.config) { s.notice = "Your AI settings could not be saved. They will reset when you quit." }
+                priced(mut s)
+            }
+            .PasteKey => {
+                let key = complete_blood_work.native.clipboard().trim().clone()
+                let odd = key.len() < 8 || key.len() > 400
+                for c in key.chars() { if c <= ' ' || c > '~' { odd = true } }
+                if odd { s.ai.problem = "What you copied does not look like a key. Copy the key, then click again."; continue }
+                match try complete_blood_work.ai.save_key(complete_blood_work.app.ai_address(s), key) {
+                    .Ok(_) => complete_blood_work.app.ai_look(mut s)
+                    .Err(e) => s.ai.problem = e.message.clone()
+                }
+            }
+            .Look => complete_blood_work.native.Task.start(s.ai.token, std.bytes.of_str(complete_blood_work.app.ai_request(s)))
+            .Forget(address) => { let _ = try complete_blood_work.ai.save_key(address, "") }
+            .Open(url) => if (try ui.desktop.open_url(url)).is_err() { s.notice = "That page could not be opened: $url" }
+        }
+    }
+}
+
+priv fn priced(mut s: complete_blood_work.app.State) needs { std.sys.Host } {
+    let list = complete_blood_work.ai.prices()
+    let lines = std.text.split(list, "\n")
+    s.ai.prices.clear()
+    for l in s.ai.config.links {
+        let .Some(p) = complete_blood_work.ai.place(l.place) else { continue }
+        if p == .Mac { continue }
+        for m in l.models {
+            if complete_blood_work.ai.price(lines, complete_blood_work.ai.Pick { place: p, address: l.address.clone(), model: m.clone() }) is .Some(price) { s.ai.prices.push(("${l.place}/$m", price)) }
+        }
+    }
 }
 
 /// Keeps the Mac's own text boxes on top of the places the page leaves free for them.

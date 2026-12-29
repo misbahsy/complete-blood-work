@@ -1,0 +1,260 @@
+/// Choosing which AI answers, and the line that says where a text is about to go.
+namespace complete_blood_work.app
+
+pub enum AiJob {
+    /// Reads the settings, prices and spending again.
+    Refresh
+    Save
+    PasteKey
+    Look
+    Forget(str)
+    Open(str)
+}
+
+pub enum AiMsg {
+    At(u64)
+    Address(str)
+    PasteKey
+    Connect
+    Forget
+    Model(str)
+    Filter(str)
+    Usual
+    Limit(u64)
+    Help
+}
+
+pub struct AiSetup {
+    pub config: complete_blood_work.ai.Config = complete_blood_work.ai.Config {}
+    /// What the connected models cost, by names such as "openai/gpt-5-mini".
+    pub prices: Vec<(str, complete_blood_work.ai.Price)> = []
+    pub spent: f64 = 0.0
+    pub at: complete_blood_work.ai.Place = .Mac
+    pub address: str = "http://localhost:4000"
+    pub filter: str = ""
+    pub busy: bool = false
+    pub token: u64 = 0
+    pub problem: str = ""
+    pub back: Page = .Home
+}
+
+pub const LIMITS: [u64; 4] = [1, 5, 20, 50]
+
+pub fn ai_address(s: State) -> str { if s.ai.at == .LiteLlm { trim_slash(s.ai.address) } else { s.ai.at.address() } }
+
+priv fn trim_slash(address: str) -> str {
+    let end = address.trim().len()
+    while end > 0 && address.trim().byte(end - 1) == '/' { end -= 1 }
+    let short = address.trim()[0..end].clone()
+    // People paste the address that OpenAI's own programs want.
+    if short.ends_with("/v1") { short[0..short.len() - 3].clone() } else { short }
+}
+
+pub fn update_ai(mut s: State, move msg: AiMsg) {
+    match move msg {
+        .At(i) => {
+            s.ai.at = complete_blood_work.ai.PLACES[i]
+            s.ai.problem = ""
+            s.ai.filter = ""
+            s.ai.busy = false
+            if s.ai.config.link(.LiteLlm) is .Some(l) { s.ai.address = l.address.clone() }
+        }
+        .Address(text) => s.ai.address = text
+        .PasteKey => { s.ai.problem = ""; s.todo.ai.push(.PasteKey) }
+        .Connect => ai_look(mut s)
+        .Forget => {
+            s.todo.ai.push(.Forget(ai_address(s)))
+            s.ai.config.drop(s.ai.at)
+            s.ai.problem = ""
+            s.todo.ai.push(.Save)
+        }
+        .Model(name) => if s.ai.config.link(s.ai.at) is .Some(l) {
+            let link = l.clone()
+            link.model = name
+            s.ai.config.keep(link)
+            s.todo.ai.push(.Save)
+        }
+        .Filter(text) => s.ai.filter = text
+        .Usual => { s.ai.config.usual = s.ai.at.key(); s.todo.ai.push(.Save) }
+        .Limit(n) => { s.ai.config.limit = LIMITS[n]; s.todo.ai.push(.Save) }
+        .Help => s.todo.ai.push(.Open(match s.ai.at {
+            .Mac => "https://ollama.com/download"
+            .OpenAi => "https://platform.openai.com/api-keys"
+            .Claude => "https://console.anthropic.com/settings/keys"
+            .LiteLlm => "https://docs.litellm.ai/docs/simple_proxy"
+        }))
+    }
+}
+
+/// Asks the AI which models it has. The second copy of the app does it, as with any tool.
+pub fn ai_look(mut s: State) {
+    s.bench.token += 1
+    s.bench.busy = false
+    s.ai.token = s.bench.token
+    s.ai.busy = true
+    s.ai.problem = ""
+    s.todo.ai.push(.Look)
+}
+
+pub fn ai_request(s: State) -> str {
+    let w = std.json.Writer.new()
+    w.object() { mut w =>
+        w.field_str("tool", complete_blood_work.cli.LOOK)
+        w.field_object("args") { mut w =>
+            w.field_str("place", s.ai.at.key())
+            w.field_str("address", ai_address(s))
+        }
+    }
+    w.finish()
+}
+
+priv fn ai_found(mut s: State, error: str, list: str) {
+    s.ai.busy = false
+    s.ai.problem = error.clone()
+    if !error.is_empty() { return }
+    let models = [m.clone() for m in std.text.split(list, "\n") if !m.is_empty()]
+    let old = if s.ai.config.link(s.ai.at) is .Some(l) { l.model.clone() } else { "" }
+    let model = if models.contains(old) { old } else { complete_blood_work.ai.first_choice(models) }
+    s.ai.config.keep(complete_blood_work.ai.Link { place: s.ai.at.key(), address: ai_address(s), model, models })
+    s.todo.ai.push(.Save)
+}
+
+// On a tool's page
+
+pub const USUAL: str = "My usual one"
+
+/// What a tool's AI menu offers: each connection's own model first, then others while there is room.
+pub fn ai_choices(s: State, empty: str = "") -> Vec<str> {
+    let out: Vec<str> = [if empty.is_empty() { USUAL.clone() } else { empty.clone() }]
+    for l in s.ai.config.links { out.push("${l.place}/${l.model}") }
+    for m in s.ai.config.models() { if out.len() < 10 && !out.contains(m) { out.push(m.clone()) } }
+    out
+}
+
+/// Three small fields of an AI tool share one row, so that the menu for the AI is always in view.
+priv fn in_threes(tool: complete_blood_work.kit.Spec) -> bool { tool.group == .Ai && tool.fields.len() == areas(tool).len() + 3 }
+
+/// Whether this tool sends something to an AI.
+priv fn asks_ai(tool: complete_blood_work.kit.Spec) -> bool {
+    for f in tool.fields { if f.kind == .Model { return true } }
+    false
+}
+
+/// Where the text goes and what that costs, before it goes there.
+pub fn ai_line(s: State) -> str {
+    let tool = spec(s)
+    let letters: u64 = 0
+    let files = false
+    let wanted: Vec<str> = []
+    for i in 0..tool.fields.len() {
+        let kind = tool.fields[i].kind
+        let value = s.bench.values[i].clone()
+        if kind == .Model { if !value.is_empty() || tool.fields[i].hint.is_empty() { wanted.push(value) } }
+        else if (kind == .File || kind == .Files) && !value.is_empty() { files = true }
+        else { letters += value.len() }
+    }
+    if tool.id == "ai-compare" && wanted.len() < 2 { return "Pick at least two models." }
+    let online: Vec<str> = []
+    let local = ""
+    let cost: f64 = 0.0
+    let sure = true
+    for name in wanted {
+        let picked = try s.ai.config.choose(name)
+        let .Ok(p) = picked else { return "Pick an AI that you connected." }
+        if p.place == .Mac { local = p.model.clone(); continue }
+        online.push("${p.place.label()} (${p.model})")
+        let known = false
+        for (model, price) in s.ai.prices { if model == "${p.place.key()}/${p.model}" { known = true; cost += price.cost(letters / 4 + 250, 400) } }
+        if !known { sure = false }
+    }
+    if online.is_empty() { return "Stays on this Mac. $local answers." }
+    let money = if files || !sure { "" } else { ", for ${complete_blood_work.ai.roughly(cost)}" }
+    "Sends ${if files { "the words in your file" } else { "your text" }} to ${std.text.join(online, " and ")}$money. Used ${complete_blood_work.ai.dollars(s.ai.spent)} of $$${s.ai.config.limit} this month."
+}
+
+// The page
+
+priv fn ai_page(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = s.ai.at
+    let link = s.ai.config.link(p)
+    let label = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
+    let detail = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    heading("AI setup", "Choose who answers. AI on this Mac is free and private. Online AI needs your own key.", t, mut v)
+    let names: Vec<str> = []
+    let at: u64 = 0
+    for i in 0..complete_blood_work.ai.PLACES.len() {
+        let q = complete_blood_work.ai.PLACES[i]
+        if q == p { at = i }
+        names.push(if s.ai.config.link(q).is_some() { "${q.label()} ✓" } else { q.label() })
+    }
+    segments(mut v, "places", names, at, 480.0, theme(s)) { i => Msg.Ai(.At(i)) }
+    v.col("card", ui.Box { gap: 11.0, style: card(t, mut v) }) { mut v =>
+        v.text("about", match p {
+            .Mac => "Uses Ollama, a free app that runs AI models on your Mac. Nothing you type leaves it."
+            .OpenAi => "Sends your text to OpenAI, the makers of ChatGPT. You pay them for what you use."
+            .Claude => "Sends your text to Anthropic, the makers of Claude. You pay them for what you use."
+            .LiteLlm => "Sends your text to a LiteLLM gateway, which passes it on to any of its AI services. For teams that run one."
+        }, detail)
+        if p == .LiteLlm {
+            let id = v.scope_id().child("address")
+            let st = v.style(ui.Style { bg: .Some(t.bg), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.xy(11.0, 8.0), font: ui.Font.sized(14.0, ui.FACE_MONO), focus_for: id, color: .Some(t.text) })
+            v.field("address", "Gateway address", s.ai.address, ui.FieldSpec { h: .Fixed(36.0), style: st }) { move text => .Ai(.Address(text)) }
+        }
+        v.row("buttons", ui.Box { h: .Fixed(34.0), gap: 8.0, align: .Center }) { mut v =>
+            if p != .Mac { button(mut v, "key", if link.is_some() { "Paste a new key" } else { "Paste my key" }, ui.kit.ButtonStyle { kind: if link.is_some() || p == .LiteLlm { .Secondary } else { .Primary } }, theme(s), .Ai(.PasteKey)) }
+            if p == .Mac || p == .LiteLlm || link.is_some() { button(mut v, "connect", if link.is_some() { "Check again" } else { "Connect" }, ui.kit.ButtonStyle { kind: if link.is_some() { .Secondary } else { .Primary } }, theme(s), .Ai(.Connect)) }
+            if link.is_some() { button(mut v, "forget", "Disconnect", ui.kit.ButtonStyle { kind: .Ghost }, theme(s), .Ai(.Forget)) }
+            else { button(mut v, "help", match p { .Mac => "Get Ollama", .LiteLlm => "What is this?", _ => "Get a key" }, ui.kit.ButtonStyle { kind: .Ghost }, theme(s), .Ai(.Help)) }
+            if s.ai.busy { v.text("busy", "Checking…", detail); v.describe_live_polite() }
+        }
+        if !s.ai.problem.is_empty() {
+            v.text("problem", s.ai.problem, ink(mut v, red_ink(theme(s)), 13.0, ui.FACE_REGULAR))
+            v.describe_live_polite()
+        } else if p != .Mac && link.is_none() {
+            v.text("tip", if p == .LiteLlm { "Copy your gateway key first, if it has one, then click Paste my key." } else { "Copy your key first, then click the button. It is kept in the Mac's Keychain and never shown." }, detail)
+        }
+    }
+    if link is .Some(l) { ai_models(s, l, t, mut v) } else { v.spacer("rest", .Fill, .Fill) }
+    v.row("limit", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+        v.col("words", ui.Box { gap: 3.0, w: .Fill }) { mut v =>
+            v.text("label", "Most to spend on online AI each month", label)
+            v.text("detail", "Used so far: ${complete_blood_work.ai.dollars(s.ai.spent)}. Tools stop before they go over.", detail)
+        }
+        let on: u64 = 0
+        for i in 0..LIMITS.len() { if LIMITS[i] == s.ai.config.limit { on = i } }
+        let sums: Vec<str> = ["$$${n}" for n in LIMITS]
+        segments(mut v, "choice", sums, on, 220.0, theme(s)) { i => Msg.Ai(.Limit(i)) }
+    }
+}
+
+priv fn ai_models(s: State, l: complete_blood_work.ai.Link, t: ui.Theme, mut v: ui.View<Msg>) {
+    let label = ink(mut v, t.text, 14.0, ui.FACE_MEDIUM)
+    let detail = ink(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+    v.row("which", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center }) { mut v =>
+        v.text_box("label", "Model", .Hug, .Hug, label)
+        if l.models.len() > 8 {
+            let id = v.scope_id().child("filter")
+            let st = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.xy(9.0, 5.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR), focus_for: id, color: .Some(if s.ai.filter.is_empty() { t.subtle } else { t.text }) })
+            v.field("filter", "Find a model", s.ai.filter, ui.FieldSpec { w: .Fixed(170.0), h: .Fixed(30.0), style: st }) { move text => .Ai(.Filter(text)) }
+        }
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        if s.ai.config.usual == l.place { v.text("usual", "AI tools use this one", detail) }
+        else { button(mut v, "usual", "Use for AI tools", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, theme(s), .Ai(.Usual)) }
+    }
+    v.scroll("models", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+        for name in l.models {
+            if !std.text.lower(name).contains(std.text.lower(s.ai.filter.trim())) { continue }
+            let here = name == l.model
+            let row = v.style(ui.Style { bg: .Some(if here { t.accent } else { ui.Color.clear() }), hover_bg: .Some(if here { t.accent } else { t.surface }), radius: EDGE, pad: ui.Insets.xy(10.0, 0.0) })
+            let front = if here { rgb(0xffffff) } else { t.text }
+            v.row(name, ui.Box { h: .Fixed(30.0), gap: 10.0, align: .Center, style: row }) { mut v =>
+                v.on_click(.Ai(.Model(name.clone())))
+                v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                v.text_box("name", name, .Fill, .Hug, ink(mut v, front, 13.0, ui.FACE_MONO))
+                for (model, price) in s.ai.prices {
+                    if model == "${l.place}/$name" { v.text("price", "$$${complete_blood_work.kit.pretty(price.input, 3)} in, $$${complete_blood_work.kit.pretty(price.output, 3)} out per million tokens", ink(mut v, if here { front } else { t.muted }, 12.0, ui.FACE_REGULAR)) }
+                }
+            }
+        }
+    }
+}

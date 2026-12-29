@@ -30,6 +30,11 @@
 	<string>Your camera picture is added to recordings you make. It stays on this Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Turns the speech in a recording into captions, only when you ask. This happens on this Mac, and no sound is sent anywhere.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>

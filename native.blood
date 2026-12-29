@@ -193,6 +193,10 @@ pub extern service Kit {
     fn call(op: [u8], args: [u8]) -> u64 = "cbw_kit_call"
     fn take(mut out: [u8]) -> u64 = "cbw_kit_take"
     fn start() = "cbw_kit_start"
+    /// No internet for this process from here on.
+    fn offline() -> u32 = "cbw_kit_offline"
+    fn broker_start() = "cbw_ai_broker_start"
+    fn broker_run() = "cbw_ai_broker_run"
 }
 
 @derive(std.Json)
@@ -245,4 +249,11 @@ pub fn program() -> str needs { Shell } {
     let bytes = Vec.filled<u8>(4096, 0)
     let n = Shell.program(mut bytes)
     std.text.from_utf8_lossy(bytes[0..n])
+}
+
+/// The text that was copied last.
+pub fn clipboard() -> str needs { Pdfs } {
+    let bytes = Vec.filled<u8>(65536, 0)
+    let n = Pdfs.clipboard(mut bytes)
+    std.text.from_utf8_lossy(bytes[0..std.num.min<u64>(n, bytes.len())])
 }

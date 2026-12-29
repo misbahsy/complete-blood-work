@@ -4,6 +4,9 @@ namespace complete_blood_work.cli
 @derive(std.Json)
 priv struct Failed { error: str, field: str = "" }
 
+/// A request from the AI setup page: which models does this AI have?
+pub const LOOK: str = "ai-look"
+
 /// What the window hands to the second copy of the app.
 @derive(std.Json)
 pub struct Request { pub tool: str, pub args: std.json.Value = .Null }
@@ -18,8 +21,15 @@ priv fn read_input() -> str needs { std.sys.Stdio } {
 
 pub fn main(args: [str]) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy, complete_blood_work.native.Shell } {
     complete_blood_work.native.Kit.start()
-    let all = complete_blood_work.registry.all()
     let first = args[0].clone()
+    if first == "ai-broker" { complete_blood_work.native.Kit.broker_run(); return 0 }
+    let all = complete_blood_work.registry.all()
+    if first == "run-json" { return run_json(all) }
+    let named = if first == "run" && args.len() > 1 { args[1].clone() } else { first.clone() }
+    let online = complete_blood_work.registry.find(all, named) is .Some(i) && complete_blood_work.registry.goes_online(all[i])
+    // Agents use many tools from one process. It is cut off like any other, so AI needs another one.
+    if first == "mcp" { complete_blood_work.native.Kit.broker_start() }
+    if !online { let _ = complete_blood_work.native.Kit.offline() }
     match first {
         "help" | "--help" | "-h" => { say(help(all)); 0 }
         "--version" | "version" => { say(VERSION); 0 }
@@ -40,7 +50,6 @@ pub fn main(args: [str]) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blo
         }
         "mcp" => serve(all)
         "skill" => { say(skill(complete_blood_work.native.program())); 0 }
-        "run-json" => run_json(all)
         _ => {
             let name = if first == "run" && args.len() > 1 { args[1].clone() } else { first }
             let rest = args[if first == "run" && args.len() > 1 { 2 } else { 1 }..]
@@ -53,7 +62,7 @@ pub fn main(args: [str]) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blo
 pub const VERSION: str = "0.1.0"
 
 priv fn help(all: [complete_blood_work.kit.Spec]) -> str {
-    let out = "Complete Blood Work: ${usable(all)} everyday tools that run on this Mac. Nothing is uploaded.\n\n"
+    let out = "Complete Blood Work: ${usable(all)} everyday tools that run on this Mac. Nothing is uploaded, except by the AI tools when you connect an online AI.\n\n"
     out.push("  cbw find WORDS            look for a tool\n")
     out.push("  cbw list [CATEGORY]       every tool\n")
     out.push("  cbw show TOOL             what a tool needs\n")
@@ -130,6 +139,7 @@ priv fn kind_words(f: complete_blood_work.kit.Field) -> str {
         .File => if f.takes.is_empty() { "path of a file" } else { "path of a file (${f.takes})" }
         .Files => if f.takes.is_empty() { "paths of files" } else { "paths of files (${f.takes})" }
         .Folder => "path of a folder"
+        .Model => "name of an AI from ai-models"
     }
 }
 
@@ -197,14 +207,27 @@ priv fn with_note(o: complete_blood_work.kit.Out) -> str { if o.note.is_empty() 
 
 /// Runs a tool for somebody who cannot see its form. The sample text that a form starts with would be
 /// taken for their own, so it is left out, and every other setting they did not give is told to them.
-pub fn use_tool(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> complete_blood_work.kit.Out needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } fails { complete_blood_work.kit.Problem } {
+pub fn use_tool(s: complete_blood_work.kit.Spec, given: [(str, str)], through: bool = false) -> complete_blood_work.kit.Out needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } fails { complete_blood_work.kit.Problem } {
     let (settings, assumed) = without_samples(s, given)
-    let out = complete_blood_work.registry.run(s, whole_paths(s, settings))?
+    let out = if through && complete_blood_work.registry.goes_online(s) { by_broker(s, whole_paths(s, settings))? } else { complete_blood_work.registry.run(s, whole_paths(s, settings))? }
     if !assumed.is_empty() {
         let said = "Not given, so these were used: ${std.text.join(assumed, "; ")}."
         out.note = if out.note.is_empty() { said } else { "${out.note} $said" }
     }
     out
+}
+
+/// Has the copy of the app that may go online run an AI tool.
+priv fn by_broker(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> complete_blood_work.kit.Out needs { complete_blood_work.native.Kit } fails { complete_blood_work.kit.Problem } {
+    let w = std.json.Writer.new()
+    w.object() { mut w =>
+        w.field_str("tool", s.id)
+        w.field_object("args") { mut w => for g in given { w.field_str(g.0, g.1) } }
+    }
+    let reply = complete_blood_work.native.kit("broker", w.finish())?
+    let decoded = try std.json.decode<complete_blood_work.kit.Out>(reply)
+    let .Ok(o) = decoded else { fail complete_blood_work.kit.problem("This tool gave an answer that could not be read.") }
+    o
 }
 
 pub fn without_samples(s: complete_blood_work.kit.Spec, given: [(str, str)]) -> (Vec<(str, str)>, Vec<str>) {
@@ -282,7 +305,15 @@ priv fn run_json(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host
     let _ = try complete_blood_work.native.kit("helper", "{}")
     let asked = try std.json.decode<Request>(read_input())
     let .Ok(r) = asked else { say(std.json.encode(Failed { error: "That request could not be read." })); return 0 }
+    if r.tool == LOOK {
+        match try complete_blood_work.tools.ai.look(entries(r.args)) {
+            .Ok(o) => say(std.json.encode(o))
+            .Err(e) => say(std.json.encode(Failed { error: e.message.clone() }))
+        }
+        return 0
+    }
     let .Some(i) = complete_blood_work.registry.find(all, r.tool) else { say(std.json.encode(Failed { error: "This tool is missing." })); return 0 }
+    if !complete_blood_work.registry.goes_online(all[i]) { let _ = complete_blood_work.native.Kit.offline() }
     match try complete_blood_work.registry.run(all[i], entries(r.args)) {
         .Ok(o) => say(std.json.encode(o))
         .Err(e) => say(std.json.encode(Failed { error: e.message.clone(), field: e.field.clone() }))
@@ -338,7 +369,7 @@ priv fn call(all: [complete_blood_work.kit.Spec], name: str, raw: str) -> mcp.To
         "run_tool" => {
             let .Ok(q) = try std.json.decode<Use>(raw) else { return mcp.Tool.Result.error("Give the tool's name, and its settings as an object.") }
             let .Some(i) = complete_blood_work.registry.find(all, q.tool) else { return mcp.Tool.Result.error(unknown(all, q.tool)) }
-            match try use_tool(all[i], entries(q.settings)) {
+            match try use_tool(all[i], entries(q.settings), true) {
                 .Ok(o) => mcp.Tool.Result.text(with_note(o))
                 .Err(e) => mcp.Tool.Result.error("${e.message}\n\n${show(all[i])}")
             }
@@ -349,7 +380,7 @@ priv fn call(all: [complete_blood_work.kit.Spec], name: str, raw: str) -> mcp.To
 
 priv fn about(name: str, words: str, schema: str, reads: bool) -> mcp.Tool fails { mcp.Error } {
     mcp.Tool.new(name.clone(), words.clone(), mcp.Schema.parse(schema)?).with_annotations(mcp.Tool.Annotations {
-        read_only_hint: .Some(reads), destructive_hint: .Some(false), open_world_hint: .Some(false)
+        read_only_hint: .Some(reads), destructive_hint: .Some(false), open_world_hint: .Some(!reads)
     })
 }
 
@@ -357,11 +388,11 @@ priv fn serve(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, s
     let groups = std.text.join([g.key() for g in complete_blood_work.kit.GROUPS], ", ")
     try {
         let tools: Vec<mcp.Tool> = [
-            about("find_tools", "Search ${usable(all)} small tools that run on this Mac: pictures, PDF, video, sound, text, CSV and JSON, code, design, files, calculators, invoices, privacy. Everything stays on the Mac. Start here.",
+            about("find_tools", "Search ${usable(all)} small tools that run on this Mac: pictures, PDF, video, sound, text, CSV and JSON, code, design, files, calculators, invoices, privacy. Everything stays on the Mac, except that the ai tools may send text to the online AI the person connected. Start here.",
                 "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"What you want to do, in a few words\"},\"category\":{\"type\":\"string\",\"description\":\"List a whole category: $groups\"}}}", true)?,
             about("describe_tool", "Show what a tool does and the settings it takes. Read this before using a tool for the first time.",
                 "{\"type\":\"object\",\"properties\":{\"tool\":{\"type\":\"string\"}},\"required\":[\"tool\"]}", true)?,
-            about("run_tool", "Use a tool. Files it makes are always new, next to the original; originals are never changed. Give file paths in full.",
+            about("run_tool", "Use a tool. The ai tools can cost the person money, so use them only when asked to. Files it makes are always new, next to the original; originals are never changed. Give file paths in full.",
                 "{\"type\":\"object\",\"properties\":{\"tool\":{\"type\":\"string\"},\"settings\":{\"type\":\"object\",\"description\":\"The settings from describe_tool, by name\"}},\"required\":[\"tool\"]}", false)?,
         ]
         let session = mcp.Session.new(mcp.Session.Config.new("complete-blood-work", VERSION.clone()), mcp.Catalog.new(tools: tools)?)?
@@ -396,7 +427,7 @@ pub fn config(program: str) -> str {
 pub fn skill(program: str) -> str {
     let out = "---\nname: complete-blood-work\n"
     out.push("description: Hundreds of small tools on this Mac that work without the internet. Use for pictures (convert, resize, compress, HEIC to JPG), PDF (merge, split, sign, redact, page numbers), video and sound (trim, compress, GIF, convert), text, CSV and JSON, hashes, colors, QR codes and barcodes, unit and money calculations, dates, invoices and encryption. Prefer it over writing a one-off script or uploading a file to a website.\n---\n\n")
-    out.push("# Complete Blood Work\n\nEvery tool runs on this Mac and nothing is uploaded. New files go next to the original, and originals are never changed. A tool that starts from no file, such as an invoice or a QR code, saves to Documents or Downloads unless you give --folder.\n\n")
+    out.push("# Complete Blood Work\n\nEvery tool runs on this Mac and nothing is uploaded, except by the `ai` tools, which may send text to an online AI that the person connected and pays for. Use those only when they ask for another AI, such as to compare models. New files go next to the original, and originals are never changed. A tool that starts from no file, such as an invoice or a QR code, saves to Documents or Downloads unless you give --folder.\n\n")
     out.push("If the `blood-work` MCP server is connected, use `find_tools`, `describe_tool` and `run_tool`. Otherwise run the program:\n\n```sh\n")
     out.push("CBW=${quoted(program)}\n\"$$CBW\" find merge pdf          # look for a tool\n\"$$CBW\" show merge-pdf         # its settings\n\"$$CBW\" merge-pdf a.pdf b.pdf --json\n\"$$CBW\" list pdf               # a whole category\n```\n\n")
     out.push("- Look for a tool first; do not guess names. Read its settings before the first use.\n")

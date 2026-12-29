@@ -315,3 +315,10 @@ priv fn table(rows: str, search: str) -> complete_blood_work.kit.Out {
     if out.rows.is_empty() { out.answer = "Nothing found" }
     out
 }
+
+/// Every piece of `text` that a pattern finds.
+pub fn matches(pattern: str, text: str) -> Vec<str> fails { complete_blood_work.kit.Problem } {
+    let out: Vec<str> = []
+    for f in find_all(pattern, text, "")?.found { if f.spans[0] is .Some((from, to)) { out.push(text[from..to].clone()) } }
+    out
+}

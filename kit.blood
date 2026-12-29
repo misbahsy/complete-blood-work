@@ -3,12 +3,13 @@
 namespace complete_blood_work.kit
 
 @derive(Copy, Eq, Show)
-pub enum Group { Images, Pdf, Video, Audio, Text, Data, Code, Design, Files, Numbers, Everyday, Money, Social, Privacy }
+pub enum Group { Ai, Images, Pdf, Video, Audio, Text, Data, Code, Design, Files, Numbers, Everyday, Money, Social, Privacy }
 
-pub const GROUPS: [Group; 14] = [.Images, .Pdf, .Video, .Audio, .Text, .Data, .Code, .Design, .Files, .Numbers, .Everyday, .Money, .Social, .Privacy]
+pub const GROUPS: [Group; 15] = [.Ai, .Images, .Pdf, .Video, .Audio, .Text, .Data, .Code, .Design, .Files, .Numbers, .Everyday, .Money, .Social, .Privacy]
 
 pub fn Group.label(g: Group) -> str {
     match g {
+        .Ai => "AI"
         .Images => "Pictures"
         .Pdf => "PDF"
         .Video => "Video"
@@ -29,6 +30,7 @@ pub fn Group.label(g: Group) -> str {
 /// The name used on the command line.
 pub fn Group.key(g: Group) -> str {
     match g {
+        .Ai => "ai"
         .Images => "images"
         .Pdf => "pdf"
         .Video => "video"
@@ -48,6 +50,7 @@ pub fn Group.key(g: Group) -> str {
 
 pub fn Group.symbol(g: Group) -> str {
     match g {
+        .Ai => "sparkles"
         .Images => "photo"
         .Pdf => "doc.richtext"
         .Video => "film"
@@ -66,7 +69,7 @@ pub fn Group.symbol(g: Group) -> str {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Line, Area, Number, Choice, Switch, File, Files, Folder, Secret }
+pub enum Kind { Line, Area, Number, Choice, Switch, File, Files, Folder, Secret, Model }
 
 /// One thing a tool asks for. `start` is what it holds before anyone changes it.
 pub struct Field {

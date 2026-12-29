@@ -13,6 +13,7 @@ NSDictionary *cbw_kit_audio(NSString *job, NSDictionary *args, NSString **why);
 NSDictionary *cbw_kit_files(NSString *job, NSDictionary *args, NSString **why);
 NSDictionary *cbw_kit_misc(NSString *job, NSDictionary *args, NSString **why);
 NSDictionary *cbw_kit_screen(NSString *job, NSDictionary *args, NSString **why);
+NSDictionary *cbw_kit_ai(NSString *job, NSDictionary *args, NSString **why);
 
 // An empty hidden file's path in `folder`, for writing before it is given its real name. Whatever is
 // left there is removed when the job ends or is cancelled. nil when the folder cannot be written to.
@@ -32,8 +33,13 @@ void cbw_kit_progress(double done);
 // when an agent already runs this program in a sandbox.
 uint32_t cbw_kit_offline(void);
 
-// The first thing every command does: no internet, and no half-made files if it is stopped.
+// The first thing every command does: no half-made files if it is stopped.
 void cbw_kit_start(void);
+
+// AI tools for a program that has cut itself off. Start it first; `run` is what the other copy does.
+void cbw_ai_broker_start(void);
+NSData *cbw_ai_broker_ask(NSData *request);
+void cbw_ai_broker_run(void);
 
 // From Blood. The reply's length, then the reply.
 uint64_t cbw_kit_call(const uint8_t *job, uint64_t job_len, const uint8_t *args, uint64_t args_len);
