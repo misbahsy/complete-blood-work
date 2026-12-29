@@ -15,3 +15,9 @@ test "only AI tools may go online, and every one of them says which AI it asks" 
     }
     assert online == specs().len()
 }
+
+test "a process that is cut off can only have AI tools run for it" {
+    let all = complete_blood_work.registry.all()
+    assert complete_blood_work.cli.brokered(all, "ai-ask")
+    assert !complete_blood_work.cli.brokered(all, complete_blood_work.cli.LOOK) && !complete_blood_work.cli.brokered(all, "count-text") && !complete_blood_work.cli.brokered(all, "nope")
+}

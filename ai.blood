@@ -77,8 +77,10 @@ pub fn Config.choose(c: Config, wanted: str) -> Pick fails { complete_blood_work
     let name = wanted.trim()
     for l in c.links {
         let .Some(p) = place(l.place) else { continue }
-        if name.is_empty() && l.place == c.usual { return Pick { place: p, address: l.address.clone(), model: l.model.clone() } }
-        for m in l.models { if !name.is_empty() && (name == m || name == "${l.place}/$m") { return Pick { place: p, address: l.address.clone(), model: m.clone() } } }
+        // The settings are a plain file, so only a gateway's address is taken from it.
+        let address = if p == .LiteLlm { l.address.clone() } else { p.address() }
+        if name.is_empty() && l.place == c.usual { return Pick { place: p, address, model: l.model.clone() } }
+        for m in l.models { if !name.is_empty() && (name == m || name == "${l.place}/$m") { return Pick { place: p, address, model: m.clone() } } }
     }
     let all = c.models()
     let some = std.text.join(all[0..std.num.min<u64>(all.len(), 12)].to_vec(), ", ")

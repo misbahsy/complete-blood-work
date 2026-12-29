@@ -234,7 +234,7 @@ NSDictionary *cbw_kit_ai(NSString *job, NSDictionary *args, NSString **why) {
 #pragma mark - AI for a program that is cut off from the internet
 
 // `serve` cuts itself off before it runs any tool. This other copy, started just before, is not cut
-// off, and passes each request on to a "run-json" of its own, which decides for itself.
+// off, and passes each request on to a "run-ai" of its own, which takes nothing but AI tools.
 static NSFileHandle *g_ask;
 static FILE *g_answers;
 
@@ -273,7 +273,7 @@ void cbw_ai_broker_run(void) {
         NSTask *task = [NSTask new];
         NSPipe *in = [NSPipe pipe], *out = [NSPipe pipe];
         task.executableURL = NSBundle.mainBundle.executableURL;
-        task.arguments = @[@"run-json"];
+        task.arguments = @[@"run-ai"];
         task.standardInput = in;
         task.standardOutput = out;
         task.standardError = NSFileHandle.fileHandleWithNullDevice;

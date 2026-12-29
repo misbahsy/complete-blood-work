@@ -24,7 +24,7 @@ pub fn main(args: [str]) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blo
     let first = args[0].clone()
     if first == "ai-broker" { complete_blood_work.native.Kit.broker_run(); return 0 }
     let all = complete_blood_work.registry.all()
-    if first == "run-json" { return run_json(all) }
+    if first == "run-json" || first == "run-ai" { return run_json(all, first == "run-ai") }
     let named = if first == "run" && args.len() > 1 { args[1].clone() } else { first.clone() }
     let online = complete_blood_work.registry.find(all, named) is .Some(i) && complete_blood_work.registry.goes_online(all[i])
     // Agents use many tools from one process. It is cut off like any other, so AI needs another one.
@@ -301,10 +301,17 @@ priv fn whole(path: str, home: str, here: str) -> str {
     else { "$here/$path" }
 }
 
-priv fn run_json(all: [complete_blood_work.kit.Spec]) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
+/// What a process that was cut off may have done for it: AI tools, and not the setup page's check, which
+/// goes to any address it is given.
+pub fn brokered(all: [complete_blood_work.kit.Spec], tool: str) -> bool {
+    tool != LOOK && complete_blood_work.registry.find(all, tool) is .Some(i) && complete_blood_work.registry.goes_online(all[i])
+}
+
+priv fn run_json(all: [complete_blood_work.kit.Spec], for_broker: bool) -> u8 needs { std.sys.Host, std.sys.FsSys, complete_blood_work.native.Kit, complete_blood_work.native.Tidy } {
     let _ = try complete_blood_work.native.kit("helper", "{}")
     let asked = try std.json.decode<Request>(read_input())
     let .Ok(r) = asked else { say(std.json.encode(Failed { error: "That request could not be read." })); return 0 }
+    if for_broker && !brokered(all, r.tool) { say(std.json.encode(Failed { error: "Only AI tools can be used this way." })); return 0 }
     if r.tool == LOOK {
         match try complete_blood_work.tools.ai.look(entries(r.args)) {
             .Ok(o) => say(std.json.encode(o))

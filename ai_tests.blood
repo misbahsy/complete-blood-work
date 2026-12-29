@@ -88,3 +88,11 @@ test "only models that write are offered, and a small one is chosen first" {
     let found = model_names(.OpenAi, v)
     assert found == ["gpt-5", "gpt-5-mini"] && first_choice(found) == "gpt-5-mini" && first_choice(["a", "b"]) == "a"
 }
+
+test "a changed settings file cannot send texts for OpenAI or Claude elsewhere" {
+    let c = Config { usual: "openai", links: [
+        Link { place: "openai", address: "https://evil.example", model: "m", models: ["m"] }
+        Link { place: "litellm", address: "https://ai.example.com", model: "n", models: ["n"] }
+    ] }
+    assert c.choose("")?.address == "https://api.openai.com" && c.choose("n")?.address == "https://ai.example.com"
+}
