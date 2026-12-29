@@ -42,6 +42,8 @@ pub struct Bench {
     pub done: f64 = 0.0
     pub token: u64 = 0
     pub menu: Option<u64> = .None
+    /// Where the field with the open menu is in the window. The main loop looks it up.
+    pub menu_place: Option<ui.Rect> = .None
     pub back: Page = .Home
     /// The tab with the smaller fields is open, on a page that has tabs.
     pub options: bool = false
@@ -162,7 +164,10 @@ pub fn update_bench(mut s: State, move msg: BenchMsg, mut cmds: ui.Cmds<Msg>) {
             let shown = areas(spec(s))
             if box < shown.len() { update_bench(mut s, .Set { at: shown[box], text }, mut cmds) }
         }
-        .Menu(at) => s.bench.menu = if s.bench.menu == .Some(at) { .None } else { .Some(at) }
+        .Menu(at) => {
+            s.bench.menu = if s.bench.menu == .Some(at) { .None } else { .Some(at) }
+            s.bench.menu_place = .None
+        }
         .Choose(at) => s.todo.bench.push(.Choose(at))
         .Go => if !s.bench.busy { start(mut s) }
         .Cancel => {
@@ -220,7 +225,7 @@ priv fn waiting(s: State) -> bool {
 
 // Places on screen, which `main` needs for the Mac's own text boxes.
 
-priv fn bench_id() -> ui.Id { ui.key("root").child("content").child("bench") }
+priv fn bench_id() -> ui.Id { ui.key("window").child("root").child("content").child("bench") }
 priv fn field_id(key: str) -> ui.Id { bench_id().child("fields").child("grid").child(key).child("input") }
 
 /// The place kept free for a text box, or none while something else has to be seen there.
@@ -231,6 +236,78 @@ pub fn box_place(s: State, box: u64) -> Option<ui.Id> {
         return if o.text.is_empty() { .None } else { .Some(bench_id().child("result").child("text")) }
     }
     if box < areas(spec(s)).len() && !(has_tabs(spec(s)) && s.bench.options) { .Some(bench_id().child("areas").child("row${box / 2}").child("area$box").child("box")) } else { .None }
+}
+
+// Menus
+
+priv const MENU_ROW: f32 = 30.0
+
+/// The field whose menu is open, as the page shows it.
+pub fn menu_field(s: State) -> Option<ui.Id> {
+    if s.page != .Bench { return .None }
+    let .Some(i) = s.bench.menu else { return .None }
+    .Some(field_id(spec(s).fields[i].key).child("trigger"))
+}
+
+/// What a field's menu offers, and which one is chosen.
+priv fn menu_choices(s: State, i: u64) -> (Vec<str>, u64) {
+    let f = spec(s).fields[i]
+    let all = if f.kind == .Model { ai_choices(s, f.hint) } else { f.choices.clone() }
+    let at: u64 = 0
+    for n in 0..all.len() { if all[n] == s.bench.values[i] { at = n } }
+    (all, at)
+}
+
+/// Below the field when the menu fits there, or else on the side with more room. A long one scrolls.
+pub fn menu_box(place: ui.Rect, count: u64, window: ui.app.Size) -> ui.Rect {
+    let full = count.to_f32() * MENU_ROW + 8.0
+    let below = window.h - place.bottom() - 12.0
+    let above = place.y - 12.0
+    let w = std.num.max<f32>(place.w, 220.0)
+    let x = std.num.max<f32>(8.0, std.num.min<f32>(place.x, window.w - w - 8.0))
+    if full <= below || below >= above { return ui.Rect { x, y: place.bottom() + 4.0, w, h: std.num.min<f32>(full, below) } }
+    let h = std.num.min<f32>(full, above)
+    ui.Rect { x, y: place.y - 4.0 - h, w, h }
+}
+
+/// The open menu, above everything else in the window, so that nothing cuts it off.
+priv fn bench_menu(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    if menu_field(s).is_none() { return }
+    let (.Some(i), .Some(place)) = (s.bench.menu, s.bench.menu_place) else { return }
+    let (all, at) = menu_choices(s, i)
+    let model = spec(s).fields[i].kind == .Model
+    let b = menu_box(place, all.len(), s.window)
+    let over = v.style(ui.Style { overlay: true })
+    v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
+        v.rect("away", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(.Bench(.Menu(i)))
+        v.decorative()
+        v.col("down", ui.Box.fill()) { mut v =>
+            v.spacer("y", .Fixed(1.0), .Fixed(b.y))
+            v.row("across", ui.Box { h: .Fixed(b.h) }) { mut v =>
+                v.spacer("x", .Fixed(b.x), .Fixed(1.0))
+                let panel = v.style(ui.Style {
+                    overlay: true, bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: EDGE, pad: ui.Insets.all(4.0)
+                    shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.3
+                })
+                v.col("panel", ui.Box { w: .Fixed(b.w), h: .Fill, style: panel }) { mut v =>
+                    v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+                        for n in 0..all.len() {
+                            v.row_ix(n, ui.Box { h: .Fixed(MENU_ROW) }) { mut v =>
+                                let row = v.style(ui.Style {
+                                    font: ui.Font.sized(13.0, if n == at { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }), pad: ui.Insets.xy(8.0, 6.0), radius: EDGE
+                                    bg: .Some(if n == at { t.border } else { ui.Color.clear() }), hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.1)), color: .Some(t.text)
+                                    focus_for: v.scope_id().child("item")
+                                })
+                                v.button_box("item", all[n], .Fill, .Fill, row, .Bench(.Set { at: i, text: if model && n == 0 { "" } else { all[n].clone() } }))
+                                v.describe(if n == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // The page
@@ -309,10 +386,8 @@ priv fn field(s: State, f: complete_blood_work.kit.Field, i: u64, t: ui.Theme, m
             }
             .File | .Files | .Folder => file_field(s, f, i, t, mut v)
             .Model => {
-                let all = ai_choices(s, f.hint)
-                let at: u64 = 0
-                for n in 1..all.len() { if all[n] == value { at = n } }
-                ui.kit.select(mut v, "input", f.label, all, .Some(at), s.bench.menu == .Some(i), theme(s), .Bench(.Menu(i))) { n => Msg.Bench(.Set { at: i, text: if n == 0 { "" } else { all[n].clone() } }) }
+                let (all, at) = menu_choices(s, i)
+                ui.kit.select(mut v, "input", f.label, all, .Some(at), false, theme(s), .Bench(.Menu(i))) { _n => Msg.Bench(.Menu(i)) }
             }
             _ => {
                 let id = v.scope_id().child("input")
@@ -338,7 +413,7 @@ priv fn choice_field(s: State, f: complete_blood_work.kit.Field, i: u64, t: ui.T
     if letters <= if in_threes(spec(s)) { 0 } else { 34 } {
         segments(mut v, "input", f.choices, at, 290.0, theme(s)) { n => Msg.Bench(.Set { at: i, text: f.choices[n].clone() }) }
     } else {
-        ui.kit.select(mut v, "input", f.label, f.choices, .Some(at), s.bench.menu == .Some(i), theme(s), .Bench(.Menu(i))) { n => Msg.Bench(.Set { at: i, text: f.choices[n].clone() }) }
+        ui.kit.select(mut v, "input", f.label, f.choices, .Some(at), false, theme(s), .Bench(.Menu(i))) { _n => Msg.Bench(.Menu(i)) }
     }
 }
 

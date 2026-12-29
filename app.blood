@@ -129,7 +129,7 @@ pub enum Msg {
     Ai(AiMsg)
 }
 
-pub fn search_id() -> ui.Id { ui.key("root").child("content").child("search").child("input") }
+pub fn search_id() -> ui.Id { ui.key("window").child("root").child("content").child("search").child("input") }
 
 /// Indexes into `s.all` that Home lists, best first.
 pub fn shown(s: State) -> Vec<u64> {

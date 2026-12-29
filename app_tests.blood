@@ -108,7 +108,7 @@ test "dropping a file shows its name, and Clear removes it" {
     r.send(.Files(["/Users/me/Résumé 2026.PDF"]))
     assert r.s.page == .Home && r.s.visible
     assert files_title(r.s.files) == "Résumé 2026.PDF"
-    r.input(.Activate { id: ui.key("root").child("content").child("files").child("clear") })
+    r.input(.Activate { id: ui.key("window").child("root").child("content").child("files").child("clear") })
     assert r.s.files.is_empty()
 }
 

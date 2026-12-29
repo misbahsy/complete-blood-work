@@ -49,3 +49,42 @@ test "a gateway address is tidied, and an answer to an old check is ignored" {
     let link = s.ai.config.link(.LiteLlm)
     assert !s.ai.busy && link is .Some(l) && l.model == "b-mini" && l.address == "https://ai.example.com"
 }
+
+test "every menu stays inside the window, and the choice that is clicked is the one that is set" {
+    let checked: u64 = 0
+    for tool in 0..complete_blood_work.registry.all().len() {
+        let s = connected("ai-ask")
+        for n in 0..16u64 { s.ai.config.links[1].models.push("model-$n") }
+        s.window = ui.app.Size { w: 820.0, h: 540.0 }
+        s.bench = Bench { tool, values: [f.start.clone() for f in s.all[tool].fields], options: true }
+        for i in 0..spec(s).fields.len() {
+            let kind = spec(s).fields[i].kind
+            if kind != .Choice && kind != .Model { continue }
+            s.bench.menu = .None
+            let w = ui.Scene.open<Msg>(1024, 820.0, 540.0)
+            w.prefer(.Instant)
+            redraw(mut w, s)
+            tell_bench(mut s, .Menu(i))
+            let place = w.rect_of(menu_field(s) ?? ui.key(""))
+            // Short lists of choices are buttons and have no menu.
+            let .Some(p) = place else { continue }
+            s.bench.menu_place = place
+            redraw(mut w, s)
+            let (all, _) = menu_choices(s, i)
+            let b = menu_box(p, all.len(), s.window)
+            assert b.x >= 0.0 && b.y >= 0.0 && b.right() <= 820.0 && b.bottom() <= 540.0 && b.h >= std.num.min<f32>(98.0, all.len().to_f32() * 30.0 + 8.0)
+            click(mut w, mut s, b.x + 40.0, b.y + 4.0 + 45.0)
+            assert s.bench.values[i] == all[1] && s.bench.menu.is_none()
+            checked += 1
+        }
+    }
+    assert checked > 40
+}
+
+test "a menu near the bottom opens upwards" {
+    let window = ui.app.Size { w: 820.0, h: 540.0 }
+    let low = menu_box(ui.Rect { x: 240.0, y: 480.0, w: 180.0, h: 34.0 }, 16, window)
+    assert low.y >= 8.0 && low.bottom() == 476.0 && low.w == 220.0
+    let high = menu_box(ui.Rect { x: 700.0, y: 100.0, w: 100.0, h: 34.0 }, 4, window)
+    assert high.y == 138.0 && high.h == 128.0 && high.right() <= 812.0
+}

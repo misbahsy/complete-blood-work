@@ -39,32 +39,35 @@ priv fn symbol(id: complete_blood_work.catalog.ToolId) -> str {
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let t = colors(s)
-    v.row("root", ui.Box.fill()) { mut v =>
-        sidebar(s, t, mut v)
-        let side: f32 = if editing_recording(s) { 20.0 } else { 32.0 }
-        let content = v.style(ui.Style {
-            bg: .Some(t.bg), pad: ui.Insets { left: side, top: TITLEBAR_H, right: side, bottom: 20.0, specified: true }
-        })
-        v.col("content", ui.Box { h: .Fill, gap: 18.0, style: content }) { mut v =>
-            match s.page {
-                .Home => home(s, t, mut v)
-                .Group(g) => group_page(s, g, t, mut v)
-                .Bench => bench_page(s, t, mut v)
-                .Tool(id) => tool_page(s, id, t, mut v)
-                .Settings => settings_page(s, t, mut v)
-                .Ai => ai_page(s, t, mut v)
-            }
-            if !s.notice.is_empty() {
-                let box = v.style(ui.Style {
-                    bg: .Some(t.accent.with_alpha(0.12)), radius: EDGE, pad: ui.Insets.xy(14.0, 11.0)
-                })
-                let text = ink(mut v, t.text, 13.0, ui.FACE_REGULAR)
-                v.row("notice", ui.Box { style: box }) { mut v =>
-                    v.text("text", s.notice, text)
-                    v.describe_live_polite()
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.row("root", ui.Box.fill()) { mut v =>
+            sidebar(s, t, mut v)
+            let side: f32 = if editing_recording(s) { 20.0 } else { 32.0 }
+            let content = v.style(ui.Style {
+                bg: .Some(t.bg), pad: ui.Insets { left: side, top: TITLEBAR_H, right: side, bottom: 20.0, specified: true }
+            })
+            v.col("content", ui.Box { h: .Fill, gap: 18.0, style: content }) { mut v =>
+                match s.page {
+                    .Home => home(s, t, mut v)
+                    .Group(g) => group_page(s, g, t, mut v)
+                    .Bench => bench_page(s, t, mut v)
+                    .Tool(id) => tool_page(s, id, t, mut v)
+                    .Settings => settings_page(s, t, mut v)
+                    .Ai => ai_page(s, t, mut v)
+                }
+                if !s.notice.is_empty() {
+                    let box = v.style(ui.Style {
+                        bg: .Some(t.accent.with_alpha(0.12)), radius: EDGE, pad: ui.Insets.xy(14.0, 11.0)
+                    })
+                    let text = ink(mut v, t.text, 13.0, ui.FACE_REGULAR)
+                    v.row("notice", ui.Box { style: box }) { mut v =>
+                        v.text("text", s.notice, text)
+                        v.describe_live_polite()
+                    }
                 }
             }
         }
+        bench_menu(s, t, mut v)
     }
     v.key(ui.KeyIn.Hotkey { id: 1 }, ui.Mods {}, .Toggle)
     v.key(ui.KeyIn.Hotkey { id: 2 }, ui.Mods {}, .Shots(.Take { goal: .Edit, whole: false }))

@@ -333,6 +333,7 @@ pub fn main() -> u8 {
             if !todo.recorder.is_empty() { do_recorder(mut r, mut s, todo.recorder) }
             do_bench(mut r, mut s, todo.bench)
             if !todo.ai.is_empty() { do_ai(mut s, todo.ai); r.invalidate_all(); r.wake_now() }
+            place_menu(mut r, mut s)
             place_boxes(mut r, s)
             if todo.copy is .Some(text) {
                 toast = if ui.engine.host_clipboard_write(r.window_handle(complete_blood_work.app.Win.Main), text) { "Copied" } else { "Could not copy" }
@@ -461,6 +462,20 @@ priv fn priced(mut s: complete_blood_work.app.State) needs { std.sys.Host } {
         for m in l.models {
             if complete_blood_work.ai.price(lines, complete_blood_work.ai.Pick { place: p, address: l.address.clone(), model: m.clone() }) is .Some(price) { s.ai.prices.push(("${l.place}/$m", price)) }
         }
+    }
+}
+
+/// Finds the field whose menu is open, so that the menu can be drawn next to it.
+priv fn place_menu(mut r: ui.app.Runner<complete_blood_work.app.Win, complete_blood_work.app.Msg>, mut s: complete_blood_work.app.State) {
+    let .Some(id) = complete_blood_work.app.menu_field(s) else { return }
+    let .Some(at) = r.find_slot(complete_blood_work.app.Win.Main) else { return }
+    let leased = r.take_slot(at)
+    let .Some(slot) = move leased else { return }
+    let place = slot.session.scene.rect_of(id)
+    r.restore_slot(at, move slot)
+    if place != s.bench.menu_place {
+        s.bench.menu_place = place
+        r.invalidate_all()
     }
 }
 

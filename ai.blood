@@ -400,9 +400,9 @@ pub fn ask(wanted: str, move q: Ask) -> Said needs { std.sys.Host, complete_bloo
     let name = "${p.place.key()}/${p.model}"
     let cut = if a.cut { " The answer was cut off because it got too long." } else { "" }
     if p.place == .Mac { return Said { text: a.text, note: "Answered on this Mac by ${p.model}. Nothing was sent anywhere.$cut", model: name, cost: .Some(0.0) } }
-    // A gateway knows its own prices best.
+    // A gateway knows its own prices best. Other tools may have spent something in the meantime.
     let cost: Option<f64> = if !r.cost.is_empty() { (try std.num.parse_f64(r.cost)).ok() } else if known is .Some(k) { .Some(k.cost(a.used_in, a.used_out)) } else { .None }
-    if cost is .Some(x) { let _ = write("ai-spent.json", std.json.encode(Spent { month: month(std.time.wall_ns()), dollars: before + x })) }
+    if cost is .Some(x) { let _ = write("ai-spent.json", std.json.encode(Spent { month: month(std.time.wall_ns()), dollars: spent() + x })) }
     let money = if cost is .Some(x) { "It cost ${roughly(x)}." } else { "Its price is not known, so it does not count toward your limit." }
     Said { text: a.text, note: "Sent to ${p.place.label()} and answered by ${p.model}. $money$cut", model: name, cost }
 }

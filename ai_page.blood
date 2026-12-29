@@ -123,15 +123,15 @@ priv fn ai_found(mut s: State, error: str, list: str) {
 
 pub const USUAL: str = "My usual one"
 
-/// What a tool's AI menu offers: each connection's own model first, then others while there is room.
+/// What a tool's AI menu offers: each connection's own model first, then the others.
 pub fn ai_choices(s: State, empty: str = "") -> Vec<str> {
     let out: Vec<str> = [if empty.is_empty() { USUAL.clone() } else { empty.clone() }]
     for l in s.ai.config.links { out.push("${l.place}/${l.model}") }
-    for m in s.ai.config.models() { if out.len() < 10 && !out.contains(m) { out.push(m.clone()) } }
+    for m in s.ai.config.models() { if !out.contains(m) { out.push(m.clone()) } }
     out
 }
 
-/// Three small fields of an AI tool share one row, so that the menu for the AI is always in view.
+/// Three small fields of an AI tool share one row.
 priv fn in_threes(tool: complete_blood_work.kit.Spec) -> bool { tool.group == .Ai && tool.fields.len() == areas(tool).len() + 3 }
 
 /// Whether this tool sends something to an AI.

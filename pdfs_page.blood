@@ -420,7 +420,7 @@ priv fn report(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 pub fn secret_id(box: u64) -> ui.Id {
-    let studio = ui.key("root").child("content").child("studio")
+    let studio = ui.key("window").child("root").child("content").child("studio")
     if box == 0 { studio.child("lock").child("box0") } else { studio.child("panel").child("boxes").child("box$box") }
 }
 

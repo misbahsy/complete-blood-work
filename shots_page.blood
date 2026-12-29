@@ -80,7 +80,7 @@ pub enum ShotMsg {
     PrivacySettings
 }
 
-pub fn words_id() -> ui.Id { ui.key("root").child("content").child("options").child("words") }
+pub fn words_id() -> ui.Id { ui.key("window").child("root").child("content").child("options").child("words") }
 
 /// Opens the files that were dropped, if this tool can use them.
 priv fn open_dropped(mut s: State, goal: Goal) {
